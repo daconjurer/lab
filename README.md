@@ -103,7 +103,7 @@ sequenceDiagram
 
 | Working now | Next | Later |
 |---|---|---|
-| Nothing yet: the plan is below and code lands daily. | Simulator with fault injection, IKA driver and capability traits with conformance suites. | A platform service for many partners: API, queue, workers and monitoring, as described in `docs/integration/platform.md`. |
+| Nothing yet: the plan is below and code lands daily. | Simulator with fault injection, IKA driver and capability traits with conformance suites. | A platform service for many partners: API, queue, workers and monitoring, to be described in `docs/integration/platform.md`. |
 | | SiLA 2 gateway over TLS with a live Foxglove view and MCAP recording. | A durable command journal in the gateway, so a crashed client can ask whether its command ran. |
 | | Cell runs with `LockController`, safe state on lock expiry, and the recipe runner. | Mutual TLS and per-partner identities. |
 | | Failure demos as end-to-end tests in CI. | More devices: a Cavro-protocol syringe pump next, whose dispense is not safe to resend; then chillers, Modbus and HTTP instruments. |
@@ -121,7 +121,7 @@ Open Foxglove, connect to `ws://localhost:8765` and load `foxglove/layout.json` 
 
 ## Failure demos
 
-Each one is a documented command and a test in CI.
+Planned: each one will be a documented command and a test in CI.
 
 | Demo | What happens |
 |---|---|
@@ -132,7 +132,7 @@ Each one is a documented command and a test in CI.
 
 ## Design decisions
 
-Short records of the decisions behind the design, in `docs/adr/`:
+Short records of the decisions behind the design will live in `docs/adr/` (not written yet):
 
 - Why SiLA 2, and the gateway as the SiLA server for devices without one
 - Composable capabilities: transport, protocol client and capability traits, with conformance suites
@@ -142,7 +142,7 @@ Short records of the decisions behind the design, in `docs/adr/`:
 - Onboarding a new lab partner
 - Securing the link to a partner lab: outbound connections from the lab, mutual TLS, secrets, and what data leaves the lab
 
-How a platform service builds on this is in `docs/integration/platform.md`, and how LIMS and ELN apps fit in is in `docs/integration/lims-eln.md`.
+How a platform service builds on this will be described in `docs/integration/platform.md`, and how LIMS and ELN apps fit in will be described in `docs/integration/lims-eln.md`.
 
 ## Who built this
 
