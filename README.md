@@ -1,0 +1,150 @@
+# lab
+
+**Most lab devices don't speak SiLA 2, so labs can't plug them into AI or automation platforms.**
+`lab` makes low-spec lab devices available as SiLA 2 servers that a workflow can run against safely: one controller per lab cell at a time, a safe state when that controller disappears, and a recording of every run.
+
+<!-- GIF: Foxglove live view of a run, with a dropped connection and recovery. -->
+
+> Status: work in progress, started 2 December 2026.
+> The [status table](#status) says what runs today; everything listed as "working now" can be reproduced from a clean clone.
+
+## Why
+
+Labs run instruments from many vendors.
+Expensive instruments increasingly ship with standard interfaces such as SiLA 2, but the long tail of cheaper, older or bespoke devices does not: chillers, hotplates, stirrers and pumps that speak a few ASCII commands over a serial line, usually reached over the network through an RS-232-to-Ethernet converter.
+Those devices sit at the centre of chemistry workflows, and every integration with them is a one-off: no discovery, no consistent timestamps, no replay, no single owner while a reaction runs, and no safe state when the software controlling them crashes.
+
+A SiLA 2 client never talks to a device directly; it talks to a SiLA 2 server.
+Instruments with native support run that server themselves.
+For everything else, the `lab` gateway is the server: it speaks the device's own protocol on one side and SiLA 2 on the other, and adds what the device cannot do for itself.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    platform["<b>Platform, LIMS, ELN</b>"]
+    other["<b>Any SiLA 2 client</b>"]
+
+    subgraph orch["Orchestration"]
+        runner["<b>Recipe runner</b><br/>Python, sila2"]
+        hist[("<b>Run history</b><br/>SQLite")]
+    end
+
+    subgraph cell["Lab cell"]
+        gw["<b>Gateway</b><br/>Rust, sila2-rs"]
+        viz["<b>Live view</b><br/>Foxglove, MCAP"]
+        dev["<b>IKA RCT digital</b><br/>labsim in the demo"]
+    end
+
+    platform -. "workflows" .-> runner
+    runner --> hist
+    runner -- "SiLA 2 over TLS" --> gw
+    other -- "reads only" --> gw
+    gw --> viz
+    gw -- "NAMUR over TCP" --> dev
+
+    classDef container fill:#438dd5,stroke:#3c7fc0,color:#fff
+    classDef external fill:#8a8a8a,stroke:#6b6b6b,color:#fff
+    class runner,hist,gw,viz container
+    class platform,other,dev external
+    style orch fill:none,stroke:#888,stroke-dasharray:6 4
+    style cell fill:none,stroke:#888,stroke-dasharray:6 4
+```
+
+Blue: built in the slice. Grey: outside it. Dotted: described, not built.
+
+A run on a cell, with a fault on a critical action, a second client, and a runner that dies:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Recipe runner
+    participant G as Gateway
+    participant P as IKA RCT digital
+    participant O as Other SiLA client
+
+    R->>G: LockController.LockServer(lock id, timeout 30 s)
+    G->>G: start run, open MCAP file
+    R->>G: Heating.SetTargetTemperature(80 °C) [lock id], critical
+    G-xP: OUT_SP_1 80 (connection drops)
+    G-->>R: DeviceUnavailable
+    R->>R: attempt 1 failed, deviation "retried", workflow flagged
+    R->>G: retry after backoff [lock id]
+    G->>P: reconnect, re-arm watchdog, read state back, OUT_SP_1 80
+    G-->>R: OK
+    O->>G: Stirring.SetSpeed(1000)
+    G-->>O: rejected: cell is locked
+    O->>G: Heating.Get_CurrentTemperature
+    G-->>O: temperature (reads stay open)
+    loop hold, heartbeat every 10 s
+        R->>G: CellRun.KeepAlive [lock id]
+    end
+    Note over R: runner killed, heartbeats stop
+    G->>G: lock expires after 30 s
+    G->>P: STOP_1, STOP_4 (cell safe state)
+    G->>G: end run as "expired", close MCAP file
+    Note over R: runner restarts
+    R->>G: CellRun.Get_LastRun
+    G-->>R: expired, safe state applied
+    R->>R: workflow needs_attention
+```
+
+| Component | Language | What it does |
+|---|---|---|
+| `crates/labsim` | Rust | A lab simulator that hosts devices on their real protocols, with virtual time and fault injection: dropped connections, garbage replies, slow replies, no replies, offline periods. First device: the IKA RCT digital hotplate stirrer. |
+| `crates/lab-transport` | Rust | Line-based ASCII over TCP with timeouts and typed errors, as used by serial devices behind an RS-232-to-Ethernet converter. |
+| `crates/ika` | Rust | Protocol client: one method per NAMUR command, with no lab meaning. |
+| `crates/lab-capabilities` | Rust | Composable capability traits (`Heating`, `Stirring`, `CommsWatchdog`) with units, limits and a conformance suite per trait. A device implements the traits it supports. |
+| `crates/sila2-rs` | Rust | A SiLA 2 server library on tonic, including metadata and the standard `LockController`. |
+| `crates/gateway` | Rust | The SiLA 2 server for one lab cell: one actor per device, one feature per capability, cell runs through `LockController`, a safe state when a lock expires, a live Foxglove view and one MCAP file per run. |
+| `runner/` | Python | `labrun`: runs a workflow of recipes and actions against a cell with the official `sila2` client, with retries, critical actions, deviations and a run history in SQLite. |
+
+## Status
+
+| Working now | Next | Later |
+|---|---|---|
+| Nothing yet: the plan is below and code lands daily. | Simulator with fault injection, IKA driver and capability traits with conformance suites. | A platform service for many partners: API, queue, workers and monitoring, as described in `docs/integration/platform.md`. |
+| | SiLA 2 gateway over TLS with a live Foxglove view and MCAP recording. | A durable command journal in the gateway, so a crashed client can ask whether its command ran. |
+| | Cell runs with `LockController`, safe state on lock expiry, and the recipe runner. | Mutual TLS and per-partner identities. |
+| | Failure demos as end-to-end tests in CI. | More devices: a Cavro-protocol syringe pump next, whose dispense is not safe to resend; then chillers, Modbus and HTTP instruments. |
+
+## Quickstart
+
+Available once the gateway and runner land.
+
+```sh
+docker compose up -d                      # simulator and gateway
+labrun run examples/heat-stir-hold.toml   # heat to 80 °C (critical), stir at 400 rpm, hold
+```
+
+Open Foxglove, connect to `ws://localhost:8765` and load `foxglove/layout.json` to watch the run live.
+
+## Failure demos
+
+Each one is a documented command and a test in CI.
+
+| Demo | What happens |
+|---|---|
+| Cable pull during a critical setpoint | The gateway reconnects and reads the device state back, the runner retries, and the workflow completes flagged with a deviation for a scientist to review. |
+| Second client during a run | A stock SiLA 2 client can read the cell's state but cannot send it commands while another client holds the lock. |
+| Runner killed mid-run | Heartbeats stop, the lock expires, the gateway switches heating and stirring off, and `labrun resume` reports that the workflow needs attention instead of carrying on. |
+| Gateway killed mid-run | The hotplate's own watchdog switches heating and stirring off. |
+
+## Design decisions
+
+Short records of the decisions behind the design, in `docs/adr/`:
+
+- Why SiLA 2, and the gateway as the SiLA server for devices without one
+- Composable capabilities: transport, protocol client and capability traits, with conformance suites
+- Why MCAP and Foxglove
+- Cell runs and safe state: `LockController` as a lease, and what happens when its holder disappears
+- Workflows and critical actions: resend versus retry, deviations, and when a workflow needs a scientist
+- Onboarding a new lab partner
+- Securing the link to a partner lab: outbound connections from the lab, mutual TLS, secrets, and what data leaves the lab
+
+How a platform service builds on this is in `docs/integration/platform.md`, and how LIMS and ELN apps fit in is in `docs/integration/lims-eln.md`.
+
+## Who built this
+
+Victor Sandoval: eight years of engineering with a background in control systems, including two years leading the software team at Chemify (robotic chemistry, Glasgow), where I integrated low-spec lab devices such as JULABO chillers, hotplates and overhead stirrers over basic TCP protocols and built higher-level protocols on top of them.
+`lab` is that experience rebuilt in the open, from public device manuals.
