@@ -29,21 +29,21 @@ Needs Rust, `uv`, `openssl` and `nc`.
 Run on 2026-12-04 on macOS arm64, with `sila2` 0.14.0 on Python 3.13 (grpcio 1.86.0, cryptography 51.0.1), tonic 0.14.9 with rustls 0.23 (ring), and OpenSSL 4.0.3.
 "ok" means the client connected and every call returned what it should.
 
-| # | Case | Expected | Result | Client output |
-|---|---|---|---|---|
-| 1 | ECDSA P-256, SAN localhost and 127.0.0.1, dial localhost | ok | ok | ok |
-| 2 | Same, dial 127.0.0.1 | ok | ok | ok |
-| 3 | RSA 2048 key | ok | ok | ok |
-| 4 | SAN DNS:localhost only, dial 127.0.0.1 | fail | fail | SilaConnectionError: UNAVAILABLE - Failed to establish connection to the server |
-| 5 | No SAN, CN=localhost, dial localhost | ok | ok | ok |
-| 6 | No UUID extension | ok | ok | ok; warning: Server certificate is missing the extension 1.3.6.1.4.1.58583 to specify its UUID |
-| 7 | UUID extension does not match Get_ServerUUID | fail | fail | RuntimeError: Server UUID does not match the UUID specified in the server certificate |
-| 8 | UUID extension as a DER UTF8String | fail | fail | ValueError: badly formed hexadecimal UUID string |
-| 9 | Client trusts another CA | fail | fail | SilaConnectionError: UNAVAILABLE - Failed to establish connection to the server |
-| 10 | Client uses the system trust store | fail | fail | SilaConnectionError: UNAVAILABLE - Failed to establish connection to the server |
-| 11 | Insecure client, TLS server | fail | fail | SilaConnectionError: UNAVAILABLE - Failed to establish connection to the server |
-| 12 | TLS client, plaintext server | fail | fail | SSLError: [SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1032) |
-| 13 | Insecure client, plaintext server | ok | ok | ok |
+| #  | Case                                                     | Expected | Result | Client output                                                                                  |
+| -- | -------------------------------------------------------- | -------- | ------ | ---------------------------------------------------------------------------------------------- |
+| 1  | ECDSA P-256, SAN localhost and 127.0.0.1, dial localhost | ok       | ok     | ok                                                                                             |
+| 2  | Same, dial 127.0.0.1                                     | ok       | ok     | ok                                                                                             |
+| 3  | RSA 2048 key                                             | ok       | ok     | ok                                                                                             |
+| 4  | SAN DNS:localhost only, dial 127.0.0.1                   | fail     | fail   | SilaConnectionError: UNAVAILABLE - Failed to establish connection to the server                |
+| 5  | No SAN, CN=localhost, dial localhost                     | ok       | ok     | ok                                                                                             |
+| 6  | No UUID extension                                        | ok       | ok     | ok; warning: Server certificate is missing the extension 1.3.6.1.4.1.58583 to specify its UUID |
+| 7  | UUID extension does not match Get_ServerUUID             | fail     | fail   | RuntimeError: Server UUID does not match the UUID specified in the server certificate          |
+| 8  | UUID extension as a DER UTF8String                       | fail     | fail   | ValueError: badly formed hexadecimal UUID string                                               |
+| 9  | Client trusts another CA                                 | fail     | fail   | SilaConnectionError: UNAVAILABLE - Failed to establish connection to the server                |
+| 10 | Client uses the system trust store                       | fail     | fail   | SilaConnectionError: UNAVAILABLE - Failed to establish connection to the server                |
+| 11 | Insecure client, TLS server                              | fail     | fail   | SilaConnectionError: UNAVAILABLE - Failed to establish connection to the server                |
+| 12 | TLS client, plaintext server                             | fail     | fail   | SSLError: [SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1032)                       |
+| 13 | Insecure client, plaintext server                        | ok       | ok     | ok                                                                                             |
 
 What the results show:
 
