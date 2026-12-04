@@ -103,7 +103,7 @@ sequenceDiagram
 
 | Working now | Next | Later |
 |---|---|---|
-| Nothing yet: the plan is below and code lands daily. | Simulator with fault injection, IKA driver and capability traits with conformance suites. | A platform service for many partners: API, queue, workers and monitoring, to be described in `docs/integration/platform.md`. |
+| Nothing yet. | Simulator with fault injection, IKA driver and capability traits with conformance suites. | A platform service for many partners: API, queue, workers and monitoring, to be described in `docs/integration/platform.md`. |
 | | SiLA 2 gateway over TLS with a live Foxglove view and MCAP recording. | A durable command journal in the gateway, so a crashed client can ask whether its command ran. |
 | | Cell runs with `LockController`, safe state on lock expiry, and the recipe runner. | Mutual TLS and per-partner identities. |
 | | Failure demos as end-to-end tests in CI. | More devices: a Cavro-protocol syringe pump next, whose dispense is not safe to resend; then chillers, Modbus and HTTP instruments. |
