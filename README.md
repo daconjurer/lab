@@ -152,8 +152,3 @@ Short records of the decisions behind the design will live in `docs/adr/` (not w
 - Securing the link to a partner lab: outbound connections from the lab, mutual TLS, secrets, and what data leaves the lab
 
 How a platform service builds on this will be described in `docs/integration/platform.md`, and how LIMS and ELN apps fit in will be described in `docs/integration/lims-eln.md`.
-
-## Docs site
-
-This README is also the project's docs site, built with Astro from `site/`.
-To preview it locally, run `cd site && pnpm install && pnpm dev` and open <http://localhost:4321>.
