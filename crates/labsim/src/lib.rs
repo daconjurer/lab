@@ -59,14 +59,14 @@ pub const GARBAGE: &[u8] = b"\xfe\x13?\xff~\x00 \r\n";
 
 /// A running simulator; dropping it stops it.
 pub struct Simulator {
-    handle: Handle,
+    control: SimControl,
     control_addr: SocketAddr,
     _tasks: JoinSet<()>,
 }
 
 /// Controls a running simulator: what the control port does, for Rust tests that run the simulator in-process.
 #[derive(Clone)]
-pub struct Handle {
+pub struct SimControl {
     clock: Arc<Clock>,
     devices: Arc<HashMap<String, Arc<DeviceState>>>,
 }
@@ -101,22 +101,22 @@ impl Simulator {
             }
             tasks.spawn(run_device(listener, state, clock.clone()));
         }
-        let handle = Handle {
+        let control = SimControl {
             clock,
             devices: Arc::new(states),
         };
-        let control = TcpListener::bind((Ipv4Addr::LOCALHOST, control_port)).await?;
-        let control_addr = control.local_addr()?;
-        tasks.spawn(run_control(control, control_addr, handle.clone()));
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, control_port)).await?;
+        let control_addr = listener.local_addr()?;
+        tasks.spawn(run_control(listener, control_addr, control.clone()));
         Ok(Self {
-            handle,
+            control,
             control_addr,
             _tasks: tasks,
         })
     }
 
-    pub fn handle(&self) -> &Handle {
-        &self.handle
+    pub fn control(&self) -> &SimControl {
+        &self.control
     }
 
     pub fn control_addr(&self) -> SocketAddr {
@@ -124,11 +124,11 @@ impl Simulator {
     }
 
     pub fn device_addr(&self, device: &str) -> Option<SocketAddr> {
-        self.handle.devices.get(device).map(|d| d.addr)
+        self.control.devices.get(device).map(|d| d.addr)
     }
 }
 
-impl Handle {
+impl SimControl {
     pub fn inject_fault(&self, device: &str, fault: Fault) -> Result<(), String> {
         let device = self.device(device)?;
         device.fault.lock().unwrap().set(fault, Instant::now())?;
@@ -274,7 +274,7 @@ async fn skip_line(read: &mut (impl AsyncBufRead + Unpin)) -> io::Result<()> {
     }
 }
 
-async fn run_control(listener: TcpListener, addr: SocketAddr, sim: Handle) {
+async fn run_control(listener: TcpListener, addr: SocketAddr, sim: SimControl) {
     let mut clients = JoinSet::new();
     loop {
         while clients.try_join_next().is_some() {}
@@ -287,7 +287,7 @@ async fn run_control(listener: TcpListener, addr: SocketAddr, sim: Handle) {
     }
 }
 
-async fn serve_control(mut stream: TcpStream, sim: Handle) {
+async fn serve_control(mut stream: TcpStream, sim: SimControl) {
     let (read, mut write) = stream.split();
     let mut lines = BufReader::new(read).lines();
     while let Ok(Some(line)) = lines.next_line().await {

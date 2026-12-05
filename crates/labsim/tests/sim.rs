@@ -139,7 +139,7 @@ async fn over_long_lines_are_discarded() {
     assert!(client.read_line(REPLY_TIMEOUT).await.is_some());
     assert_eq!(client.read_line(REPLY_TIMEOUT).await, None);
     assert_eq!(
-        sim.handle().actions("dev").unwrap(),
+        sim.control().actions("dev").unwrap(),
         [longest.as_str(), "TIME"]
     );
 }
@@ -157,7 +157,7 @@ async fn action_log_records_every_command_in_order() {
         "ok 3\nOUT_SP_1 80\nQUIET\nSTART_1\n"
     );
     assert_eq!(
-        sim.handle().actions("dev").unwrap(),
+        sim.control().actions("dev").unwrap(),
         ["OUT_SP_1 80", "QUIET", "START_1"]
     );
 }

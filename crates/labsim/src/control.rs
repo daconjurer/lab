@@ -8,17 +8,17 @@
 
 use std::time::Duration;
 
-use crate::Handle;
+use crate::SimControl;
 use crate::fault::{Fault, FaultKind, Span};
 
 const USAGE: &str =
     "expected: fault <device> <kind> [once|for <secs>], actions <device> or speed <factor>";
 
-pub(crate) fn execute(sim: &Handle, line: &str) -> String {
+pub(crate) fn execute(sim: &SimControl, line: &str) -> String {
     run(sim, line).unwrap_or_else(|e| format!("error {e}"))
 }
 
-fn run(sim: &Handle, line: &str) -> Result<String, String> {
+fn run(sim: &SimControl, line: &str) -> Result<String, String> {
     let words: Vec<&str> = line.split_whitespace().collect();
     match words.as_slice() {
         ["fault", device, rest @ ..] => {
