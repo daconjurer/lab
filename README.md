@@ -1,7 +1,8 @@
 # lab
 
-**Most lab devices don't speak SiLA 2, so labs can't plug them into AI or automation platforms.**
-`lab` makes low-spec lab devices available as SiLA 2 servers that a workflow can run against safely: one controller per lab cell at a time, a safe state when that controller disappears, and a recording of every run.
+**Most lab devices lack an interface with the guarantees automation needs, so labs cannot plug them into automation platforms that power physical AI workflows reliably.**
+`lab` gives low-spec lab devices that interface: one controller per lab cell at a time, a safe state when that controller disappears, and a recording of every run.
+It speaks SiLA 2, the open standard for lab automation, so any SiLA 2 client can run workflows against those devices.
 
 <!-- GIF: Foxglove live view of a run, with a dropped connection and recovery. -->
 
