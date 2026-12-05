@@ -8,6 +8,13 @@
 > Status: work in progress, started 2 December 2026.
 > The [status table](#status) says what runs today; everything listed as "working now" can be reproduced from a clean clone.
 
+## What is this project about?
+
+This project is an application of the experience I have in software engineering for automated laboratories, using my background in control systems and robotics.
+
+I have integrated low- and high-spec lab devices, from basic TCP protocols to proprietary HTTP-based ones, and generated higher-level purpose-built protocols on top of them to connect them to the lab.
+`lab` is that experience rebuilt in the open, from public device manuals.
+
 ## Why
 
 Labs run instruments from many vendors.
@@ -148,8 +155,3 @@ How a platform service builds on this will be described in `docs/integration/pla
 
 This README is also the project's docs site, built with Astro from `site/`.
 To preview it locally, run `cd site && pnpm install && pnpm dev` and open <http://localhost:4321>.
-
-## Who built this
-
-Victor Sandoval: eight years of engineering with a background in control systems, including two years leading the software team at Chemify (robotic chemistry, Glasgow), where I integrated low-spec lab devices such as JULABO chillers, hotplates and overhead stirrers over basic TCP protocols and built higher-level protocols on top of them.
-`lab` is that experience rebuilt in the open, from public device manuals.
