@@ -144,6 +144,11 @@ Short records of the decisions behind the design will live in `docs/adr/` (not w
 
 How a platform service builds on this will be described in `docs/integration/platform.md`, and how LIMS and ELN apps fit in will be described in `docs/integration/lims-eln.md`.
 
+## Docs site
+
+This README is also the project's docs site, built with Astro from `site/`.
+To preview it locally, run `cd site && pnpm install && pnpm dev` and open <http://localhost:4321>.
+
 ## Who built this
 
 Victor Sandoval: eight years of engineering with a background in control systems, including two years leading the software team at Chemify (robotic chemistry, Glasgow), where I integrated low-spec lab devices such as JULABO chillers, hotplates and overhead stirrers over basic TCP protocols and built higher-level protocols on top of them.
