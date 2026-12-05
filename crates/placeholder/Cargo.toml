@@ -1,7 +1,0 @@
-# Cargo rejects a workspace with no members. Delete this crate once the first real crate lands in crates/.
-[package]
-name = "placeholder"
-version = "0.0.0"
-edition.workspace = true
-rust-version.workspace = true
-publish = false

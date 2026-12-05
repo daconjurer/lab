@@ -1,0 +1,155 @@
+//! Fault injection: what goes wrong, for how long, and which command it hits.
+//!
+//! Faults model what a driver sees through a serial device server (see the plan's "Serial devices on a network").
+//! Durations are real time, not virtual time: they act on the connection, which the client times in real time.
+
+use std::time::Duration;
+
+use tokio::time::Instant;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FaultKind {
+    /// Close the connection instead of handling the command (device server or network down).
+    Drop,
+    /// Handle the command, but reply with junk bytes (line noise, wrong baud rate).
+    Garbage,
+    /// Handle the command, but send the reply only after this real delay.
+    Slow(Duration),
+    /// Keep the connection open and never answer (device switched off behind the device server).
+    NoReply,
+    /// Close the device port: drop the connection and refuse new ones until the fault ends.
+    Offline,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Span {
+    /// The next command only.
+    Once,
+    /// Every command for this long, starting now.
+    For(Duration),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fault {
+    pub kind: FaultKind,
+    pub span: Span,
+}
+
+/// The fault a device has right now; a new fault replaces the old one.
+#[derive(Debug, Default)]
+pub(crate) struct FaultSlot(Option<(FaultKind, Option<Instant>)>);
+
+impl FaultSlot {
+    pub fn set(&mut self, fault: Fault, now: Instant) -> Result<(), String> {
+        let until = match fault.span {
+            Span::Once if fault.kind == FaultKind::Offline => {
+                return Err("offline needs a duration: offline for <secs>".into());
+            }
+            Span::Once => None,
+            Span::For(duration) => Some(now + duration),
+        };
+        self.0 = Some((fault.kind, until));
+        Ok(())
+    }
+
+    /// The fault that hits a command received now; a `once` fault is used up by it.
+    pub fn on_command(&mut self, now: Instant) -> Option<FaultKind> {
+        match self.0 {
+            Some((kind, None)) => {
+                self.0 = None;
+                Some(kind)
+            }
+            Some((kind, Some(until))) if now < until => Some(kind),
+            _ => {
+                self.0 = None;
+                None
+            }
+        }
+    }
+
+    /// When the device comes back, if it is offline now.
+    pub fn offline_until(&self, now: Instant) -> Option<Instant> {
+        match self.0 {
+            Some((FaultKind::Offline, Some(until))) if now < until => Some(until),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SEC: Duration = Duration::from_secs(1);
+
+    fn fault(kind: FaultKind, span: Span) -> Fault {
+        Fault { kind, span }
+    }
+
+    #[test]
+    fn once_hits_the_next_command_only() {
+        let now = Instant::now();
+        let mut slot = FaultSlot::default();
+        slot.set(fault(FaultKind::Garbage, Span::Once), now)
+            .unwrap();
+        assert_eq!(slot.on_command(now + 10 * SEC), Some(FaultKind::Garbage));
+        assert_eq!(slot.on_command(now + 10 * SEC), None);
+    }
+
+    #[test]
+    fn for_hits_every_command_until_it_ends() {
+        let now = Instant::now();
+        let mut slot = FaultSlot::default();
+        slot.set(fault(FaultKind::NoReply, Span::For(2 * SEC)), now)
+            .unwrap();
+        assert_eq!(slot.on_command(now), Some(FaultKind::NoReply));
+        assert_eq!(slot.on_command(now + SEC), Some(FaultKind::NoReply));
+        assert_eq!(slot.on_command(now + 2 * SEC), None);
+        assert_eq!(
+            slot.on_command(now + SEC),
+            None,
+            "an ended fault stays ended"
+        );
+    }
+
+    #[test]
+    fn a_new_fault_replaces_the_old_one() {
+        let now = Instant::now();
+        let mut slot = FaultSlot::default();
+        slot.set(fault(FaultKind::Drop, Span::For(SEC)), now)
+            .unwrap();
+        slot.set(fault(FaultKind::Slow(SEC), Span::Once), now)
+            .unwrap();
+        assert_eq!(slot.on_command(now), Some(FaultKind::Slow(SEC)));
+        assert_eq!(slot.on_command(now), None);
+    }
+
+    #[test]
+    fn offline_lasts_for_its_duration() {
+        let now = Instant::now();
+        let mut slot = FaultSlot::default();
+        slot.set(fault(FaultKind::Offline, Span::For(3 * SEC)), now)
+            .unwrap();
+        assert_eq!(slot.offline_until(now + SEC), Some(now + 3 * SEC));
+        assert_eq!(slot.offline_until(now + 3 * SEC), None);
+    }
+
+    #[test]
+    fn offline_needs_a_duration() {
+        let mut slot = FaultSlot::default();
+        assert!(
+            slot.set(fault(FaultKind::Offline, Span::Once), Instant::now())
+                .is_err()
+        );
+        assert_eq!(slot.offline_until(Instant::now()), None);
+    }
+
+    #[test]
+    fn other_faults_are_not_offline() {
+        let now = Instant::now();
+        let mut slot = FaultSlot::default();
+        slot.set(fault(FaultKind::Drop, Span::For(SEC)), now)
+            .unwrap();
+        assert_eq!(slot.offline_until(now), None);
+    }
+}

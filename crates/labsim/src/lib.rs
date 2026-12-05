@@ -1,0 +1,254 @@
+//! A lab simulator: hosts simulated devices, each on its own TCP device port speaking the device's real protocol,
+//! plus one control port for the test harness (see [`control`]).
+//!
+//! Shared machinery for every device: virtual time with a speed factor ([`Clock`]), an action log of every command received,
+//! and fault injection ([`Fault`]).
+//!
+//! Device ports use line-based ASCII as the NAMUR devices do: a command is one line ended by LF, surrounding whitespace
+//! (CR, spaces) is trimmed, and replies are sent as `<reply> \r\n`.
+//! Like a serial device server in raw mode, a device port serves one client at a time; a second connection is closed at once.
+
+pub mod clock;
+pub mod config;
+pub mod control;
+pub mod fault;
+
+use std::collections::HashMap;
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
+use tokio::task::JoinSet;
+use tokio::time::Instant;
+
+pub use clock::Clock;
+pub use fault::{Fault, FaultKind, Span};
+
+use fault::FaultSlot;
+
+/// A simulated device: its model and its protocol.
+pub trait SimDevice: Send + 'static {
+    /// Advances the model to virtual time `now`; called before every command.
+    fn step(&mut self, now: Duration);
+
+    /// Handles one command (terminator and surrounding whitespace removed) and returns the reply line, if the device sends one.
+    fn handle(&mut self, command: &str) -> Option<String>;
+}
+
+/// A device to host: its id, its device port (0 picks a free one) and its model.
+pub struct Device {
+    pub id: String,
+    pub port: u16,
+    pub model: Box<dyn SimDevice>,
+}
+
+/// Junk sent instead of a reply under a `garbage` fault: non-ASCII bytes, then a line end so the client reads a bad line.
+pub const GARBAGE: &[u8] = b"\xfe\x13?\xff~\x00 \r\n";
+
+/// A running simulator; dropping it stops it.
+pub struct Simulator {
+    handle: Handle,
+    control_addr: SocketAddr,
+    _tasks: JoinSet<()>,
+}
+
+/// Controls a running simulator: what the control port does, for Rust tests that run the simulator in-process.
+#[derive(Clone)]
+pub struct Handle {
+    clock: Arc<Clock>,
+    devices: Arc<HashMap<String, Arc<DeviceState>>>,
+}
+
+struct DeviceState {
+    addr: SocketAddr,
+    model: Mutex<Box<dyn SimDevice>>,
+    actions: Mutex<Vec<String>>,
+    fault: Mutex<FaultSlot>,
+    /// Woken when a fault is injected, so the device port can go offline.
+    fault_changed: Notify,
+}
+
+impl Simulator {
+    /// Binds the control port and every device port on localhost, then serves them in the background.
+    pub async fn start(control_port: u16, speed: f64, devices: Vec<Device>) -> io::Result<Self> {
+        let invalid = |e| io::Error::new(io::ErrorKind::InvalidInput, e);
+        let clock = Arc::new(Clock::new(clock::check_speed(speed).map_err(invalid)?));
+        let mut tasks = JoinSet::new();
+        let mut states = HashMap::new();
+        for device in devices {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, device.port)).await?;
+            let state = Arc::new(DeviceState {
+                addr: listener.local_addr()?,
+                model: Mutex::new(device.model),
+                actions: Mutex::default(),
+                fault: Mutex::default(),
+                fault_changed: Notify::new(),
+            });
+            if states.insert(device.id.clone(), state.clone()).is_some() {
+                return Err(invalid(format!("duplicate device id {}", device.id)));
+            }
+            tasks.spawn(run_device(listener, state, clock.clone()));
+        }
+        let handle = Handle {
+            clock,
+            devices: Arc::new(states),
+        };
+        let control = TcpListener::bind((Ipv4Addr::LOCALHOST, control_port)).await?;
+        let control_addr = control.local_addr()?;
+        tasks.spawn(run_control(control, handle.clone()));
+        Ok(Self {
+            handle,
+            control_addr,
+            _tasks: tasks,
+        })
+    }
+
+    pub fn handle(&self) -> &Handle {
+        &self.handle
+    }
+
+    pub fn control_addr(&self) -> SocketAddr {
+        self.control_addr
+    }
+
+    pub fn device_addr(&self, device: &str) -> Option<SocketAddr> {
+        self.handle.devices.get(device).map(|d| d.addr)
+    }
+}
+
+impl Handle {
+    pub fn inject_fault(&self, device: &str, fault: Fault) -> Result<(), String> {
+        let device = self.device(device)?;
+        device.fault.lock().unwrap().set(fault, Instant::now())?;
+        device.fault_changed.notify_one();
+        Ok(())
+    }
+
+    /// Every command the device received, in order, including those a fault kept from the device.
+    pub fn actions(&self, device: &str) -> Result<Vec<String>, String> {
+        Ok(self.device(device)?.actions.lock().unwrap().clone())
+    }
+
+    pub fn set_speed(&self, speed: f64) -> Result<(), String> {
+        self.clock.set_speed(clock::check_speed(speed)?);
+        Ok(())
+    }
+
+    /// Virtual time since the simulator started.
+    pub fn now(&self) -> Duration {
+        self.clock.now()
+    }
+
+    fn device(&self, id: &str) -> Result<&DeviceState, String> {
+        self.devices
+            .get(id)
+            .map(|d| &**d)
+            .ok_or_else(|| format!("unknown device {id}"))
+    }
+}
+
+/// Serves one device port: one client at a time, closed while the device is offline.
+async fn run_device(listener: TcpListener, device: Arc<DeviceState>, clock: Arc<Clock>) {
+    let mut listener = Some(listener);
+    let mut client = None;
+    loop {
+        let offline_until = device.fault.lock().unwrap().offline_until(Instant::now());
+        if let Some(until) = offline_until {
+            // Closing the listener makes new connects fail with "connection refused".
+            listener = None;
+            client = None;
+            tokio::select! {
+                _ = tokio::time::sleep_until(until) => {}
+                _ = device.fault_changed.notified() => {}
+            }
+            continue;
+        }
+        let Some(open) = &listener else {
+            match TcpListener::bind(device.addr).await {
+                Ok(l) => listener = Some(l),
+                Err(e) => {
+                    eprintln!("labsim: cannot reopen {}: {e}; retrying", device.addr);
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            }
+            continue;
+        };
+        tokio::select! {
+            accepted = open.accept() => {
+                // A second client is dropped at once, as a serial device server in raw mode does.
+                if let (Ok((stream, _)), None) = (accepted, &client) {
+                    client = Some(Box::pin(serve(stream, device.clone(), clock.clone())));
+                }
+            }
+            _ = async { client.as_mut().unwrap().await }, if client.is_some() => client = None,
+            _ = device.fault_changed.notified() => {}
+        }
+    }
+}
+
+async fn serve(mut stream: TcpStream, device: Arc<DeviceState>, clock: Arc<Clock>) {
+    let (read, mut write) = stream.split();
+    let mut read = BufReader::new(read);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match read.read_until(b'\n', &mut line).await {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        let command = String::from_utf8_lossy(&line).trim().to_owned();
+        if command.is_empty() {
+            continue;
+        }
+        device.actions.lock().unwrap().push(command.clone());
+        let fault = device.fault.lock().unwrap().on_command(Instant::now());
+        let reply = match fault {
+            Some(FaultKind::Drop | FaultKind::Offline) => return,
+            Some(FaultKind::NoReply) => continue,
+            _ => {
+                let mut model = device.model.lock().unwrap();
+                model.step(clock.now());
+                model.handle(&command)
+            }
+        };
+        let bytes = match (fault, reply) {
+            (Some(FaultKind::Garbage), _) => GARBAGE.to_vec(),
+            (_, Some(reply)) => format!("{reply} \r\n").into_bytes(),
+            (_, None) => continue,
+        };
+        if let Some(FaultKind::Slow(delay)) = fault {
+            tokio::time::sleep(delay).await;
+        }
+        if write.write_all(&bytes).await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn run_control(listener: TcpListener, sim: Handle) {
+    let mut clients = JoinSet::new();
+    loop {
+        while clients.try_join_next().is_some() {}
+        if let Ok((stream, _)) = listener.accept().await {
+            clients.spawn(serve_control(stream, sim.clone()));
+        }
+    }
+}
+
+async fn serve_control(mut stream: TcpStream, sim: Handle) {
+    let (read, mut write) = stream.split();
+    let mut lines = BufReader::new(read).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let reply = control::execute(&sim, &line) + "\n";
+        if write.write_all(reply.as_bytes()).await.is_err() {
+            return;
+        }
+    }
+}
