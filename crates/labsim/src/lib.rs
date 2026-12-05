@@ -7,6 +7,7 @@
 //! Device ports use line-based ASCII as the NAMUR devices do: a command is one line ended by LF, surrounding whitespace
 //! (CR, spaces) is trimmed, and replies are sent as `<reply> \r\n`.
 //! Like a serial device server in raw mode, a device port serves one client at a time; a second connection is closed at once.
+//! A line longer than [`MAX_LINE`] bytes is discarded up to its line end, unhandled and unlogged.
 
 pub mod clock;
 pub mod config;
@@ -19,7 +20,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
@@ -45,6 +46,10 @@ pub struct Device {
     pub port: u16,
     pub model: Box<dyn SimDevice>,
 }
+
+/// Longest command line a device port accepts, terminator included.
+/// The RCT digital manual allows 80 characters; this leaves room for other devices.
+pub const MAX_LINE: usize = 200;
 
 /// Junk sent instead of a reply under a `garbage` fault: non-ASCII bytes, then a line end so the client reads a bad line.
 pub const GARBAGE: &[u8] = b"\xfe\x13?\xff~\x00 \r\n";
@@ -196,9 +201,19 @@ async fn serve(mut stream: TcpStream, device: Arc<DeviceState>, clock: Arc<Clock
     let mut line = Vec::new();
     loop {
         line.clear();
-        match read.read_until(b'\n', &mut line).await {
+        match (&mut read)
+            .take(MAX_LINE as u64)
+            .read_until(b'\n', &mut line)
+            .await
+        {
             Ok(0) | Err(_) => return,
             Ok(_) => {}
+        }
+        if line.len() == MAX_LINE && line.last() != Some(&b'\n') {
+            if skip_line(&mut read).await.is_err() {
+                return;
+            }
+            continue;
         }
         let command = String::from_utf8_lossy(&line).trim().to_owned();
         if command.is_empty() {
@@ -225,6 +240,26 @@ async fn serve(mut stream: TcpStream, device: Arc<DeviceState>, clock: Arc<Clock
         }
         if write.write_all(&bytes).await.is_err() {
             return;
+        }
+    }
+}
+
+/// Discards input up to and including the next LF; fails on EOF.
+async fn skip_line(read: &mut (impl AsyncBufRead + Unpin)) -> io::Result<()> {
+    loop {
+        let buf = read.fill_buf().await?;
+        if buf.is_empty() {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        match buf.iter().position(|&b| b == b'\n') {
+            Some(i) => {
+                read.consume(i + 1);
+                return Ok(());
+            }
+            None => {
+                let n = buf.len();
+                read.consume(n);
+            }
         }
     }
 }

@@ -4,7 +4,7 @@ use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use labsim::{Device, GARBAGE, SimDevice, Simulator};
+use labsim::{Device, GARBAGE, MAX_LINE, SimDevice, Simulator};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -115,6 +115,33 @@ async fn replies_end_with_blank_cr_lf_and_quiet_commands_get_none() {
     // Bare LF, extra whitespace and blank lines are accepted, as the manual's terminator is ambiguous.
     client.write.write_all(b"\r\n  TIME\n").await.unwrap();
     assert!(client.read_line(REPLY_TIMEOUT).await.is_some());
+}
+
+#[tokio::test]
+async fn over_long_lines_are_discarded() {
+    let sim = start(1.0).await;
+    let mut client = Client::connect(device(&sim)).await;
+    // The longest accepted line: MAX_LINE bytes with its LF.
+    let longest = "A".repeat(MAX_LINE - 1);
+    client
+        .write
+        .write_all(format!("{longest}\n").as_bytes())
+        .await
+        .unwrap();
+    assert!(client.read_line(REPLY_TIMEOUT).await.is_some());
+    // One byte more is dropped up to its LF; the next line is handled.
+    let too_long = "B".repeat(MAX_LINE * 3);
+    client
+        .write
+        .write_all(format!("{too_long}\nTIME\n").as_bytes())
+        .await
+        .unwrap();
+    assert!(client.read_line(REPLY_TIMEOUT).await.is_some());
+    assert_eq!(client.read_line(REPLY_TIMEOUT).await, None);
+    assert_eq!(
+        sim.handle().actions("dev").unwrap(),
+        [longest.as_str(), "TIME"]
+    );
 }
 
 #[tokio::test]
