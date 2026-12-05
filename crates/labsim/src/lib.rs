@@ -51,6 +51,9 @@ pub struct Device {
 /// The RCT digital manual allows 80 characters; this leaves room for other devices.
 pub const MAX_LINE: usize = 200;
 
+/// Pause after a failed `accept` before the next one.
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+
 /// Junk sent instead of a reply under a `garbage` fault: non-ASCII bytes, then a line end so the client reads a bad line.
 pub const GARBAGE: &[u8] = b"\xfe\x13?\xff~\x00 \r\n";
 
@@ -104,7 +107,7 @@ impl Simulator {
         };
         let control = TcpListener::bind((Ipv4Addr::LOCALHOST, control_port)).await?;
         let control_addr = control.local_addr()?;
-        tasks.spawn(run_control(control, handle.clone()));
+        tasks.spawn(run_control(control, control_addr, handle.clone()));
         Ok(Self {
             handle,
             control_addr,
@@ -183,12 +186,13 @@ async fn run_device(listener: TcpListener, device: Arc<DeviceState>, clock: Arc<
             continue;
         };
         tokio::select! {
-            accepted = open.accept() => {
+            accepted = open.accept() => match accepted {
                 // A second client is dropped at once, as a serial device server in raw mode does.
-                if let (Ok((stream, _)), None) = (accepted, &client) {
+                Ok((stream, _)) => if client.is_none() {
                     client = Some(Box::pin(serve(stream, device.clone(), clock.clone())));
-                }
-            }
+                },
+                Err(e) => accept_failed(device.addr, e).await,
+            },
             _ = async { client.as_mut().unwrap().await }, if client.is_some() => client = None,
             _ = device.fault_changed.notified() => {}
         }
@@ -244,6 +248,12 @@ async fn serve(mut stream: TcpStream, device: Arc<DeviceState>, clock: Arc<Clock
     }
 }
 
+/// Logs a failed `accept` and pauses, so a persistent error (such as running out of file descriptors) does not spin.
+async fn accept_failed(addr: SocketAddr, error: io::Error) {
+    eprintln!("labsim: accept on {addr} failed: {error}; retrying");
+    tokio::time::sleep(ACCEPT_RETRY).await;
+}
+
 /// Discards input up to and including the next LF; fails on EOF.
 async fn skip_line(read: &mut (impl AsyncBufRead + Unpin)) -> io::Result<()> {
     loop {
@@ -264,12 +274,15 @@ async fn skip_line(read: &mut (impl AsyncBufRead + Unpin)) -> io::Result<()> {
     }
 }
 
-async fn run_control(listener: TcpListener, sim: Handle) {
+async fn run_control(listener: TcpListener, addr: SocketAddr, sim: Handle) {
     let mut clients = JoinSet::new();
     loop {
         while clients.try_join_next().is_some() {}
-        if let Ok((stream, _)) = listener.accept().await {
-            clients.spawn(serve_control(stream, sim.clone()));
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                clients.spawn(serve_control(stream, sim.clone()));
+            }
+            Err(e) => accept_failed(addr, e).await,
         }
     }
 }
