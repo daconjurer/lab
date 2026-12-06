@@ -8,6 +8,13 @@
 //! (CR, spaces) is trimmed, and replies are sent as `<reply> \r\n`.
 //! Like a serial device server in raw mode, a device port serves one client at a time; a second connection is closed at once.
 //! A line longer than [`MAX_LINE`] bytes is discarded up to its line end, unhandled and unlogged.
+//!
+//! To try it, start the sample configuration and drive it from Python (standard library only):
+//!
+//! ```text
+//! cargo run -p labsim -- --config crates/labsim/examples/labsim.toml
+//! python3 crates/labsim/examples/try.py
+//! ```
 
 pub mod clock;
 pub mod config;

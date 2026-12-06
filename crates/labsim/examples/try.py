@@ -1,0 +1,59 @@
+"""Drives a running labsim from Python, using only the standard library.
+
+Start the simulator with the sample config first:
+
+    cargo run -p labsim -- --config crates/labsim/examples/labsim.toml
+
+then run `python3 crates/labsim/examples/try.py`.
+"""
+
+import socket
+
+CONTROL = ("127.0.0.1", 4100)
+DEVICE = ("127.0.0.1", 5001)
+
+
+def read_line(sock: socket.socket) -> bytes:
+    """Reads one line, up to and including LF."""
+    line = b""
+    while not line.endswith(b"\n"):
+        byte = sock.recv(1)
+        if not byte:
+            raise ConnectionError("connection closed")
+        line += byte
+    return line
+
+
+def control(sock: socket.socket, command: str) -> list[str]:
+    """Sends a control command; returns the reply line and any lines it announces (`ok <n>`)."""
+    sock.sendall(f"{command}\n".encode())
+    reply = read_line(sock).decode().strip()
+    lines = [reply]
+    words = reply.split()
+    if words[0] == "ok" and len(words) == 2:
+        lines += [read_line(sock).decode().strip() for _ in range(int(words[1]))]
+    return lines
+
+
+def main() -> None:
+    device = socket.create_connection(DEVICE, timeout=1)
+    ctl = socket.create_connection(CONTROL, timeout=1)
+
+    # Device commands end with a blank, CR and LF, as on the RCT digital; replies end the same way.
+    device.sendall(b"IN_PV_1 \r\n")
+    print("reply:", read_line(device))
+
+    # Inject a fault: the next command gets no reply, as when the device is switched off.
+    print("fault:", control(ctl, "fault rct-1 no_reply once"))
+    device.sendall(b"IN_PV_2 \r\n")
+    try:
+        print("reply:", read_line(device))
+    except TimeoutError:
+        print("reply: none within 1 s, as injected")
+
+    # The action log has every command the device received, faulted ones included.
+    print("actions:", control(ctl, "actions rct-1")[1:])
+
+
+if __name__ == "__main__":
+    main()
