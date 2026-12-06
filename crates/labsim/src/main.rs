@@ -1,7 +1,18 @@
+use std::path::PathBuf;
 use std::process::ExitCode;
 
+use clap::Parser;
 use labsim::Simulator;
 use labsim::config::Config;
+
+/// A lab simulator: hosts simulated devices on their real protocols, with virtual time and fault injection.
+#[derive(Parser)]
+#[command(version, about)]
+struct Args {
+    /// The labsim.toml to run (see crates/labsim/examples/labsim.toml).
+    #[arg(long, value_name = "FILE")]
+    config: PathBuf,
+}
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -12,14 +23,9 @@ async fn main() -> ExitCode {
 
 /// Runs until killed; returns only on a startup error.
 async fn run() -> Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let [flag, path] = args.as_slice() else {
-        return Err("usage: labsim --config <labsim.toml>".into());
-    };
-    if flag != "--config" {
-        return Err("usage: labsim --config <labsim.toml>".into());
-    }
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let args = Args::parse();
+    let path = args.config.display();
+    let text = std::fs::read_to_string(&args.config).map_err(|e| format!("{path}: {e}"))?;
     let config = Config::from_toml(&text).map_err(|e| format!("{path}: {e}"))?;
     let devices = config.build_devices().map_err(|e| format!("{path}: {e}"))?;
     let sim = Simulator::start(config.control_port, config.speed, devices)
