@@ -1,4 +1,4 @@
-//! Virtual time: real time scaled by a speed factor that can change while the simulator runs.
+//! Virtual time: wall-clock time scaled by a speed factor that can change while the simulator runs.
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -7,18 +7,20 @@ use tokio::time::Instant;
 
 /// Virtual time since the simulator started, running `speed` times faster than real time.
 #[derive(Debug)]
-pub struct Clock(Mutex<State>);
+pub struct Clock(Mutex<Anchor>);
 
+/// The clock's anchor: virtual time is measured from here, and a speed change moves it.
 #[derive(Debug, Clone, Copy)]
-struct State {
-    /// Real instant of the last speed change (or of the start).
+struct Anchor {
+    /// Wall-clock instant of the last speed change (or of the start).
     real: Instant,
     /// Virtual time at `real`.
     virtual_time: Duration,
+    /// Virtual seconds per wall-clock second since `real`.
     speed: f64,
 }
 
-impl State {
+impl Anchor {
     fn at(&self, real: Instant) -> Duration {
         self.virtual_time
             + real
@@ -34,13 +36,14 @@ impl Clock {
     }
 
     fn starting_at(real: Instant, speed: f64) -> Self {
-        Self(Mutex::new(State {
+        Self(Mutex::new(Anchor {
             real,
             virtual_time: Duration::ZERO,
             speed,
         }))
     }
 
+    /// Virtual time since the start.
     pub fn now(&self) -> Duration {
         self.at(Instant::now())
     }
@@ -56,7 +59,7 @@ impl Clock {
 
     fn set_speed_at(&self, real: Instant, speed: f64) {
         let mut state = self.0.lock().unwrap();
-        *state = State {
+        *state = Anchor {
             real,
             virtual_time: state.at(real),
             speed,

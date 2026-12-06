@@ -1,5 +1,11 @@
 """Drives a running labsim from Python, using only the standard library.
 
+The commands and framing follow the reference device, the IKA RCT digital hotplate stirrer: NAMUR commands such as
+`IN_PV_1` (read the external temperature), ended by a blank, CR and LF.
+Its public manual, "IKA Plate (RCT digital) / RCT 5 digital" (document 20000023651g_EN, 04/2024, pp. 29-31), is at
+https://www.wolflabs.co.uk/documents/IKA_Stirrers-magnetic_RCT-digital-manual.pdf
+Until the simulated RCT digital lands, the sample config runs an `echo` device, which replies with the command itself.
+
 Start the simulator with the sample config first:
 
     cargo run -p labsim -- --config crates/labsim/examples/labsim.toml

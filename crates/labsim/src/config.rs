@@ -1,5 +1,8 @@
 //! `labsim.toml`: the control port, the speed factor and the devices to host.
 //!
+//! [`Config`] is the format's definition: every field is documented on the structs below, and unknown fields are rejected.
+//! A commented sample lives in `crates/labsim/examples/labsim.toml`.
+//!
 //! ```toml
 //! control_port = 4100
 //! speed = 60          # optional, default 1
@@ -14,29 +17,39 @@ use serde::Deserialize;
 
 use crate::{Device, SimDevice};
 
+/// A whole `labsim.toml`: one simulator process and the devices it hosts.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// TCP port of the control port, shared by every device (faults, action log, speed); 0 picks a free one.
     pub control_port: u16,
+    /// How many times faster than real time virtual time runs; optional, 1 (real time) when absent.
     #[serde(default = "real_time")]
     pub speed: f64,
+    /// The devices to host, one `[[device]]` table each; none is valid but hosts nothing.
     #[serde(default, rename = "device")]
     pub devices: Vec<DeviceConfig>,
 }
 
+/// One `[[device]]` table: a simulated device on its own device port.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeviceConfig {
+    /// Name the control port and the action log use for this device, such as `rct-1`; unique per file.
     pub id: String,
+    /// Which simulated device to run; `echo` for now, which replies with the command itself.
     pub kind: String,
+    /// TCP port of this device's port; 0 picks a free one.
     pub port: u16,
 }
 
+/// Default for [`Config::speed`]: serde's `default` takes a function, not a literal, so this one returns 1.0.
 fn real_time() -> f64 {
     1.0
 }
 
 impl Config {
+    /// Parses a `labsim.toml`; the error names the line and field at fault.
     pub fn from_toml(text: &str) -> Result<Self, String> {
         toml::from_str(text).map_err(|e| e.to_string())
     }

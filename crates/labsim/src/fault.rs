@@ -7,11 +7,12 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+/// What goes wrong on the device port.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FaultKind {
     /// Close the connection instead of handling the command (device server or network down).
     Drop,
-    /// Handle the command, but reply with junk bytes (line noise, wrong baud rate).
+    /// Handle the command, but reply with junk bytes (line noise, wrong communication configurations, hardware issues).
     Garbage,
     /// Handle the command, but send the reply only after this real delay.
     Slow(Duration),
@@ -21,6 +22,7 @@ pub enum FaultKind {
     Offline,
 }
 
+/// How long a fault lasts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Span {
     /// The next command only.
@@ -29,9 +31,12 @@ pub enum Span {
     For(Duration),
 }
 
+/// A fault to inject into one device.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Fault {
+    /// What goes wrong.
     pub kind: FaultKind,
+    /// For how long.
     pub span: Span,
 }
 

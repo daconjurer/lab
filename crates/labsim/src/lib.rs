@@ -16,6 +16,8 @@
 //! python3 crates/labsim/examples/try.py
 //! ```
 
+#![warn(missing_docs)]
+
 pub mod clock;
 pub mod config;
 pub mod control;
@@ -49,8 +51,11 @@ pub trait SimDevice: Send + 'static {
 
 /// A device to host: its id, its device port (0 picks a free one) and its model.
 pub struct Device {
+    /// Name the control port and the action log use for this device, such as `rct-1`.
     pub id: String,
+    /// TCP port of the device port on localhost; 0 picks a free one, see [`Simulator::device_addr`].
     pub port: u16,
+    /// The simulated device itself.
     pub model: Box<dyn SimDevice>,
 }
 
@@ -122,20 +127,24 @@ impl Simulator {
         })
     }
 
+    /// The in-process control: what the control port does, for Rust tests.
     pub fn control(&self) -> &SimControl {
         &self.control
     }
 
+    /// Where the control port listens.
     pub fn control_addr(&self) -> SocketAddr {
         self.control_addr
     }
 
+    /// Where a device's port listens, or `None` for an unknown device id.
     pub fn device_addr(&self, device: &str) -> Option<SocketAddr> {
         self.control.devices.get(device).map(|d| d.addr)
     }
 }
 
 impl SimControl {
+    /// Injects a fault into a device, replacing any fault it has; fails on an unknown device or an `offline` fault without a duration.
     pub fn inject_fault(&self, device: &str, fault: Fault) -> Result<(), String> {
         let device = self.device(device)?;
         device.fault.lock().unwrap().set(fault, Instant::now())?;
@@ -148,6 +157,7 @@ impl SimControl {
         Ok(self.device(device)?.actions.lock().unwrap().clone())
     }
 
+    /// Changes the speed factor from now on, keeping virtual time already passed; fails unless positive and finite.
     pub fn set_speed(&self, speed: f64) -> Result<(), String> {
         self.clock.set_speed(clock::check_speed(speed)?);
         Ok(())
