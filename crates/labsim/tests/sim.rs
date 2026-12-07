@@ -281,7 +281,18 @@ async fn control_port_reports_errors() {
             "fault dev offline",
             "error offline needs a duration: offline for <secs>\n",
         ),
-        ("speed 0", "error speed must be a positive number, got 0\n"),
+        (
+            "speed 0",
+            "error speed must be above 0 and at most 86400, got 0\n",
+        ),
+        (
+            "speed 86401",
+            "error speed must be above 0 and at most 86400, got 86401\n",
+        ),
+        (
+            "fault dev garbage for 1.5e19",
+            "error fault duration too long\n",
+        ),
         ("actions nope", "error unknown device nope\n"),
     ] {
         assert_eq!(control(&sim, command).await, error, "{command}");

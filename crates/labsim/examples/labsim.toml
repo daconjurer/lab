@@ -4,7 +4,7 @@
 # The control port, shared by every device (faults, action log, speed).
 control_port = 4100
 
-# Virtual time runs this many times faster than real time; optional, default 1.
+# Virtual time runs this many times faster than real time; optional, default 1, at most 86400 (one day per real second).
 speed = 60
 
 # One table per device, each on its own device port.

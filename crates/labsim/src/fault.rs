@@ -51,7 +51,9 @@ impl FaultSlot {
                 return Err("offline needs a duration: offline for <secs>".into());
             }
             Span::Once => None,
-            Span::For(duration) => Some(now + duration),
+            Span::For(duration) => {
+                Some(now.checked_add(duration).ok_or("fault duration too long")?)
+            }
         };
         self.0 = Some((fault.kind, until));
         Ok(())
@@ -147,6 +149,19 @@ mod tests {
                 .is_err()
         );
         assert_eq!(slot.offline_until(Instant::now()), None);
+    }
+
+    #[test]
+    fn a_duration_past_the_clock_range_is_refused() {
+        let mut slot = FaultSlot::default();
+        assert!(
+            slot.set(
+                fault(FaultKind::Garbage, Span::For(Duration::MAX)),
+                Instant::now()
+            )
+            .is_err()
+        );
+        assert_eq!(slot.on_command(Instant::now()), None);
     }
 
     #[test]

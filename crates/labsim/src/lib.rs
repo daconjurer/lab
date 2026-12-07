@@ -26,7 +26,7 @@ pub mod fault;
 use std::collections::HashMap;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -69,6 +69,13 @@ const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 /// Junk sent instead of a reply under a `garbage` fault: non-ASCII bytes, then a line end so the client reads a bad line.
 pub const GARBAGE: &[u8] = b"\xfe\x13?\xff~\x00 \r\n";
 
+/// Locks `mutex` even if a thread panicked while holding it, rather than panicking in turn.
+/// The clock, the action logs and the fault slots change in a single assignment or push, so a panic cannot leave them
+/// half-written; a device model that panics takes its device port down with it, so nothing reads that model again.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// A running simulator; dropping it stops it.
 pub struct Simulator {
     control: SimControl,
@@ -96,7 +103,7 @@ impl Simulator {
     /// Binds the control port and every device port on localhost, then serves them in the background.
     pub async fn start(control_port: u16, speed: f64, devices: Vec<Device>) -> io::Result<Self> {
         let invalid = |e| io::Error::new(io::ErrorKind::InvalidInput, e);
-        let clock = Arc::new(Clock::new(clock::check_speed(speed).map_err(invalid)?));
+        let clock = Arc::new(Clock::new(speed).map_err(invalid)?);
         let mut tasks = JoinSet::new();
         let mut states = HashMap::new();
         for device in devices {
@@ -147,20 +154,19 @@ impl SimControl {
     /// Injects a fault into a device, replacing any fault it has; fails on an unknown device or an `offline` fault without a duration.
     pub fn inject_fault(&self, device: &str, fault: Fault) -> Result<(), String> {
         let device = self.device(device)?;
-        device.fault.lock().unwrap().set(fault, Instant::now())?;
+        lock(&device.fault).set(fault, Instant::now())?;
         device.fault_changed.notify_one();
         Ok(())
     }
 
     /// Every command the device received, in order, including those a fault kept from the device.
     pub fn actions(&self, device: &str) -> Result<Vec<String>, String> {
-        Ok(self.device(device)?.actions.lock().unwrap().clone())
+        Ok(lock(&self.device(device)?.actions).clone())
     }
 
-    /// Changes the speed factor from now on, keeping virtual time already passed; fails unless positive and finite.
+    /// Changes the speed factor from now on, keeping virtual time already passed; fails unless above 0 and at most [`clock::MAX_SPEED`].
     pub fn set_speed(&self, speed: f64) -> Result<(), String> {
-        self.clock.set_speed(clock::check_speed(speed)?);
-        Ok(())
+        self.clock.set_speed(speed)
     }
 
     /// Virtual time since the simulator started.
@@ -181,7 +187,7 @@ async fn run_device(listener: TcpListener, device: Arc<DeviceState>, clock: Arc<
     let mut listener = Some(listener);
     let mut client = None;
     loop {
-        let offline_until = device.fault.lock().unwrap().offline_until(Instant::now());
+        let offline_until = lock(&device.fault).offline_until(Instant::now());
         if let Some(until) = offline_until {
             // Closing the listener makes new connects fail with "connection refused".
             listener = None;
@@ -210,7 +216,7 @@ async fn run_device(listener: TcpListener, device: Arc<DeviceState>, clock: Arc<
                 },
                 Err(e) => accept_failed(device.addr, e).await,
             },
-            _ = async { client.as_mut().unwrap().await }, if client.is_some() => client = None,
+            _ = async { if let Some(serving) = &mut client { serving.await } }, if client.is_some() => client = None,
             _ = device.fault_changed.notified() => {}
         }
     }
@@ -240,13 +246,13 @@ async fn serve(mut stream: TcpStream, device: Arc<DeviceState>, clock: Arc<Clock
         if command.is_empty() {
             continue;
         }
-        device.actions.lock().unwrap().push(command.clone());
-        let fault = device.fault.lock().unwrap().on_command(Instant::now());
+        lock(&device.actions).push(command.clone());
+        let fault = lock(&device.fault).on_command(Instant::now());
         let reply = match fault {
             Some(FaultKind::Drop | FaultKind::Offline) => return,
             Some(FaultKind::NoReply) => continue,
             _ => {
-                let mut model = device.model.lock().unwrap();
+                let mut model = lock(&device.model);
                 model.step(clock.now());
                 model.handle(&command)
             }

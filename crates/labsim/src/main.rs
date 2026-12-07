@@ -1,3 +1,4 @@
+use std::convert::Infallible;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -16,13 +17,13 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let error = run().await.unwrap_err();
+    let Err(error) = run().await;
     eprintln!("labsim: {error}");
     ExitCode::FAILURE
 }
 
-/// Runs until killed; returns only on a startup error.
-async fn run() -> Result<(), String> {
+/// Runs until killed; returns only on a startup error, which the `Infallible` success type spells out.
+async fn run() -> Result<Infallible, String> {
     let args = Args::parse();
     let path = args.config.display();
     let text = std::fs::read_to_string(&args.config).map_err(|e| format!("{path}: {e}"))?;
@@ -37,7 +38,9 @@ async fn run() -> Result<(), String> {
         config.speed
     );
     for device in &config.devices {
-        let addr = sim.device_addr(&device.id).expect("started above");
+        let addr = sim
+            .device_addr(&device.id)
+            .ok_or_else(|| format!("device {} did not start", device.id))?;
         eprintln!("labsim: device {} ({}) on {addr}", device.id, device.kind);
     }
     std::future::pending().await

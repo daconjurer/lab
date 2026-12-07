@@ -30,9 +30,9 @@ impl Anchor {
 }
 
 impl Clock {
-    /// Starts at virtual time zero. The speed must pass [`check_speed`].
-    pub fn new(speed: f64) -> Self {
-        Self::starting_at(Instant::now(), speed)
+    /// Starts at virtual time zero; fails unless the speed is above 0 and at most [`MAX_SPEED`].
+    pub fn new(speed: f64) -> Result<Self, String> {
+        Ok(Self::starting_at(Instant::now(), check_speed(speed)?))
     }
 
     fn starting_at(real: Instant, speed: f64) -> Self {
@@ -49,30 +49,37 @@ impl Clock {
     }
 
     fn at(&self, real: Instant) -> Duration {
-        self.0.lock().unwrap().at(real)
+        crate::lock(&self.0).at(real)
     }
 
-    /// Changes the speed from now on; virtual time already passed is kept.
-    pub fn set_speed(&self, speed: f64) {
-        self.set_speed_at(Instant::now(), speed);
+    /// Changes the speed from now on, keeping virtual time already passed; fails unless above 0 and at most [`MAX_SPEED`].
+    pub fn set_speed(&self, speed: f64) -> Result<(), String> {
+        self.set_speed_at(Instant::now(), check_speed(speed)?);
+        Ok(())
     }
 
     fn set_speed_at(&self, real: Instant, speed: f64) {
-        let mut state = self.0.lock().unwrap();
-        *state = Anchor {
+        let mut anchor = crate::lock(&self.0);
+        *anchor = Anchor {
             real,
-            virtual_time: state.at(real),
+            virtual_time: anchor.at(real),
             speed,
         };
     }
 }
 
-/// A speed factor must be a positive, finite number.
-pub fn check_speed(speed: f64) -> Result<f64, String> {
-    if speed.is_finite() && speed > 0.0 {
+/// Highest speed factor: one virtual day per real second.
+/// It also keeps virtual time millions of years away from overflowing a `Duration`, whose arithmetic panics.
+pub const MAX_SPEED: f64 = 86_400.0;
+
+fn check_speed(speed: f64) -> Result<f64, String> {
+    // Both comparisons are false for NaN.
+    if speed > 0.0 && speed <= MAX_SPEED {
         Ok(speed)
     } else {
-        Err(format!("speed must be a positive number, got {speed}"))
+        Err(format!(
+            "speed must be above 0 and at most {MAX_SPEED}, got {speed}"
+        ))
     }
 }
 
@@ -107,10 +114,25 @@ mod tests {
     }
 
     #[test]
-    fn rejects_speeds_that_are_not_positive_and_finite() {
+    fn rejects_speeds_outside_zero_to_one_day_per_second() {
         assert_eq!(check_speed(60.0), Ok(60.0));
-        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(check_speed(MAX_SPEED), Ok(MAX_SPEED));
+        for bad in [0.0, -1.0, MAX_SPEED + 1.0, 1e300, f64::NAN, f64::INFINITY] {
             assert!(check_speed(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_poisoned_lock_still_tells_the_time() {
+        let start = Instant::now();
+        let clock = Clock::starting_at(start, 2.0);
+        let _ = std::panic::catch_unwind(|| {
+            let _anchor = clock.0.lock();
+            panic!("poisoning the clock's lock on purpose");
+        });
+        assert!(clock.0.is_poisoned());
+        assert_eq!(clock.at(start + SEC), 2 * SEC);
+        clock.set_speed_at(start + SEC, 4.0);
+        assert_eq!(clock.at(start + 2 * SEC), 6 * SEC);
     }
 }

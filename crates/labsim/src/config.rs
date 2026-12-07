@@ -23,7 +23,8 @@ use crate::{Device, SimDevice};
 pub struct Config {
     /// TCP port of the control port, shared by every device (faults, action log, speed); 0 picks a free one.
     pub control_port: u16,
-    /// How many times faster than real time virtual time runs; optional, 1 (real time) when absent.
+    /// How many times faster than real time virtual time runs, at most [`crate::clock::MAX_SPEED`] (one day per second);
+    /// optional, 1 (real time) when absent.
     #[serde(default = "real_time")]
     pub speed: f64,
     /// The devices to host, one `[[device]]` table each; none is valid but hosts nothing.
