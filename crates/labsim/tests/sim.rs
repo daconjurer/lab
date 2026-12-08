@@ -28,6 +28,18 @@ impl SimDevice for VirtualTime {
     }
 }
 
+/// Echoes every command but panics on `PANIC`: a model with a bug.
+struct Buggy;
+
+impl SimDevice for Buggy {
+    fn step(&mut self, _now: Duration) {}
+
+    fn handle(&mut self, command: &str) -> Option<String> {
+        assert_ne!(command, "PANIC", "a bug in the model, on purpose");
+        Some(command.to_owned())
+    }
+}
+
 async fn start(speed: f64) -> Simulator {
     let device = Device {
         id: "dev".into(),
@@ -295,6 +307,42 @@ async fn speed_scales_virtual_time() {
     sleep(Duration::from_millis(100)).await;
     let elapsed = time(&mut client).await - before;
     assert!(elapsed < 0.01, "{elapsed}");
+}
+
+#[tokio::test]
+async fn a_model_panic_closes_its_port_for_good_and_fails_the_test() {
+    let device = Device {
+        id: "buggy".into(),
+        port: 0,
+        model: Box::new(Buggy),
+    };
+    let sim = Simulator::start(0, 1.0, vec![device])
+        .await
+        .expect("the simulator starts on free ports");
+    let addr = sim.device_addr("buggy").expect("device buggy is hosted");
+    let mut client = Client::connect(addr).await;
+    assert!(client.request("PING").await.is_some());
+    client.send("PANIC").await;
+    assert!(client.closed().await);
+    let deadline = tokio::time::Instant::now() + EVENTUALLY;
+    while TcpStream::connect(addr).await.is_ok() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the port still accepts connections"
+        );
+        sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        sim.control()
+            .actions("buggy")
+            .expect("device buggy has an action log"),
+        ["PING", "PANIC"]
+    );
+    let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(sim)));
+    assert!(
+        dropped.is_err(),
+        "dropping the simulator re-raises the model's panic"
+    );
 }
 
 #[tokio::test]

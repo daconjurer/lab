@@ -5,6 +5,7 @@
 //! Like a serial device server in raw mode, a device port serves one client at a time; a second connection is closed at once.
 //! A line longer than [`MAX_LINE`] bytes is discarded up to its line end, unhandled and unlogged.
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -14,7 +15,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
-use tokio::task::JoinSet;
+use tokio::task::{JoinError, JoinSet};
 use tokio::time::Instant;
 
 use crate::clock::Clock;
@@ -52,6 +53,8 @@ const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 pub const GARBAGE: &[u8] = b"\xfe\x13?\xff~\x00 \r\n";
 
 /// A running simulator; dropping it stops it.
+/// A device that panics (a bug in its model) is reported on stderr and its port stays closed; dropping the simulator
+/// then re-raises the panic, so a Rust test that runs the simulator in-process fails on it.
 pub struct Simulator {
     control: SimControl,
     control_addr: SocketAddr,
@@ -74,6 +77,8 @@ struct DeviceState {
     fault: Mutex<FaultSlot>,
     /// Woken when a fault is injected, so the device port can go offline.
     fault_changed: Notify,
+    /// A panic that closed the device port for good, re-raised when the [`Simulator`] is dropped.
+    panic: Mutex<Option<Box<dyn Any + Send>>>,
 }
 
 impl Simulator {
@@ -91,11 +96,12 @@ impl Simulator {
                 actions: Mutex::default(),
                 fault: Mutex::default(),
                 fault_changed: Notify::new(),
+                panic: Mutex::default(),
             });
             if states.insert(device.id.clone(), state.clone()).is_some() {
                 return Err(invalid(format!("duplicate device id {}", device.id)));
             }
-            tasks.spawn(run_device(listener, state, clock.clone()));
+            tasks.spawn(run_device(device.id, listener, state, clock.clone()));
         }
         let control = SimControl {
             clock,
@@ -124,6 +130,21 @@ impl Simulator {
     /// Where a device's port listens, or `None` for an unknown device id.
     pub fn device_addr(&self, device: &str) -> Option<SocketAddr> {
         self.control.devices.get(device).map(|d| d.addr)
+    }
+}
+
+impl Drop for Simulator {
+    fn drop(&mut self) {
+        // Already unwinding: a second panic would abort the test binary instead of failing the test.
+        if std::thread::panicking() {
+            return;
+        }
+        for device in self.control.devices.values() {
+            let panic = lock(&device.panic).take();
+            if let Some(payload) = panic {
+                std::panic::resume_unwind(payload);
+            }
+        }
     }
 }
 
@@ -159,16 +180,28 @@ impl SimControl {
     }
 }
 
-/// Serves one device port: one client at a time, closed while the device is offline.
-async fn run_device(listener: TcpListener, device: Arc<DeviceState>, clock: Arc<Clock>) {
+/// Serves one device port: one client at a time, closed while the device is offline, and closed for good once
+/// serving a client panics.
+async fn run_device(
+    id: String,
+    listener: TcpListener,
+    device: Arc<DeviceState>,
+    clock: Arc<Clock>,
+) {
     let mut listener = Some(listener);
-    let mut client = None;
+    // At most one task: the client being served, on its own task so that a panic in the model ends only that task.
+    let mut serving = JoinSet::new();
     loop {
         let offline_until = lock(&device.fault).offline_until(Instant::now());
         if let Some(until) = offline_until {
             // Closing the listener makes new connects fail with "connection refused".
             listener = None;
-            client = None;
+            serving.abort_all();
+            while let Some(finished) = serving.join_next().await {
+                if panicked(&id, &device, finished) {
+                    return;
+                }
+            }
             tokio::select! {
                 _ = tokio::time::sleep_until(until) => {}
                 _ = device.fault_changed.notified() => {}
@@ -188,12 +221,14 @@ async fn run_device(listener: TcpListener, device: Arc<DeviceState>, clock: Arc<
         tokio::select! {
             accepted = open.accept() => match accepted {
                 // A second client is dropped at once, as a serial device server in raw mode does.
-                Ok((stream, _)) => if client.is_none() {
-                    client = Some(Box::pin(serve(stream, device.clone(), clock.clone())));
+                Ok((stream, _)) => if serving.is_empty() {
+                    serving.spawn(serve(stream, device.clone(), clock.clone()));
                 },
                 Err(e) => accept_failed(device.addr, e).await,
             },
-            _ = async { if let Some(serving) = &mut client { serving.await } }, if client.is_some() => client = None,
+            Some(finished) = serving.join_next(), if !serving.is_empty() => if panicked(&id, &device, finished) {
+                return;
+            },
             _ = device.fault_changed.notified() => {}
         }
     }
@@ -248,6 +283,21 @@ async fn serve(mut stream: TcpStream, device: Arc<DeviceState>, clock: Arc<Clock
             return;
         }
     }
+}
+
+/// Whether a finished client task panicked, which is a bug in the device's model.
+/// If it did, this says so on stderr and keeps the panic for [`Simulator`]'s drop; the caller then closes the port.
+fn panicked(id: &str, device: &DeviceState, finished: Result<(), JoinError>) -> bool {
+    let Err(error) = finished else {
+        return false;
+    };
+    // A task cancelled by an offline fault did not panic.
+    let Ok(payload) = error.try_into_panic() else {
+        return false;
+    };
+    eprintln!("labsim: device {id} panicked, a bug in its model; its port stays closed");
+    *lock(&device.panic) = Some(payload);
+    true
 }
 
 /// Logs a failed `accept` and pauses, so a persistent error (such as running out of file descriptors) does not spin.
