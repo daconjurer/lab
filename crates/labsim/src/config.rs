@@ -5,7 +5,7 @@
 //!
 //! ```toml
 //! control_port = 4100
-//! speed = 60          # optional, default 1
+//! speed = 20          # optional, default 1, at most 20
 //!
 //! [[device]]
 //! id = "rct-1"
@@ -21,9 +21,9 @@ use crate::{Device, SimDevice};
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// TCP port of the control port, shared by every device (faults, action log, speed); 0 picks a free one.
+    /// TCP port of the control port, shared by every device (faults and the action log); 0 picks a free one.
     pub control_port: u16,
-    /// How many times faster than real time virtual time runs, at most [`crate::clock::MAX_SPEED`] (one day per second);
+    /// How many times faster than real time virtual time runs, fixed for the run and at most [`crate::clock::MAX_SPEED`];
     /// optional, 1 (real time) when absent.
     #[serde(default = "real_time")]
     pub speed: f64,
@@ -99,7 +99,7 @@ mod tests {
         let config = Config::from_toml(
             r#"
             control_port = 4100
-            speed = 60
+            speed = 20
 
             [[device]]
             id = "rct-1"
@@ -109,7 +109,7 @@ mod tests {
         )
         .expect("the plan example parses");
         assert_eq!(config.control_port, 4100);
-        assert_eq!(config.speed, 60.0);
+        assert_eq!(config.speed, 20.0);
         assert_eq!(config.devices.len(), 1);
         assert_eq!(config.devices[0].id, "rct-1");
         assert_eq!(config.devices[0].port, 5001);

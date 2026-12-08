@@ -36,7 +36,7 @@ flowchart LR
         sc["serve_control tasks<br/>one per control client, any number"]
 
         subgraph shared["shared state, behind Arc"]
-            clock["Clock<br/>Mutex&lt;Anchor&gt;"]
+            clock["Clock<br/>start and speed, fixed for the run"]
             ds1["DeviceState rct-1<br/>model, actions, fault: each in a Mutex<br/>fault_changed: Notify<br/>panic: kept for the Simulator's drop"]
             ds2["DeviceState rct-2"]
         end
@@ -51,7 +51,7 @@ flowchart LR
 
     drivers -->|"command lines in, replies out"| s1
     drivers --> s2
-    harness -->|"fault, actions, speed"| sc
+    harness -->|"fault, actions"| sc
 
     s1 -.->|"log the command, take the fault,<br/>step(now) and handle"| ds1
     s1 -.->|"now()"| clock
@@ -61,7 +61,6 @@ flowchart LR
     rd2 -.-> ds2
     sc -.->|"inject_fault, actions"| ds1
     sc -.-> ds2
-    sc -.->|"set_speed"| clock
 ```
 
 Solid arrows spawn a task or carry TCP traffic; dotted arrows lock or notify shared state.
@@ -71,9 +70,8 @@ In a Rust test, the test's runtime takes the place of `main`: the test holds the
 
 ## Virtual time
 
-Device models see virtual time: real time multiplied by the speed factor, at most one virtual day per real second.
-The speed can change while the simulator runs, and virtual time already passed is kept, so it never jumps.
-Fault durations stay in real seconds, because they act on connections that clients time in real time.
+Device models see virtual time: real time multiplied by the speed factor, which is fixed for the whole run and at most 20.
+Fault durations are in real seconds.
 
 ## When a device panics
 

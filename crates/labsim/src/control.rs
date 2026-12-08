@@ -2,7 +2,6 @@
 //!
 //! - `fault <device> <kind> [once|for <secs>]`, kind one of `drop`, `garbage`, `slow <secs>`, `no_reply`, `offline`; replies `ok`.
 //! - `actions <device>`: replies `ok <n>`, then the device's n logged commands, one per line.
-//! - `speed <factor>`: replies `ok`.
 //!
 //! Errors reply `error <message>`. Without `once` or `for`, a fault hits the next command only.
 
@@ -11,8 +10,7 @@ use std::time::Duration;
 use crate::SimControl;
 use crate::fault::{Fault, FaultKind, Span};
 
-const USAGE: &str =
-    "expected: fault <device> <kind> [once|for <secs>], actions <device> or speed <factor>";
+const USAGE: &str = "expected: fault <device> <kind> [once|for <secs>] or actions <device>";
 
 /// Runs one control command line and returns its reply, `error <message>` included, without the line end.
 pub(crate) fn execute(sim: &SimControl, line: &str) -> String {
@@ -35,13 +33,6 @@ fn run(sim: &SimControl, line: &str) -> Result<String, String> {
                 reply.push_str(&action);
             }
             Ok(reply)
-        }
-        ["speed", factor] => {
-            let speed = factor
-                .parse()
-                .map_err(|_| format!("not a number: {factor}"))?;
-            sim.set_speed(speed)?;
-            Ok("ok".into())
         }
         _ => Err(USAGE.into()),
     }

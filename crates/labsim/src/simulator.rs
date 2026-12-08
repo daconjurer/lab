@@ -162,11 +162,6 @@ impl SimControl {
         Ok(lock(&self.device(device)?.actions).clone())
     }
 
-    /// Changes the speed factor from now on, keeping virtual time already passed; fails unless above 0 and at most [`crate::clock::MAX_SPEED`].
-    pub fn set_speed(&self, speed: f64) -> Result<(), String> {
-        self.clock.set_speed(speed)
-    }
-
     /// Virtual time since the simulator started.
     pub fn now(&self) -> Duration {
         self.clock.now()

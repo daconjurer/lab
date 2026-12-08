@@ -286,7 +286,7 @@ async fn offline_refuses_connections_then_recovers() {
 
 #[tokio::test]
 async fn speed_scales_virtual_time() {
-    let sim = start(1000.0).await;
+    let sim = start(20.0).await;
     let mut client = Client::connect(device(&sim)).await;
     let time = async |client: &mut Client| -> f64 {
         client
@@ -300,13 +300,8 @@ async fn speed_scales_virtual_time() {
     let before = time(&mut client).await;
     sleep(Duration::from_millis(100)).await;
     let elapsed = time(&mut client).await - before;
-    assert!((100.0..5000.0).contains(&elapsed), "{elapsed}");
-
-    assert_eq!(control(&sim, "speed 0.001").await, "ok\n");
-    let before = time(&mut client).await;
-    sleep(Duration::from_millis(100)).await;
-    let elapsed = time(&mut client).await - before;
-    assert!(elapsed < 0.01, "{elapsed}");
+    // At least 100 ms of real time at speed 20, give or take the replies' millisecond rounding.
+    assert!((1.9..100.0).contains(&elapsed), "{elapsed}");
 }
 
 #[tokio::test]
@@ -353,14 +348,6 @@ async fn control_port_reports_errors() {
         (
             "fault dev offline",
             "error offline needs a duration: offline for <secs>\n",
-        ),
-        (
-            "speed 0",
-            "error speed must be above 0 and at most 86400, got 0\n",
-        ),
-        (
-            "speed 86401",
-            "error speed must be above 0 and at most 86400, got 86401\n",
         ),
         (
             "fault dev garbage for 1.5e19",

@@ -27,7 +27,7 @@ pub use fault::{Fault, FaultKind, Span};
 pub use simulator::{Device, GARBAGE, MAX_LINE, SimControl, SimDevice, Simulator};
 
 /// Locks `mutex` even if a thread panicked while holding it, rather than panicking in turn.
-/// The clock, the action logs and the fault slots change in a single assignment or push, so a panic cannot leave them
+/// The action logs and the fault slots change in a single assignment or push, so a panic cannot leave them
 /// half-written; a device model that panics takes its device port down with it, so nothing reads that model again.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
