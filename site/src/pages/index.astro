@@ -1,0 +1,356 @@
+---
+// The README is the only copy of the text: render it as the page.
+import { Content, getHeadings } from "../../../README.md";
+
+const title = getHeadings()[0]?.text ?? "lab";
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script is:inline>
+      // Before first paint: mark JS as on and restore a pinned theme.
+      document.documentElement.dataset.js = "";
+      try {
+        const theme = localStorage.getItem("theme");
+        if (theme === "light" || theme === "dark") {
+          document.documentElement.dataset.theme = theme;
+        }
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <header>
+      <a href="https://github.com/daconjurer/lab">GitHub</a>
+      <button type="button" id="theme" aria-label="Toggle dark theme">
+        <span aria-hidden="true"></span>
+      </button>
+    </header>
+    <main>
+      <Content />
+    </main>
+    <footer>Rendered from the repository's README.md.</footer>
+  </body>
+</html>
+
+<script>
+  const root = document.documentElement;
+  const media = matchMedia("(prefers-color-scheme: dark)");
+  const isDark = () => (root.dataset.theme ?? (media.matches ? "dark" : "light")) === "dark";
+
+  document.getElementById("theme")?.addEventListener("click", () => {
+    const next = isDark() ? "light" : "dark";
+    root.dataset.theme = next;
+    try {
+      localStorage.setItem("theme", next);
+    } catch {}
+  });
+
+  // Mermaid renders in the browser, so diagrams can follow the page theme.
+  const blocks = [...document.querySelectorAll("pre:has(> code.language-mermaid)")];
+  if (blocks.length) {
+    const { default: mermaid } = await import("mermaid");
+    const figures = blocks.map((pre) => {
+      const figure = document.createElement("figure");
+      figure.className = "diagram";
+      figure.dataset.source = pre.textContent ?? "";
+      pre.replaceWith(figure);
+      return figure;
+    });
+
+    // Resolve a palette variable to the rgb() value mermaid can parse.
+    const color = (name: string) => {
+      const probe = document.body.appendChild(document.createElement("i"));
+      probe.style.color = `var(--${name})`;
+      const value = getComputedStyle(probe).color;
+      probe.remove();
+      return value;
+    };
+
+    const render = async () => {
+      const [bg, surface, fg, muted] = ["bg", "surface", "fg", "muted"].map(color);
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: "base",
+        fontFamily: getComputedStyle(document.body).fontFamily,
+        themeVariables: {
+          darkMode: isDark(),
+          background: bg,
+          primaryColor: surface,
+          primaryTextColor: fg,
+          primaryBorderColor: muted,
+          lineColor: muted,
+          textColor: fg,
+          noteBkgColor: surface,
+          noteTextColor: fg,
+          noteBorderColor: muted,
+          sequenceNumberColor: bg,
+          edgeLabelBackground: bg,
+        },
+      });
+      for (const [i, figure] of figures.entries()) {
+        const { svg } = await mermaid.render(`diagram-${i}`, figure.dataset.source ?? "");
+        figure.innerHTML = svg;
+        // Mermaid scales to the container; past 60% text gets too small, so scroll instead.
+        const svgEl = figure.querySelector("svg");
+        if (svgEl) svgEl.style.minWidth = `${parseFloat(svgEl.style.maxWidth) * 0.6}px`;
+      }
+    };
+
+    await render();
+    new MutationObserver(render).observe(root, { attributeFilter: ["data-theme"] });
+    media.addEventListener("change", render);
+  }
+</script>
+
+<style is:global>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#fbfbf9, #111214);
+    --surface: light-dark(#f2f2ee, #1a1c1f);
+    --fg: light-dark(#1c1d1f, #e6e6e3);
+    --muted: light-dark(#5f6166, #9a9ca1);
+    --rule: light-dark(#e1e1dc, #2a2c30);
+    --accent: light-dark(#1f6feb, #6ea8fe);
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --content: 44rem;
+    --wide: 64rem;
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 1rem/1.65 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  header {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 1.25rem;
+    width: min(var(--wide), 100% - 3rem);
+    margin: 0 auto;
+    padding-top: 1.25rem;
+    font: 0.8125rem var(--mono);
+  }
+
+  header a {
+    color: var(--muted);
+    text-decoration: none;
+  }
+
+  header a:hover {
+    color: var(--fg);
+  }
+
+  #theme {
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  #theme:hover {
+    color: var(--fg);
+  }
+
+  #theme span {
+    width: 0.875rem;
+    height: 0.875rem;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    background: linear-gradient(to right, currentColor 50%, transparent 50%);
+  }
+
+  /* Prose in a reading column; tables, code and diagrams may use a wider one. */
+  main {
+    display: grid;
+    grid-template-columns:
+      [wide-start] minmax(1.5rem, 1fr)
+      [content-start] min(var(--content), 100% - 3rem)
+      [content-end] minmax(1.5rem, 1fr)
+      [wide-end];
+    padding-bottom: 4rem;
+  }
+
+  main > * {
+    grid-column: content;
+    min-width: 0;
+  }
+
+  main > table,
+  main > pre,
+  main > .diagram {
+    grid-column: wide;
+    justify-self: center;
+    /* Never narrower than the prose, so short ones line up with it. */
+    min-width: min(var(--content), 100% - 3rem);
+    max-width: min(var(--wide), 100% - 3rem);
+  }
+
+  h1 {
+    margin: 3rem 0 1rem;
+    font: 600 2.75rem/1.1 var(--mono);
+    letter-spacing: -0.03em;
+  }
+
+  h1 + p {
+    font-size: 1.1875rem;
+    line-height: 1.5;
+  }
+
+  h2 {
+    margin: 3rem 0 1rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--rule);
+    font-size: 1.375rem;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
+    scroll-margin-top: 1rem;
+  }
+
+  p,
+  ul {
+    margin: 0 0 1rem;
+  }
+
+  li + li {
+    margin-top: 0.25rem;
+  }
+
+  a {
+    color: var(--accent);
+    text-underline-offset: 0.2em;
+  }
+
+  strong {
+    font-weight: 600;
+  }
+
+  blockquote {
+    margin: 1.5rem 0;
+    padding: 0.75rem 1rem;
+    border-left: 3px solid var(--accent);
+    background: var(--surface);
+    border-radius: 0 6px 6px 0;
+  }
+
+  blockquote p {
+    margin: 0;
+  }
+
+  code {
+    font-family: var(--mono);
+    font-size: 0.875em;
+  }
+
+  :not(pre) > code {
+    padding: 0.1em 0.35em;
+    border-radius: 4px;
+    background: var(--surface);
+  }
+
+  pre {
+    margin: 0 0 1.5rem;
+    padding: 1rem 1.25rem;
+    overflow-x: auto;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    line-height: 1.55;
+  }
+
+  /* Shiki emits both palettes as variables; pick the one for the scheme. */
+  .astro-code,
+  .astro-code span {
+    color: light-dark(var(--shiki-light), var(--shiki-dark));
+  }
+
+  .astro-code {
+    background-color: var(--surface) !important;
+  }
+
+  /* Hide mermaid source until the script swaps in the diagram. */
+  :root[data-js] pre:has(> code.language-mermaid) {
+    visibility: hidden;
+  }
+
+  .diagram {
+    width: 100%;
+    margin: 1rem 0 1.5rem;
+    overflow-x: auto;
+  }
+
+  .diagram svg {
+    display: block;
+    margin: 0 auto;
+  }
+
+  table {
+    display: block;
+    overflow-x: auto;
+    margin: 0.5rem 0 1.75rem;
+    border-collapse: collapse;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+
+  th,
+  td {
+    padding: 0.625rem 0.875rem;
+    border-bottom: 1px solid var(--rule);
+    text-align: left;
+    vertical-align: top;
+  }
+
+  th {
+    border-bottom-color: var(--muted);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  td:first-child code {
+    white-space: nowrap;
+  }
+
+  /* On narrow screens, scroll the table rather than crush the prose column. */
+  td:last-child {
+    min-width: 16rem;
+  }
+
+  footer {
+    width: min(var(--content), 100% - 3rem);
+    margin: 0 auto;
+    padding: 2rem 0 3rem;
+    border-top: 1px solid var(--rule);
+    color: var(--muted);
+    font: 0.8125rem var(--mono);
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--accent) 30%, transparent);
+  }
+</style>

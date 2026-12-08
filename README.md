@@ -1,12 +1,21 @@
 # lab
 
-**Most lab devices don't speak SiLA 2, so labs can't plug them into AI or automation platforms.**
-`lab` makes low-spec lab devices available as SiLA 2 servers that a workflow can run against safely: one controller per lab cell at a time, a safe state when that controller disappears, and a recording of every run.
+**Most lab devices lack an interface with the guarantees automation at scale needs, so labs cannot plug them into the software platforms that power physical AI workflows reliably.**
+
+`lab` gives low-spec lab devices that interface: one controller per lab cell at a time, a safe state when that controller disappears, and a recording of every run.
+It speaks SiLA 2, the open standard for lab automation, so any SiLA 2 client can run workflows against those devices.
 
 <!-- GIF: Foxglove live view of a run, with a dropped connection and recovery. -->
 
 > Status: work in progress, started 2 December 2026.
 > The [status table](#status) says what runs today; everything listed as "working now" can be reproduced from a clean clone.
+
+## What is this project about?
+
+This project is an application of the experience I have in software engineering for automated laboratories, using my background in control systems and robotics.
+
+I have integrated low- and high-spec lab devices, from basic TCP protocols to proprietary HTTP-based ones, and generated higher-level purpose-built protocols on top of them to connect them to the lab.
+`lab` is that experience rebuilt in the open, from public device manuals.
 
 ## Why
 
@@ -91,19 +100,19 @@ sequenceDiagram
 
 | Component | Language | What it does |
 |---|---|---|
-| [`crates/labsim`](crates/labsim/README.md) | Rust | A lab simulator that hosts devices on their real protocols, with virtual time and fault injection: dropped connections, garbage replies, slow replies, no replies, offline periods. First device: the IKA RCT digital hotplate stirrer. |
-| `crates/lab-transport` | Rust | Line-based ASCII over TCP with timeouts and typed errors, as used by serial devices behind an RS-232-to-Ethernet converter. |
-| `crates/ika` | Rust | Protocol client: one method per NAMUR command, with no lab meaning. |
-| `crates/lab-capabilities` | Rust | Composable capability traits (`Heating`, `Stirring`, `CommsWatchdog`) with units, limits and a conformance suite per trait. A device implements the traits it supports. |
-| `crates/sila2-rs` | Rust | A SiLA 2 server library on tonic, including metadata and the standard `LockController`. |
-| `crates/gateway` | Rust | The SiLA 2 server for one lab cell: one actor per device, one feature per capability, cell runs through `LockController`, a safe state when a lock expires, a live Foxglove view and one MCAP file per run. |
-| `runner/` | Python | `labrun`: runs a workflow of recipes and actions against a cell with the official `sila2` client, with retries, critical actions, deviations and a run history in SQLite. |
+| [`crates/labsim`](https://github.com/daconjurer/lab/tree/main/crates/labsim) | Rust | A lab simulator that hosts devices on their real protocols, with virtual time and fault injection: dropped connections, garbage replies, slow replies, no replies, offline periods. First device: the IKA RCT digital hotplate stirrer. |
+| [`crates/lab-transport`](https://github.com/daconjurer/lab/tree/main/crates/lab-transport) | Rust | Line-based ASCII over TCP with timeouts and typed errors, as used by serial devices behind an RS-232-to-Ethernet converter. |
+| [`crates/ika`](https://github.com/daconjurer/lab/tree/main/crates/ika) | Rust | Protocol client: one method per NAMUR command, with no lab meaning. |
+| [`crates/lab-capabilities`](https://github.com/daconjurer/lab/tree/main/crates/lab-capabilities) | Rust | Composable capability traits (`Heating`, `Stirring`, `CommsWatchdog`) with units, limits and a conformance suite per trait. A device implements the traits it supports. |
+| [`crates/sila2-rs`](https://github.com/daconjurer/lab/tree/main/crates/sila2-rs) | Rust | A SiLA 2 server library on tonic, including metadata and the standard `LockController`. |
+| [`crates/gateway`](https://github.com/daconjurer/lab/tree/main/crates/gateway) | Rust | The SiLA 2 server for one lab cell: one actor per device, one feature per capability, cell runs through `LockController`, a safe state when a lock expires, a live Foxglove view and one MCAP file per run. |
+| [`runner/`](https://github.com/daconjurer/lab/tree/main/runner) | Python | `labrun`: runs a workflow of recipes and actions against a cell with the official `sila2` client, with retries, critical actions, deviations and a run history in SQLite. |
 
 ## Status
 
 | Working now | Next | Later |
 |---|---|---|
-| Nothing yet. | Simulator with fault injection, IKA driver and capability traits with conformance suites. | A platform service for many partners: API, queue, workers and monitoring, to be described in `docs/integration/platform.md`. |
+| Nothing yet. | Simulator with fault injection, IKA driver and capability traits with conformance suites. | A platform service for many partners: API, queue, workers and monitoring, to be described in [`docs/integration/platform.md`](https://github.com/daconjurer/lab/blob/main/docs/integration/platform.md). |
 | | SiLA 2 gateway over TLS with a live Foxglove view and MCAP recording. | A durable command journal in the gateway, so a crashed client can ask whether its command ran. |
 | | Cell runs with `LockController`, safe state on lock expiry, and the recipe runner. | Mutual TLS and per-partner identities. |
 | | Failure demos as end-to-end tests in CI. | More devices: a Cavro-protocol syringe pump next, whose dispense is not safe to resend; then chillers, Modbus and HTTP instruments. |
@@ -117,7 +126,7 @@ docker compose up -d                      # simulator and gateway
 labrun run examples/heat-stir-hold.toml   # heat to 80 °C (critical), stir at 400 rpm, hold
 ```
 
-Open Foxglove, connect to `ws://localhost:8765` and load `foxglove/layout.json` to watch the run live.
+Open Foxglove, connect to `ws://localhost:8765` and load [`foxglove/layout.json`](https://github.com/daconjurer/lab/blob/main/foxglove/layout.json) to watch the run live.
 
 ## Failure demos
 
@@ -132,7 +141,7 @@ Planned: each one will be a documented command and a test in CI.
 
 ## Design decisions
 
-Short records of the decisions behind the design will live in `docs/adr/` (not written yet):
+Short records of the decisions behind the design will live in [`docs/adr/`](https://github.com/daconjurer/lab/tree/main/docs/adr) (not written yet):
 
 - Why SiLA 2, and the gateway as the SiLA server for devices without one
 - Composable capabilities: transport, protocol client and capability traits, with conformance suites
@@ -142,9 +151,4 @@ Short records of the decisions behind the design will live in `docs/adr/` (not w
 - Onboarding a new lab partner
 - Securing the link to a partner lab: outbound connections from the lab, mutual TLS, secrets, and what data leaves the lab
 
-How a platform service builds on this will be described in `docs/integration/platform.md`, and how LIMS and ELN apps fit in will be described in `docs/integration/lims-eln.md`.
-
-## Who built this
-
-Victor Sandoval: eight years of engineering with a background in control systems, including two years leading the software team at Chemify (robotic chemistry, Glasgow), where I integrated low-spec lab devices such as JULABO chillers, hotplates and overhead stirrers over basic TCP protocols and built higher-level protocols on top of them.
-`lab` is that experience rebuilt in the open, from public device manuals.
+How a platform service builds on this will be described in [`docs/integration/platform.md`](https://github.com/daconjurer/lab/blob/main/docs/integration/platform.md), and how LIMS and ELN apps fit in will be described in [`docs/integration/lims-eln.md`](https://github.com/daconjurer/lab/blob/main/docs/integration/lims-eln.md).
