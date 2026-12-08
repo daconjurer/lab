@@ -14,10 +14,12 @@ use crate::fault::{Fault, FaultKind, Span};
 const USAGE: &str =
     "expected: fault <device> <kind> [once|for <secs>], actions <device> or speed <factor>";
 
+/// Runs one control command line and returns its reply, `error <message>` included, without the line end.
 pub(crate) fn execute(sim: &SimControl, line: &str) -> String {
     run(sim, line).unwrap_or_else(|e| format!("error {e}"))
 }
 
+/// Parses and runs one command; the error is the message that follows `error `.
 fn run(sim: &SimControl, line: &str) -> Result<String, String> {
     let words: Vec<&str> = line.split_whitespace().collect();
     match words.as_slice() {
@@ -45,6 +47,7 @@ fn run(sim: &SimControl, line: &str) -> Result<String, String> {
     }
 }
 
+/// Parses what follows `fault <device>`: the kind, with its delay for `slow`, then `once` or `for <secs>`.
 fn parse_fault(words: &[&str]) -> Result<Fault, String> {
     let (kind, rest) = match words {
         ["slow", delay, rest @ ..] => (FaultKind::Slow(secs(delay)?), rest),

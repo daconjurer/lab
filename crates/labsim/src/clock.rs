@@ -21,6 +21,7 @@ struct Anchor {
 }
 
 impl Anchor {
+    /// Virtual time at the real instant `real`; an instant before the anchor counts as the anchor itself.
     fn at(&self, real: Instant) -> Duration {
         self.virtual_time
             + real
@@ -35,6 +36,7 @@ impl Clock {
         Ok(Self::starting_at(Instant::now(), check_speed(speed)?))
     }
 
+    /// [`Clock::new`] with the start instant given and the speed unchecked, so tests can use exact instants.
     fn starting_at(real: Instant, speed: f64) -> Self {
         Self(Mutex::new(Anchor {
             real,
@@ -48,6 +50,7 @@ impl Clock {
         self.at(Instant::now())
     }
 
+    /// [`Clock::now`] at a given real instant, so tests need no sleeping.
     fn at(&self, real: Instant) -> Duration {
         crate::lock(&self.0).at(real)
     }
@@ -58,6 +61,7 @@ impl Clock {
         Ok(())
     }
 
+    /// [`Clock::set_speed`] at a given real instant; the caller has checked the speed.
     fn set_speed_at(&self, real: Instant, speed: f64) {
         let mut anchor = crate::lock(&self.0);
         *anchor = Anchor {

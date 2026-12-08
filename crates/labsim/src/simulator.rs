@@ -65,7 +65,9 @@ pub struct SimControl {
     devices: Arc<HashMap<String, Arc<DeviceState>>>,
 }
 
+/// Everything one device shares between its device port task and the control port.
 struct DeviceState {
+    /// Where the device port listens, kept to bind it again after an `offline` fault.
     addr: SocketAddr,
     model: Mutex<Box<dyn SimDevice>>,
     actions: Mutex<Vec<String>>,
@@ -197,6 +199,8 @@ async fn run_device(listener: TcpListener, device: Arc<DeviceState>, clock: Arc<
     }
 }
 
+/// Serves one client connection: reads command lines, logs each one, applies the device's fault, steps the model to the
+/// current virtual time and writes its reply.
 async fn serve(mut stream: TcpStream, device: Arc<DeviceState>, clock: Arc<Clock>) {
     let (read, mut write) = stream.split();
     let mut read = BufReader::new(read);
@@ -272,6 +276,7 @@ async fn skip_line(read: &mut (impl AsyncBufRead + Unpin)) -> io::Result<()> {
     }
 }
 
+/// Serves the control port: any number of clients at once, each on its own task.
 async fn run_control(listener: TcpListener, addr: SocketAddr, sim: SimControl) {
     let mut clients = JoinSet::new();
     loop {
@@ -285,6 +290,7 @@ async fn run_control(listener: TcpListener, addr: SocketAddr, sim: SimControl) {
     }
 }
 
+/// Serves one control client: one reply per command line, until it disconnects.
 async fn serve_control(mut stream: TcpStream, sim: SimControl) {
     let (read, mut write) = stream.split();
     let mut lines = BufReader::new(read).lines();

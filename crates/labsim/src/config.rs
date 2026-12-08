@@ -70,6 +70,7 @@ impl Config {
     }
 }
 
+/// Builds the model for a device `kind` from `labsim.toml`; each new simulated device gets an arm here.
 fn model(kind: &str) -> Result<Box<dyn SimDevice>, String> {
     match kind {
         "echo" => Ok(Box::new(Echo)),
