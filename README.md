@@ -91,7 +91,7 @@ sequenceDiagram
 
 | Component | Language | What it does |
 |---|---|---|
-| `crates/labsim` | Rust | A lab simulator that hosts devices on their real protocols, with virtual time and fault injection: dropped connections, garbage replies, slow replies, no replies, offline periods. First device: the IKA RCT digital hotplate stirrer. |
+| [`crates/labsim`](crates/labsim/README.md) | Rust | A lab simulator that hosts devices on their real protocols, with virtual time and fault injection: dropped connections, garbage replies, slow replies, no replies, offline periods. First device: the IKA RCT digital hotplate stirrer. |
 | `crates/lab-transport` | Rust | Line-based ASCII over TCP with timeouts and typed errors, as used by serial devices behind an RS-232-to-Ethernet converter. |
 | `crates/ika` | Rust | Protocol client: one method per NAMUR command, with no lab meaning. |
 | `crates/lab-capabilities` | Rust | Composable capability traits (`Heating`, `Stirring`, `CommsWatchdog`) with units, limits and a conformance suite per trait. A device implements the traits it supports. |
