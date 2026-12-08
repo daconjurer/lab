@@ -106,14 +106,16 @@ mod tests {
             port = 5001
             "#,
         )
-        .unwrap();
+        .expect("the plan example parses");
         assert_eq!(config.control_port, 4100);
         assert_eq!(config.speed, 60.0);
         assert_eq!(config.devices.len(), 1);
         assert_eq!(config.devices[0].id, "rct-1");
         assert_eq!(config.devices[0].port, 5001);
         // Not built yet (VS-684), so the simulator says so instead of starting without it.
-        let err = config.build_devices().err().unwrap();
+        let Err(err) = config.build_devices() else {
+            panic!("ika_rct_digital is not built yet, so building it must fail");
+        };
         assert!(
             err.contains(r#"device rct-1: unknown device kind "ika_rct_digital""#),
             "{err}"
@@ -122,7 +124,8 @@ mod tests {
 
     #[test]
     fn speed_defaults_to_real_time() {
-        let config = Config::from_toml("control_port = 4100").unwrap();
+        let config = Config::from_toml("control_port = 4100")
+            .expect("a config with only the control port parses");
         assert_eq!(config.speed, 1.0);
         assert!(config.devices.is_empty());
     }
@@ -137,8 +140,8 @@ mod tests {
         let config = Config::from_toml(
             "control_port = 0\n[[device]]\nid = \"e\"\nkind = \"echo\"\nport = 0",
         )
-        .unwrap();
-        let mut devices = config.build_devices().unwrap();
+        .expect("an echo device config parses");
+        let mut devices = config.build_devices().expect("echo is a known kind");
         assert_eq!(devices[0].model.handle("IN_NAME"), Some("IN_NAME".into()));
     }
 }

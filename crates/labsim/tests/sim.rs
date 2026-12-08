@@ -34,7 +34,9 @@ async fn start(speed: f64) -> Simulator {
         port: 0,
         model: Box::new(VirtualTime(Duration::ZERO)),
     };
-    Simulator::start(0, speed, vec![device]).await.unwrap()
+    Simulator::start(0, speed, vec![device])
+        .await
+        .expect("the simulator starts on free ports")
 }
 
 /// A line-based client, as a driver would use.
@@ -45,7 +47,10 @@ struct Client {
 
 impl Client {
     async fn connect(addr: SocketAddr) -> Self {
-        let (read, write) = TcpStream::connect(addr).await.unwrap().into_split();
+        let (read, write) = TcpStream::connect(addr)
+            .await
+            .expect("the port accepts a connection")
+            .into_split();
         Self {
             read: BufReader::new(read),
             write,
@@ -56,7 +61,7 @@ impl Client {
         self.write
             .write_all(format!("{line} \r\n").as_bytes())
             .await
-            .unwrap();
+            .expect("the command is written");
     }
 
     /// The next line as raw bytes, `None` if nothing arrives within `wait`, empty on EOF.
@@ -72,7 +77,7 @@ impl Client {
 
     async fn read_line(&mut self, wait: Duration) -> Option<String> {
         let bytes = self.read_bytes(wait).await?;
-        Some(String::from_utf8(bytes).unwrap())
+        Some(String::from_utf8(bytes).expect("the reply is UTF-8"))
     }
 
     async fn request(&mut self, line: &str) -> Option<String> {
@@ -91,29 +96,43 @@ async fn control(sim: &Simulator, command: &str) -> String {
         .write
         .write_all(format!("{command}\n").as_bytes())
         .await
-        .unwrap();
-    let mut reply = client.read_line(EVENTUALLY).await.unwrap();
+        .expect("the control command is written");
+    let mut reply = client
+        .read_line(EVENTUALLY)
+        .await
+        .expect("the control port replies");
     if let Some(count) = reply.strip_prefix("ok ") {
-        for _ in 0..count.trim().parse().unwrap() {
-            reply += &client.read_line(EVENTUALLY).await.unwrap();
+        for _ in 0..count
+            .trim()
+            .parse()
+            .expect("`ok` is followed by a line count")
+        {
+            reply += &client
+                .read_line(EVENTUALLY)
+                .await
+                .expect("every counted line arrives");
         }
     }
     reply
 }
 
 fn device(sim: &Simulator) -> SocketAddr {
-    sim.device_addr("dev").unwrap()
+    sim.device_addr("dev").expect("device dev is hosted")
 }
 
 #[tokio::test]
 async fn replies_end_with_blank_cr_lf_and_quiet_commands_get_none() {
     let sim = start(1.0).await;
     let mut client = Client::connect(device(&sim)).await;
-    let reply = client.request("TIME").await.unwrap();
+    let reply = client.request("TIME").await.expect("TIME gets a reply");
     assert!(reply.ends_with(" \r\n"), "{reply:?}");
     assert_eq!(client.request("QUIET").await, None);
     // Bare LF, extra whitespace and blank lines are accepted, as the manual's terminator is ambiguous.
-    client.write.write_all(b"\r\n  TIME\n").await.unwrap();
+    client
+        .write
+        .write_all(b"\r\n  TIME\n")
+        .await
+        .expect("the lines are written");
     assert!(client.read_line(REPLY_TIMEOUT).await.is_some());
 }
 
@@ -127,7 +146,7 @@ async fn over_long_lines_are_discarded() {
         .write
         .write_all(format!("{longest}\n").as_bytes())
         .await
-        .unwrap();
+        .expect("the longest line is written");
     assert!(client.read_line(REPLY_TIMEOUT).await.is_some());
     // One byte more is dropped up to its LF; the next line is handled.
     let too_long = "B".repeat(MAX_LINE * 3);
@@ -135,11 +154,13 @@ async fn over_long_lines_are_discarded() {
         .write
         .write_all(format!("{too_long}\nTIME\n").as_bytes())
         .await
-        .unwrap();
+        .expect("the over-long line is written");
     assert!(client.read_line(REPLY_TIMEOUT).await.is_some());
     assert_eq!(client.read_line(REPLY_TIMEOUT).await, None);
     assert_eq!(
-        sim.control().actions("dev").unwrap(),
+        sim.control()
+            .actions("dev")
+            .expect("device dev has an action log"),
         [longest.as_str(), "TIME"]
     );
 }
@@ -157,7 +178,9 @@ async fn action_log_records_every_command_in_order() {
         "ok 3\nOUT_SP_1 80\nQUIET\nSTART_1\n"
     );
     assert_eq!(
-        sim.control().actions("dev").unwrap(),
+        sim.control()
+            .actions("dev")
+            .expect("device dev has an action log"),
         ["OUT_SP_1 80", "QUIET", "START_1"]
     );
 }
@@ -197,7 +220,7 @@ async fn garbage_sends_junk_bytes_once() {
         client.read_bytes(REPLY_TIMEOUT).await.as_deref(),
         Some(GARBAGE)
     );
-    let reply = client.request("TIME").await.unwrap();
+    let reply = client.request("TIME").await.expect("TIME gets a reply");
     assert!(reply.trim().parse::<f64>().is_ok(), "{reply:?}");
 }
 
@@ -233,7 +256,9 @@ async fn offline_refuses_connections_then_recovers() {
     let mut client = Client::connect(addr).await;
     control(&sim, "fault dev offline for 0.5").await;
     assert!(client.closed().await);
-    let refused = TcpStream::connect(addr).await.unwrap_err();
+    let refused = TcpStream::connect(addr)
+        .await
+        .expect_err("an offline device refuses connections");
     assert_eq!(refused.kind(), ErrorKind::ConnectionRefused);
     let deadline = tokio::time::Instant::now() + EVENTUALLY;
     let mut client = loop {
@@ -255,10 +280,10 @@ async fn speed_scales_virtual_time() {
         client
             .request("TIME")
             .await
-            .unwrap()
+            .expect("TIME gets a reply")
             .trim()
             .parse()
-            .unwrap()
+            .expect("TIME replies with seconds")
     };
     let before = time(&mut client).await;
     sleep(Duration::from_millis(100)).await;

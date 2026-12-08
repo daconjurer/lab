@@ -98,7 +98,7 @@ mod tests {
         let now = Instant::now();
         let mut slot = FaultSlot::default();
         slot.set(fault(FaultKind::Garbage, Span::Once), now)
-            .unwrap();
+            .expect("a once fault is valid");
         assert_eq!(slot.on_command(now + 10 * SEC), Some(FaultKind::Garbage));
         assert_eq!(slot.on_command(now + 10 * SEC), None);
     }
@@ -108,7 +108,7 @@ mod tests {
         let now = Instant::now();
         let mut slot = FaultSlot::default();
         slot.set(fault(FaultKind::NoReply, Span::For(2 * SEC)), now)
-            .unwrap();
+            .expect("a two-second fault is valid");
         assert_eq!(slot.on_command(now), Some(FaultKind::NoReply));
         assert_eq!(slot.on_command(now + SEC), Some(FaultKind::NoReply));
         assert_eq!(slot.on_command(now + 2 * SEC), None);
@@ -124,9 +124,9 @@ mod tests {
         let now = Instant::now();
         let mut slot = FaultSlot::default();
         slot.set(fault(FaultKind::Drop, Span::For(SEC)), now)
-            .unwrap();
+            .expect("a one-second fault is valid");
         slot.set(fault(FaultKind::Slow(SEC), Span::Once), now)
-            .unwrap();
+            .expect("a once fault is valid");
         assert_eq!(slot.on_command(now), Some(FaultKind::Slow(SEC)));
         assert_eq!(slot.on_command(now), None);
     }
@@ -136,7 +136,7 @@ mod tests {
         let now = Instant::now();
         let mut slot = FaultSlot::default();
         slot.set(fault(FaultKind::Offline, Span::For(3 * SEC)), now)
-            .unwrap();
+            .expect("offline with a duration is valid");
         assert_eq!(slot.offline_until(now + SEC), Some(now + 3 * SEC));
         assert_eq!(slot.offline_until(now + 3 * SEC), None);
     }
@@ -169,7 +169,7 @@ mod tests {
         let now = Instant::now();
         let mut slot = FaultSlot::default();
         slot.set(fault(FaultKind::Drop, Span::For(SEC)), now)
-            .unwrap();
+            .expect("a one-second fault is valid");
         assert_eq!(slot.offline_until(now), None);
     }
 }
