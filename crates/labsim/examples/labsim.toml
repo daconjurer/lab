@@ -1,0 +1,15 @@
+# A sample labsim configuration: `cargo run -p labsim -- --config crates/labsim/examples/labsim.toml`.
+# The format is defined by `Config` in src/config.rs; unknown fields are rejected.
+
+# The control port, shared by every device (faults and the action log).
+control_port = 4100
+
+# Virtual time runs this many times faster than real time, fixed for the run; optional, default 1, at most 20.
+speed = 20
+
+# One table per device, each on its own device port.
+# `echo` replies with the command itself; `ika_rct_digital` arrives with VS-684.
+[[device]]
+id = "rct-1"
+kind = "echo"
+port = 5001
