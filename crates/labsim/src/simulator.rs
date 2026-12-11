@@ -1,53 +1,81 @@
 //! The running simulator: its device ports, its control port and the state they share.
 //!
-//! Device ports use line-based ASCII as the NAMUR devices do: a command is one line ended by LF, surrounding whitespace
-//! (CR, spaces) is trimmed, and replies are sent as `<reply> \r\n`.
+//! A device port reads requests and writes replies through the device's own codec ([`SimDevice::Codec`]): a line device
+//! uses `lab_transport::line::LineCodec` with its `LineFormat`, the same framing its driver uses, so a line longer than the
+//! format's `max_len`, or not ASCII, is discarded up to its line end, unhandled and unlogged, as a device ignores input it
+//! cannot parse.
 //! Like a serial device server in raw mode, a device port serves one client at a time; a second connection is closed at once.
-//! A line longer than [`MAX_LINE`] bytes is discarded up to its line end, unhandled and unlogged.
 
 use std::any::Any;
 use std::collections::HashMap;
+use std::fmt::Display;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use bytes::BytesMut;
+use lab_clock::{Clock, ClockTime};
+use lab_transport::line::LineCodec;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use tokio::task::{JoinError, JoinSet};
-use tokio::time::Instant;
+use tokio_util::codec::{Decoder, Encoder};
 
-use crate::clock::Clock;
 use crate::control;
 use crate::fault::{Fault, FaultKind, FaultSlot};
 use crate::lock;
 
-/// A simulated device: its model and its protocol.
+/// A simulated device: its protocol, as a codec with its request and reply types, and its model.
 pub trait SimDevice: Send + 'static {
-    /// Advances the model to virtual time `now`; called before every command.
-    fn step(&mut self, now: Duration);
+    /// One request, as the codec decodes it; the action log records it through `Display`.
+    type Request: Display + Send;
+    /// One reply, as the codec encodes it.
+    type Reply: Send;
+    /// Frames requests and replies on the wire; a line device uses `lab_transport::line::LineCodec::device`.
+    type Codec: Decoder<Item = Self::Request> + Encoder<Self::Reply> + Send;
 
-    /// Handles one command (terminator and surrounding whitespace removed) and returns the reply line, if the device sends one.
-    fn handle(&mut self, command: &str) -> Option<String>;
+    /// A codec for a new client connection.
+    fn codec(&self) -> Self::Codec;
+
+    /// Advances the model to `now` on the run's clock; called before every command.
+    fn step(&mut self, now: ClockTime);
+
+    /// Handles one request and returns the reply, if the device sends one.
+    fn handle(&mut self, request: Self::Request) -> Option<Self::Reply>;
 }
 
-/// A device to host: its id, its device port (0 picks a free one) and its model.
+/// A device to host: its id, its device port and its model.
 pub struct Device {
-    /// Name the control port and the action log use for this device, such as `rct-1`.
-    pub id: String,
-    /// TCP port of the device port on localhost; 0 picks a free one, see [`Simulator::device_addr`].
-    pub port: u16,
-    /// The simulated device itself.
-    pub model: Box<dyn SimDevice>,
+    id: String,
+    port: u16,
+    /// Serves the device port, with the model's type known.
+    run: Box<dyn FnOnce(String, TcpListener, Arc<DeviceState>, Clock) -> PortTask + Send>,
 }
 
-/// Longest command line a device port accepts, terminator included.
-/// The RCT digital manual allows 80 characters; this leaves room for other devices.
-pub const MAX_LINE: usize = 200;
+type PortTask = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+impl Device {
+    /// A device named `id` (such as `rct-1`, the name the control port and the action log use) on TCP port `port` of
+    /// localhost, where 0 picks a free one (see [`Simulator::device_addr`]).
+    pub fn new<D: SimDevice>(id: impl Into<String>, port: u16, model: D) -> Self {
+        Self {
+            id: id.into(),
+            port,
+            run: Box::new(move |id, listener, state, clock| {
+                Box::pin(run_device(id, listener, state, clock, model))
+            }),
+        }
+    }
+}
 
 /// Pause after a failed `accept` before the next one.
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+
+/// Pause before binding a device port again after it failed to reopen.
+const REOPEN_RETRY: Duration = Duration::from_secs(1);
 
 /// Junk sent instead of a reply under a `garbage` fault: non-ASCII bytes, then a line end so the client reads a bad line.
 pub const GARBAGE: &[u8] = b"\xfe\x13?\xff~\x00 \r\n";
@@ -64,15 +92,14 @@ pub struct Simulator {
 /// Controls a running simulator: what the control port does, for Rust tests that run the simulator in-process.
 #[derive(Clone)]
 pub struct SimControl {
-    clock: Arc<Clock>,
+    clock: Clock,
     devices: Arc<HashMap<String, Arc<DeviceState>>>,
 }
 
-/// Everything one device shares between its device port task and the control port.
+/// Everything one device shares between its device port task and the control port; the model stays with the device port.
 struct DeviceState {
     /// Where the device port listens, kept to bind it again after an `offline` fault.
     addr: SocketAddr,
-    model: Mutex<Box<dyn SimDevice>>,
     actions: Mutex<Vec<String>>,
     fault: Mutex<FaultSlot>,
     /// Woken when a fault is injected, so the device port can go offline.
@@ -82,26 +109,27 @@ struct DeviceState {
 }
 
 impl Simulator {
-    /// Binds the control port and every device port on localhost, then serves them in the background.
-    pub async fn start(control_port: u16, speed: f64, devices: Vec<Device>) -> io::Result<Self> {
-        let invalid = |e| io::Error::new(io::ErrorKind::InvalidInput, e);
-        let clock = Arc::new(Clock::new(speed).map_err(invalid)?);
+    /// Binds the control port and every device port on localhost, then serves them in the background, with device
+    /// models, fault durations and delays on `clock`: the run's one clock, shared with the drivers under test.
+    pub async fn start(control_port: u16, clock: Clock, devices: Vec<Device>) -> io::Result<Self> {
         let mut tasks = JoinSet::new();
         let mut states = HashMap::new();
         for device in devices {
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, device.port)).await?;
             let state = Arc::new(DeviceState {
                 addr: listener.local_addr()?,
-                model: Mutex::new(device.model),
                 actions: Mutex::default(),
                 fault: Mutex::default(),
                 fault_changed: Notify::new(),
                 panic: Mutex::default(),
             });
             if states.insert(device.id.clone(), state.clone()).is_some() {
-                return Err(invalid(format!("duplicate device id {}", device.id)));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("duplicate device id {}", device.id),
+                ));
             }
-            tasks.spawn(run_device(device.id, listener, state, clock.clone()));
+            tasks.spawn((device.run)(device.id, listener, state, clock));
         }
         let control = SimControl {
             clock,
@@ -152,7 +180,7 @@ impl SimControl {
     /// Injects a fault into a device, replacing any fault it has; fails on an unknown device or an `offline` fault without a duration.
     pub fn inject_fault(&self, device: &str, fault: Fault) -> Result<(), String> {
         let device = self.device(device)?;
-        lock(&device.fault).set(fault, Instant::now())?;
+        lock(&device.fault).set(fault, self.clock.now())?;
         device.fault_changed.notify_one();
         Ok(())
     }
@@ -162,8 +190,8 @@ impl SimControl {
         Ok(lock(&self.device(device)?.actions).clone())
     }
 
-    /// Virtual time since the simulator started.
-    pub fn now(&self) -> Duration {
+    /// The time now on the run's clock.
+    pub fn now(&self) -> ClockTime {
         self.clock.now()
     }
 
@@ -177,17 +205,20 @@ impl SimControl {
 
 /// Serves one device port: one client at a time, closed while the device is offline, and closed for good once
 /// serving a client panics.
-async fn run_device(
+async fn run_device<D: SimDevice>(
     id: String,
     listener: TcpListener,
     device: Arc<DeviceState>,
-    clock: Arc<Clock>,
+    clock: Clock,
+    model: D,
 ) {
+    // Shared with the client task, so a panic in the model ends that task and is caught here.
+    let model = Arc::new(Mutex::new(model));
     let mut listener = Some(listener);
     // At most one task: the client being served, on its own task so that a panic in the model ends only that task.
     let mut serving = JoinSet::new();
     loop {
-        let offline_until = lock(&device.fault).offline_until(Instant::now());
+        let offline_until = lock(&device.fault).offline_until(clock.now());
         if let Some(until) = offline_until {
             // Closing the listener makes new connects fail with "connection refused".
             listener = None;
@@ -198,7 +229,7 @@ async fn run_device(
                 }
             }
             tokio::select! {
-                _ = tokio::time::sleep_until(until) => {}
+                _ = clock.sleep_until(until) => {}
                 _ = device.fault_changed.notified() => {}
             }
             continue;
@@ -208,7 +239,7 @@ async fn run_device(
                 Ok(l) => listener = Some(l),
                 Err(e) => {
                     eprintln!("labsim: cannot reopen {}: {e}; retrying", device.addr);
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    clock.sleep(REOPEN_RETRY).await;
                 }
             }
             continue;
@@ -217,9 +248,9 @@ async fn run_device(
             accepted = open.accept() => match accepted {
                 // A second client is dropped at once, as a serial device server in raw mode does.
                 Ok((stream, _)) => if serving.is_empty() {
-                    serving.spawn(serve(stream, device.clone(), clock.clone()));
+                    serving.spawn(serve(stream, device.clone(), model.clone(), clock));
                 },
-                Err(e) => accept_failed(device.addr, e).await,
+                Err(e) => accept_failed(device.addr, e, clock).await,
             },
             Some(finished) = serving.join_next(), if !serving.is_empty() => if panicked(&id, &device, finished) {
                 return;
@@ -229,53 +260,64 @@ async fn run_device(
     }
 }
 
-/// Serves one client connection: reads command lines, logs each one, applies the device's fault, steps the model to the
-/// current virtual time and writes its reply.
-async fn serve(mut stream: TcpStream, device: Arc<DeviceState>, clock: Arc<Clock>) {
-    let (read, mut write) = stream.split();
-    let mut read = BufReader::new(read);
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        match (&mut read)
-            .take(MAX_LINE as u64)
-            .read_until(b'\n', &mut line)
-            .await
-        {
-            Ok(0) | Err(_) => return,
-            Ok(_) => {}
-        }
-        if line.len() == MAX_LINE && line.last() != Some(&b'\n') {
-            if skip_line(&mut read).await.is_err() {
-                return;
-            }
-            continue;
-        }
-        let command = String::from_utf8_lossy(&line).trim().to_owned();
-        if command.is_empty() {
-            continue;
-        }
-        lock(&device.actions).push(command.clone());
-        let fault = lock(&device.fault).on_command(Instant::now());
+/// Serves one client connection: reads requests, logs each one, applies the device's fault, steps the model to the
+/// current time and writes its reply.
+async fn serve<D: SimDevice>(
+    mut stream: TcpStream,
+    device: Arc<DeviceState>,
+    model: Arc<Mutex<D>>,
+    clock: Clock,
+) {
+    let mut codec = lock(&model).codec();
+    let mut buf = BytesMut::new();
+    while let Some(request) = read_item(&mut stream, &mut codec, &mut buf).await {
+        lock(&device.actions).push(request.to_string());
+        let fault = lock(&device.fault).on_command(clock.now());
         let reply = match fault {
             Some(FaultKind::Drop | FaultKind::Offline) => return,
             Some(FaultKind::NoReply) => continue,
             _ => {
-                let mut model = lock(&device.model);
+                let mut model = lock(&model);
                 model.step(clock.now());
-                model.handle(&command)
+                model.handle(request)
             }
         };
         let bytes = match (fault, reply) {
-            (Some(FaultKind::Garbage), _) => GARBAGE.to_vec(),
-            (_, Some(reply)) => format!("{reply} \r\n").into_bytes(),
+            // Raw bytes, under the codec: what line noise does to a reply.
+            (Some(FaultKind::Garbage), _) => BytesMut::from(GARBAGE),
+            (_, Some(reply)) => {
+                let mut bytes = BytesMut::new();
+                if codec.encode(reply, &mut bytes).is_err() {
+                    return;
+                }
+                bytes
+            }
             (_, None) => continue,
         };
         if let Some(FaultKind::Slow(delay)) = fault {
-            tokio::time::sleep(delay).await;
+            clock.sleep(delay).await;
         }
-        if write.write_all(&bytes).await.is_err() {
+        if stream.write_all(&bytes).await.is_err() {
             return;
+        }
+    }
+}
+
+/// The next item `codec` decodes from `stream`, or `None` once the stream ends, breaks or cannot be decoded.
+async fn read_item<C: Decoder>(
+    stream: &mut TcpStream,
+    codec: &mut C,
+    buf: &mut BytesMut,
+) -> Option<C::Item> {
+    loop {
+        match codec.decode(buf) {
+            Ok(Some(item)) => return Some(item),
+            Ok(None) => {}
+            Err(_) => return None,
+        }
+        match stream.read_buf(buf).await {
+            Ok(0) | Err(_) => return None,
+            Ok(_) => {}
         }
     }
 }
@@ -296,33 +338,14 @@ fn panicked(id: &str, device: &DeviceState, finished: Result<(), JoinError>) -> 
 }
 
 /// Logs a failed `accept` and pauses, so a persistent error (such as running out of file descriptors) does not spin.
-async fn accept_failed(addr: SocketAddr, error: io::Error) {
+async fn accept_failed(addr: SocketAddr, error: io::Error, clock: Clock) {
     eprintln!("labsim: accept on {addr} failed: {error}; retrying");
-    tokio::time::sleep(ACCEPT_RETRY).await;
-}
-
-/// Discards input up to and including the next LF; fails on EOF.
-async fn skip_line(read: &mut (impl AsyncBufRead + Unpin)) -> io::Result<()> {
-    loop {
-        let buf = read.fill_buf().await?;
-        if buf.is_empty() {
-            return Err(io::ErrorKind::UnexpectedEof.into());
-        }
-        match buf.iter().position(|&b| b == b'\n') {
-            Some(i) => {
-                read.consume(i + 1);
-                return Ok(());
-            }
-            None => {
-                let n = buf.len();
-                read.consume(n);
-            }
-        }
-    }
+    clock.sleep(ACCEPT_RETRY).await;
 }
 
 /// Serves the control port: any number of clients at once, each on its own task.
 async fn run_control(listener: TcpListener, addr: SocketAddr, sim: SimControl) {
+    let clock = sim.clock;
     let mut clients = JoinSet::new();
     loop {
         while clients.try_join_next().is_some() {}
@@ -330,21 +353,22 @@ async fn run_control(listener: TcpListener, addr: SocketAddr, sim: SimControl) {
             Ok((stream, _)) => {
                 clients.spawn(serve_control(stream, sim.clone()));
             }
-            Err(e) => accept_failed(addr, e).await,
+            Err(e) => accept_failed(addr, e, clock).await,
         }
     }
 }
 
 /// Serves one control client: one reply per command line, until it disconnects.
 async fn serve_control(mut stream: TcpStream, sim: SimControl) {
-    let (read, mut write) = stream.split();
-    let mut lines = BufReader::new(read).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let reply = control::execute(&sim, &line) + "\n";
-        if write.write_all(reply.as_bytes()).await.is_err() {
+    let mut codec = LineCodec::device(control::FORMAT);
+    let mut buf = BytesMut::new();
+    while let Some(line) = read_item(&mut stream, &mut codec, &mut buf).await {
+        let mut reply = BytesMut::new();
+        if codec
+            .encode(control::execute(&sim, &line), &mut reply)
+            .is_err()
+            || stream.write_all(&reply).await.is_err()
+        {
             return;
         }
     }

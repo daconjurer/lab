@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
+use lab_clock::Clock;
 use labsim::Simulator;
 use labsim::config::Config;
 
@@ -28,8 +29,8 @@ async fn run() -> Result<Infallible, String> {
     let path = args.config.display();
     let text = std::fs::read_to_string(&args.config).map_err(|e| format!("{path}: {e}"))?;
     let config = Config::from_toml(&text).map_err(|e| format!("{path}: {e}"))?;
-    let devices = config.build_devices().map_err(|e| format!("{path}: {e}"))?;
-    let sim = Simulator::start(config.control_port, config.speed, devices)
+    let clock = Clock::new(config.speed).map_err(|e| format!("{path}: {e}"))?;
+    let sim = Simulator::start(config.control_port, clock, config.build_devices())
         .await
         .map_err(|e| e.to_string())?;
     eprintln!(

@@ -13,9 +13,12 @@
 //! port = 5001
 //! ```
 
+use std::fmt;
+
 use serde::Deserialize;
 
-use crate::{Device, SimDevice};
+use crate::Device;
+use crate::echo::Echo;
 
 /// A whole `labsim.toml`: one simulator process and the devices it hosts.
 #[derive(Debug, Deserialize)]
@@ -23,7 +26,7 @@ use crate::{Device, SimDevice};
 pub struct Config {
     /// TCP port of the control port, shared by every device (faults and the action log); 0 picks a free one.
     pub control_port: u16,
-    /// How many times faster than real time virtual time runs, fixed for the run and at most [`crate::clock::MAX_SPEED`];
+    /// How many times faster than real time virtual time runs, fixed for the run and at most [`lab_clock::MAX_SPEED`];
     /// optional, 1 (real time) when absent.
     #[serde(default = "real_time")]
     pub speed: f64,
@@ -38,10 +41,18 @@ pub struct Config {
 pub struct DeviceConfig {
     /// Name the control port and the action log use for this device, such as `rct-1`; unique per file.
     pub id: String,
-    /// Which simulated device to run; `echo` for now, which replies with the command itself.
-    pub kind: String,
+    /// Which simulated device to run; a kind the simulator does not know fails parsing, naming the known ones.
+    pub kind: DeviceKind,
     /// TCP port of this device's port; 0 picks a free one.
     pub port: u16,
+}
+
+/// The simulated devices `labsim` can run, spelled in `labsim.toml` as below.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceKind {
+    /// `echo`: replies to every command with the command itself (see [`crate::echo`]).
+    Echo,
 }
 
 /// Default for [`Config::speed`]: serde's `default` takes a function, not a literal, so this one returns 1.0.
@@ -52,41 +63,30 @@ fn real_time() -> f64 {
 impl Config {
     /// Parses a `labsim.toml`; the error names the line and field at fault.
     pub fn from_toml(text: &str) -> Result<Self, String> {
-        toml::from_str(text).map_err(|e| e.to_string())
+        toml::from_str(text).map_err(|e| e.to_string().trim_end().to_owned())
     }
 
-    /// Builds a model for every configured device; fails on a kind the simulator does not know.
-    pub fn build_devices(&self) -> Result<Vec<Device>, String> {
-        self.devices
-            .iter()
-            .map(|d| {
-                Ok(Device {
-                    id: d.id.clone(),
-                    port: d.port,
-                    model: model(&d.kind).map_err(|e| format!("device {}: {e}", d.id))?,
-                })
-            })
-            .collect()
+    /// Builds every configured device.
+    pub fn build_devices(&self) -> Vec<Device> {
+        self.devices.iter().map(DeviceConfig::build).collect()
     }
 }
 
-/// Builds the model for a device `kind` from `labsim.toml`; each new simulated device gets an arm here.
-fn model(kind: &str) -> Result<Box<dyn SimDevice>, String> {
-    match kind {
-        "echo" => Ok(Box::new(Echo)),
-        _ => Err(format!("unknown device kind {kind:?}; known kinds: echo")),
+impl DeviceConfig {
+    /// Builds the device its `kind` names; each new kind gets an arm here, which the compiler checks.
+    fn build(&self) -> Device {
+        match self.kind {
+            DeviceKind::Echo => Device::new(&self.id, self.port, Echo),
+        }
     }
 }
 
-/// Replies to every command with the command itself.
-/// A stand-in device for trying the simulator by hand and for smoke tests until real devices land.
-struct Echo;
-
-impl SimDevice for Echo {
-    fn step(&mut self, _now: std::time::Duration) {}
-
-    fn handle(&mut self, command: &str) -> Option<String> {
-        Some(command.to_owned())
+impl fmt::Display for DeviceKind {
+    /// The kind as `labsim.toml` spells it.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Echo => "echo",
+        })
     }
 }
 
@@ -95,7 +95,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_the_plan_example() {
+    fn parses_a_device() {
         let config = Config::from_toml(
             r#"
             control_port = 4100
@@ -103,22 +103,31 @@ mod tests {
 
             [[device]]
             id = "rct-1"
-            kind = "ika_rct_digital"
+            kind = "echo"
             port = 5001
             "#,
         )
-        .expect("the plan example parses");
+        .expect("an echo device config parses");
         assert_eq!(config.control_port, 4100);
         assert_eq!(config.speed, 20.0);
         assert_eq!(config.devices.len(), 1);
         assert_eq!(config.devices[0].id, "rct-1");
+        assert_eq!(config.devices[0].kind, DeviceKind::Echo);
+        assert_eq!(config.devices[0].kind.to_string(), "echo");
         assert_eq!(config.devices[0].port, 5001);
-        // Not built yet (VS-684), so the simulator says so instead of starting without it.
-        let Err(err) = config.build_devices() else {
-            panic!("ika_rct_digital is not built yet, so building it must fail");
+        assert_eq!(config.build_devices().len(), 1);
+    }
+
+    #[test]
+    fn an_unknown_kind_fails_parsing_naming_the_known_ones() {
+        // The plan's example: not built yet (VS-684), so the simulator says so instead of starting without it.
+        let Err(err) = Config::from_toml(
+            "control_port = 4100\n[[device]]\nid = \"rct-1\"\nkind = \"ika_rct_digital\"\nport = 5001",
+        ) else {
+            panic!("ika_rct_digital is not built yet, so parsing it must fail");
         };
         assert!(
-            err.contains(r#"device rct-1: unknown device kind "ika_rct_digital""#),
+            err.contains("unknown variant `ika_rct_digital`, expected `echo`"),
             "{err}"
         );
     }
@@ -134,15 +143,5 @@ mod tests {
     #[test]
     fn rejects_unknown_fields() {
         assert!(Config::from_toml("control_port = 4100\nsped = 60").is_err());
-    }
-
-    #[test]
-    fn builds_known_kinds() {
-        let config = Config::from_toml(
-            "control_port = 0\n[[device]]\nid = \"e\"\nkind = \"echo\"\nport = 0",
-        )
-        .expect("an echo device config parses");
-        let mut devices = config.build_devices().expect("echo is a known kind");
-        assert_eq!(devices[0].model.handle("IN_NAME"), Some("IN_NAME".into()));
     }
 }

@@ -6,9 +6,13 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+bytes = "1"
 clap = { version = "4", features = ["derive"] }
+lab-clock = { path = "../lab-clock" }
+lab-transport = { path = "../lab-transport" }
 serde = { version = "1", features = ["derive"] }
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync"] }
+tokio-util = { version = "0.7", features = ["codec"] }
 toml = "1"
 
 [lints]

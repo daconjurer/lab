@@ -1,7 +1,7 @@
 # labsim
 
 A lab simulator for testing device drivers without the hardware.
-It hosts simulated devices, each on its own TCP port and speaking the device's real protocol, plus one control port where tests inject faults, read the commands each device received and change how fast virtual time runs.
+It hosts simulated devices, each on its own TCP port and speaking the device's real protocol, plus one control port where tests inject faults and read the commands each device received.
 
 ## Try it
 
@@ -23,7 +23,8 @@ flowchart LR
     harness["test harness<br/>or a person"]
 
     subgraph proc["labsim process: one tokio runtime"]
-        main["main: run()<br/>reads labsim.toml, calls Simulator::start,<br/>then waits forever holding the Simulator"]
+        main["main: run()<br/>reads labsim.toml, builds the Clock, calls Simulator::start,<br/>then waits forever holding the Simulator"]
+        clock["Clock, from lab-clock<br/>start and speed, fixed for the run<br/>Copy: every task holds its own"]
 
         subgraph tasks["Simulator's JoinSet: aborted when the Simulator is dropped"]
             rd1["run_device task, rct-1<br/>owns the listener on :5001<br/>one client at a time, closed while offline"]
@@ -31,13 +32,13 @@ flowchart LR
             rc["run_control task<br/>owns the listener on :4100"]
         end
 
-        s1["serve task<br/>the client of rct-1, at most one"]
+        s1["serve task<br/>the client of rct-1, at most one<br/>frames through the device's codec"]
         s2["serve task<br/>the client of rct-2"]
         sc["serve_control tasks<br/>one per control client, any number"]
 
         subgraph shared["shared state, behind Arc"]
-            clock["Clock<br/>start and speed, fixed for the run"]
-            ds1["DeviceState rct-1<br/>model, actions, fault: each in a Mutex<br/>fault_changed: Notify<br/>panic: kept for the Simulator's drop"]
+            m1["model rct-1, in a Mutex<br/>its own SimDevice type"]
+            ds1["DeviceState rct-1<br/>actions, fault: each in a Mutex<br/>fault_changed: Notify<br/>panic: kept for the Simulator's drop"]
             ds2["DeviceState rct-2"]
         end
     end
@@ -53,8 +54,9 @@ flowchart LR
     drivers --> s2
     harness -->|"fault, actions"| sc
 
-    s1 -.->|"log the command, take the fault,<br/>step(now) and handle"| ds1
-    s1 -.->|"now()"| clock
+    s1 -.->|"log the command, take the fault"| ds1
+    s1 -.->|"step(now) and handle"| m1
+    s1 -.->|"now(), sleep()"| clock
     s2 -.-> ds2
     s2 -.-> clock
     rd1 -.->|"offline_until, wait on fault_changed,<br/>store a panic"| ds1
@@ -63,15 +65,22 @@ flowchart LR
     sc -.-> ds2
 ```
 
-Solid arrows spawn a task or carry TCP traffic; dotted arrows lock or notify shared state.
+Solid arrows spawn a task or carry TCP traffic; dotted arrows lock or notify shared state, or read the clock.
 Every task is its own unit of concurrency on tokio's worker threads, so a slow client, an offline device or a panicking model touches only its own task.
 Dropping the `Simulator` aborts its tasks, and with them every `serve` and `serve_control` task they spawned.
 In a Rust test, the test's runtime takes the place of `main`: the test holds the `Simulator` and calls `SimControl`, which reaches the same shared state without going through the control port.
 
+## Simulated devices
+
+A device is a `SimDevice`: a model with a `step` to advance it in time and a `handle` for each request, plus the codec that frames its requests and replies.
+A line device uses `lab_transport::line::LineCodec` with its `LineFormat`, the same framing its driver uses; [`src/echo.rs`](src/echo.rs) is the smallest example.
+Each device port is generic over its device's type, so a device with another wire format, such as Modbus TCP, brings its own codec.
+
 ## Virtual time
 
-Device models see virtual time: real time multiplied by the speed factor, which is fixed for the whole run and at most 20.
-Fault durations are in real seconds.
+`labsim` runs on the run's clock from `lab-clock`: real time multiplied by a speed fixed for the whole run, at most 20.
+Device models, fault durations and `slow` delays all use it, and so does a driver under test given the same clock, so a fault and a client timeout mean the same at any speed.
+In a Rust test, pass one `Clock` to `Simulator::start` and to the driver.
 
 ## When a device panics
 
