@@ -12,7 +12,8 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use bytes::BytesMut;
-use lab_transport::line::{LineCodec, LineFormat};
+use lab_transport::line::LineCodec;
+use lab_transport_specs::line::LineFormat;
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;

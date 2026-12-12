@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use lab_clock::Clock;
 use lab_transport::TransportError;
-use lab_transport::line::{LineFormat, LineTransport};
+use lab_transport::line::LineTransport;
+use lab_transport_specs::line::LineFormat;
 use labsim::echo::{self, Echo};
 use labsim::{Device, Fault, FaultKind, Simulator, Span};
 
