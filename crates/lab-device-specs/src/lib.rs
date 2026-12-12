@@ -1,0 +1,17 @@
+//! What each device says, from its manual: its protocol as data and pure functions, grouped by vendor
+//! (`lab_device_specs::<vendor>::<device>`), as the drivers are.
+//!
+//! A device's protocol has two ends, and both read its spec here: the driver, which sends commands and parses replies,
+//! and the simulator, which parses commands and sends replies, so the two cannot drift.
+//! The specs know no lab (no capabilities, no units beyond the device's own numbers) and do no input/output: the crate
+//! is `no_std` and depends only on `lab-transport-specs`, the definitions a spec is written in.
+//!
+//! [`line`](mod@line) holds what every line device's spec shares: its kinds of command as data, and building, checking
+//! and parsing commands and replies from them; each device module holds only its format, ranges and table.
+
+#![no_std]
+#![warn(missing_docs)]
+
+extern crate alloc;
+
+pub mod line;
