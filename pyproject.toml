@@ -31,6 +31,8 @@ ignore = [
 
 [tool.basedpyright]
 typeCheckingMode = "strict"
+# Strict mode leaves one rule (reportMissingModuleSource) at warning, which exits 0 without this.
+failOnWarnings = true
 # Setting `exclude` replaces the defaults, so the first three restate them.
 exclude = ["**/node_modules", "**/__pycache__", "**/.*", "spikes"]
 
