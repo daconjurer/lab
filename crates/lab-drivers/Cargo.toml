@@ -8,12 +8,12 @@ publish = false
 [features]
 default = ["ika-rct-digital"]
 # One feature per driver, `<vendor>-<driver>`, enabling only what that driver needs.
-ika-rct-digital = ["dep:lab-clock", "dep:lab-transport", "dep:lab-transport-specs", "dep:tokio"]
+ika-rct-digital = ["dep:lab-clock", "dep:lab-device-specs", "dep:lab-transport", "dep:tokio"]
 
 [dependencies]
 lab-clock = { path = "../lab-clock", optional = true }
+lab-device-specs = { path = "../lab-device-specs", optional = true }
 lab-transport = { path = "../lab-transport", optional = true }
-lab-transport-specs = { path = "../lab-transport-specs", optional = true }
 tokio = { version = "1", features = ["net"], optional = true }
 
 [dev-dependencies]
