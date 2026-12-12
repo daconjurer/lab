@@ -1,0 +1,50 @@
+[project]
+name = "lab"
+version = "0.0.0"
+requires-python = ">=3.12"
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.40.2",
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+
+[tool.ruff]
+line-length = 120
+# `planning` is a submodule with its own docs, and `spikes` holds throwaway code.
+extend-exclude = ["planning", "spikes"]
+
+[tool.ruff.lint]
+# `ruff format` warns that COM812 (trailing commas) may conflict with it: checked, the two agree,
+# so the warning is expected. The formatter keeps a trailing comma but never adds one; COM812 does.
+select = ["ALL"]
+ignore = [
+    "CPY001", # no copyright notices: the repo has no licence yet
+    "D203",   # conflicts with D211: no blank line before a class docstring
+    "D213",   # conflicts with D212: the summary starts on the docstring's first line
+    "D401",   # docstrings are in the third person ("Reads one line"), as in the Rust crates
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Examples are standalone scripts that print what they do.
+"**/examples/*.py" = ["INP001", "T201"]
+
+[tool.basedpyright]
+typeCheckingMode = "strict"
+# Strict mode leaves one rule (reportMissingModuleSource) at warning, which exits 0 without this.
+failOnWarnings = true
+# A `pyright: ignore` that suppresses nothing is an error, as RUF100 does for `noqa`.
+reportUnnecessaryTypeIgnoreComment = "error"
+# Setting `exclude` replaces the defaults, so the first three restate them.
+exclude = ["**/node_modules", "**/__pycache__", "**/.*", "spikes"]
+
+[tool.pytest]
+testpaths = ["tests"]
+strict = true
+filterwarnings = [
+    # A leak the garbage collector reports during a test fails it instead of passing as a warning.
+    "error::pytest.PytestUnraisableExceptionWarning",
+    # Unclosed sockets, serial ports and files fail the test too.
+    "error::ResourceWarning",
+]
