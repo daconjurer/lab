@@ -6,6 +6,14 @@
 //! The specs know no lab (no capabilities, no units beyond the device's own numbers) and do no input/output: the crate
 //! is `no_std` and depends only on `lab-transport-specs`, the definitions a spec is written in.
 //!
+//! The plan is to write device protocols as declarative specifications rather than hand-written input/output per
+//! driver: a spec states the base protocol (framing, encoding, timeouts), the command set and its validation rules
+//! (argument types, units, ranges and hardware limits), and validators, message builders and parsers are derived from
+//! it.
+//! This crate prototypes that for one device, the IKA RCT digital, so its shapes are expected to change as more devices
+//! arrive.
+//!
+//! [`kind`] declares a device's kinds of command as an enum that lists its variants, whatever its protocol.
 //! [`line`](mod@line) holds what every line device's spec shares: its kinds of command as data, and building, checking
 //! and parsing commands and replies from them; each device module holds only its format, ranges and table.
 
@@ -14,4 +22,6 @@
 
 extern crate alloc;
 
+pub mod ika;
+pub mod kind;
 pub mod line;

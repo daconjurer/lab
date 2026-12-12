@@ -5,9 +5,8 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use lab_clock::Clock;
-use lab_drivers::ika::rct_digital::{
-    RctDigitalClient, RctDigitalError, SPEED_SETPOINT, TEMPERATURE_SETPOINT, WATCHDOG,
-};
+use lab_device_specs::ika::rct_digital::{SPEED_SETPOINT, TEMPERATURE_SETPOINT, WATCHDOG};
+use lab_drivers::ika::rct_digital::{RctDigitalClient, RctDigitalError};
 use lab_transport::TransportError;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
@@ -165,7 +164,7 @@ async fn the_watchdog_echo_must_carry_the_time() {
     assert_eq!(
         client.arm_watchdog(60).await,
         Err(RctDigitalError::Malformed(
-            r#"OUT_WD1@60 replied "OUT_WD1@600", without the time"#.into()
+            r#"OUT_WD1@60 replied "OUT_WD1@600", without echoing its argument"#.into()
         ))
     );
     assert_eq!(client.arm_watchdog(30).await, Ok(()));

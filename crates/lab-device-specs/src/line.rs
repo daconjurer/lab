@@ -15,38 +15,12 @@ use core::ops::RangeInclusive;
 
 use lab_transport_specs::line::LineFormat;
 
-/// A fieldless enum that lists its variants; [`kinds!`](crate::kinds) declares one, so the list cannot miss a variant.
-pub trait Variants: Sized + 'static {
-    /// Every variant, in the order declared.
-    const ALL: &'static [Self];
-}
+use crate::kind::Variants;
 
 /// A device's kinds of command, each stated once, as data.
 pub trait CommandKind: Variants + Copy + Eq + fmt::Debug {
     /// The kind of command as the device's manual states it.
     fn spec(self) -> Spec;
-}
-
-/// Declares a fieldless enum of a device's kinds of command, deriving `Debug`, `Clone`, `Copy`, `PartialEq` and `Eq`,
-/// and lists its variants in [`Variants::ALL`](crate::line::Variants::ALL).
-#[macro_export]
-macro_rules! kinds {
-    (
-        $(#[$meta:meta])*
-        $vis:vis enum $name:ident {
-            $($(#[$variant_meta:meta])* $variant:ident,)*
-        }
-    ) => {
-        $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        $vis enum $name {
-            $($(#[$variant_meta])* $variant,)*
-        }
-
-        impl $crate::line::Variants for $name {
-            const ALL: &'static [Self] = &[$(Self::$variant,)*];
-        }
-    };
 }
 
 /// A kind of command as the manual states it: what building, checking and parsing its commands read.
@@ -309,6 +283,7 @@ mod tests {
     use core::time::Duration;
 
     use super::*;
+    use crate::kinds;
 
     /// A format unlike NAMUR's, so nothing here leans on spaces: an address before every command, and commas between
     /// arguments.
@@ -344,11 +319,6 @@ mod tests {
 
     fn command(kind: Toy, arg: Option<u16>) -> Command<Toy> {
         Command::new(kind, arg).expect("a command the toy spec accepts")
-    }
-
-    #[test]
-    fn kinds_lists_every_variant_in_order() {
-        assert_eq!(Toy::ALL, [Toy::Reset, Toy::Speed, Toy::Timeout]);
     }
 
     #[test]

@@ -169,8 +169,8 @@ name = "lab-drivers"
 version = "0.0.0"
 dependencies = [
  "lab-clock",
+ "lab-device-specs",
  "lab-transport",
- "lab-transport-specs",
  "tokio",
 ]
 
