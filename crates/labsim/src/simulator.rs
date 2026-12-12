@@ -1,4 +1,4 @@
-//! The running simulator: its device ports, its control port and the state they share.
+//! The running simulator: its device ports, and the state they share with the control port ([`crate::control`]).
 //!
 //! A device port reads requests and writes replies through the device's own codec ([`SimDevice::Codec`]): a line device
 //! uses `lab_transport::line::LineCodec` with its `LineFormat`, the same framing its driver uses, so a line longer than the
@@ -17,7 +17,6 @@ use std::time::Duration;
 
 use bytes::BytesMut;
 use lab_clock::{Clock, ClockTime};
-use lab_transport::line::LineCodec;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
@@ -99,7 +98,7 @@ pub struct Simulator {
 #[derive(Clone)]
 pub struct SimControl {
     /// The run's clock, which times faults.
-    clock: Clock,
+    pub(crate) clock: Clock,
     /// Every device's shared state, by device id.
     devices: Arc<HashMap<String, Arc<DeviceState>>>,
 }
@@ -147,7 +146,7 @@ impl Simulator {
         };
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, control_port)).await?;
         let control_addr = listener.local_addr()?;
-        tasks.spawn(run_control(listener, control_addr, control.clone()));
+        tasks.spawn(control::serve(listener, control_addr, control.clone()));
         Ok(Self {
             control,
             control_addr,
@@ -314,7 +313,7 @@ async fn serve<D: SimDevice>(
 }
 
 /// The next item `codec` decodes from `stream`, or `None` once the stream ends, breaks or cannot be decoded.
-async fn read_item<C: Decoder>(
+pub(crate) async fn read_item<C: Decoder>(
     stream: &mut TcpStream,
     codec: &mut C,
     buf: &mut BytesMut,
@@ -348,38 +347,7 @@ fn panicked(id: &str, device: &DeviceState, finished: Result<(), JoinError>) -> 
 }
 
 /// Logs a failed `accept` and pauses, so a persistent error (such as running out of file descriptors) does not spin.
-async fn accept_failed(addr: SocketAddr, error: io::Error, clock: Clock) {
+pub(crate) async fn accept_failed(addr: SocketAddr, error: io::Error, clock: Clock) {
     eprintln!("labsim: accept on {addr} failed: {error}; retrying");
     clock.sleep(ACCEPT_RETRY).await;
-}
-
-/// Serves the control port: any number of clients at once, each on its own task.
-async fn run_control(listener: TcpListener, addr: SocketAddr, sim: SimControl) {
-    let clock = sim.clock;
-    let mut clients = JoinSet::new();
-    loop {
-        while clients.try_join_next().is_some() {}
-        match listener.accept().await {
-            Ok((stream, _)) => {
-                clients.spawn(serve_control(stream, sim.clone()));
-            }
-            Err(e) => accept_failed(addr, e, clock).await,
-        }
-    }
-}
-
-/// Serves one control client: one reply per command line, until it disconnects.
-async fn serve_control(mut stream: TcpStream, sim: SimControl) {
-    let mut codec = LineCodec::device(control::FORMAT);
-    let mut buf = BytesMut::new();
-    while let Some(line) = read_item(&mut stream, &mut codec, &mut buf).await {
-        let mut reply = BytesMut::new();
-        if codec
-            .encode(control::execute(&sim, &line), &mut reply)
-            .is_err()
-            || stream.write_all(&reply).await.is_err()
-        {
-            return;
-        }
-    }
 }

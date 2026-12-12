@@ -29,12 +29,12 @@ flowchart LR
         subgraph tasks["Simulator's JoinSet: aborted when the Simulator is dropped"]
             rd1["run_device task, rct-1<br/>owns the listener on :5001<br/>one client at a time, closed while offline"]
             rd2["run_device task, rct-2<br/>owns the listener on :5002"]
-            rc["run_control task<br/>owns the listener on :4100"]
+            rc["control::serve task<br/>owns the listener on :4100"]
         end
 
         s1["serve task<br/>the client of rct-1, at most one<br/>frames through the device's codec"]
         s2["serve task<br/>the client of rct-2"]
-        sc["serve_control tasks<br/>one per control client, any number"]
+        sc["control::serve_client tasks<br/>one per control client, any number"]
 
         subgraph shared["shared state, behind Arc"]
             m1["model rct-1, in a Mutex<br/>its own SimDevice type"]
@@ -67,7 +67,7 @@ flowchart LR
 
 Solid arrows spawn a task or carry TCP traffic; dotted arrows lock or notify shared state, or read the clock.
 Every task is its own unit of concurrency on tokio's worker threads, so a slow client, an offline device or a panicking model touches only its own task.
-Dropping the `Simulator` aborts its tasks, and with them every `serve` and `serve_control` task they spawned.
+Dropping the `Simulator` aborts its tasks, and with them every `serve` and `control::serve_client` task they spawned.
 In a Rust test, the test's runtime takes the place of `main`: the test holds the `Simulator` and calls `SimControl`, which reaches the same shared state without going through the control port.
 
 ## Simulated devices
