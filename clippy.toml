@@ -1,0 +1,13 @@
+# Time is an input: only `lab-clock` reads the system time or uses tokio's timers; every other
+# crate takes a `lab_clock::Clock`, so a simulated run keeps production's relative timings.
+disallowed-methods = [
+  { path = "std::time::Instant::now", reason = "take a lab_clock::Clock" },
+  { path = "std::time::SystemTime::now", reason = "take a lab_clock::Clock" },
+  { path = "tokio::time::Instant::now", reason = "take a lab_clock::Clock" },
+  { path = "tokio::time::sleep", reason = "use lab_clock::Clock::sleep" },
+  { path = "tokio::time::sleep_until", reason = "use lab_clock::Clock::sleep_until" },
+  { path = "tokio::time::timeout", reason = "use lab_clock::Clock::timeout" },
+  { path = "tokio::time::timeout_at", reason = "use lab_clock::Clock::timeout" },
+  { path = "tokio::time::interval", reason = "take a lab_clock::Clock" },
+  { path = "tokio::time::interval_at", reason = "take a lab_clock::Clock" },
+]

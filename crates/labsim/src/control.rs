@@ -1,32 +1,95 @@
-//! The control port protocol: one command per line, one reply per command.
+//! The control port, its protocol and its server: one command per line, one reply per command.
 //!
 //! - `fault <device> <kind> [once|for <secs>]`, kind one of `drop`, `garbage`, `slow <secs>`, `no_reply`, `offline`; replies `ok`.
 //! - `actions <device>`: replies `ok <n>`, then the device's n logged commands, one per line.
 //!
 //! Errors reply `error <message>`. Without `once` or `for`, a fault hits the next command only.
+//! Durations are in seconds on the run's clock.
+//! Lines end with LF; a line longer than 1024 bytes is ignored.
 
+use std::net::SocketAddr;
+use std::str::FromStr;
 use std::time::Duration;
+
+use bytes::BytesMut;
+use lab_transport::line::{LineCodec, LineFormat};
+use tokio::io::AsyncWriteExt;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinSet;
+use tokio_util::codec::Encoder;
 
 use crate::SimControl;
 use crate::fault::{Fault, FaultKind, Span};
+use crate::simulator::{accept_failed, read_item};
 
+/// The control port's lines, framed by `LineCodec` as a line device's port is.
+const FORMAT: LineFormat = LineFormat {
+    prefix: "",
+    args_start: " ",
+    args_separator: " ",
+    terminator: "\n",
+    reply_terminator: "\n",
+    max_len: 1024,
+    min_gap: Duration::ZERO,
+};
+
+/// The reply to a line that is not a command.
 const USAGE: &str = "expected: fault <device> <kind> [once|for <secs>] or actions <device>";
 
-/// Runs one control command line and returns its reply, `error <message>` included, without the line end.
-pub(crate) fn execute(sim: &SimControl, line: &str) -> String {
-    run(sim, line).unwrap_or_else(|e| format!("error {e}"))
+/// One control command, parsed from its line.
+#[derive(Debug, PartialEq)]
+enum ControlCommand {
+    /// Inject a fault into a device.
+    Fault { device: String, fault: Fault },
+    /// Read a device's action log.
+    Actions { device: String },
 }
 
-/// Parses and runs one command; the error is the message that follows `error `.
-fn run(sim: &SimControl, line: &str) -> Result<String, String> {
-    let words: Vec<&str> = line.split_whitespace().collect();
-    match words.as_slice() {
-        ["fault", device, rest @ ..] => {
-            sim.inject_fault(device, parse_fault(rest)?)?;
+/// Serves the control port: any number of clients at once, each on its own task.
+pub(crate) async fn serve(listener: TcpListener, addr: SocketAddr, sim: SimControl) {
+    let clock = sim.clock;
+    let mut clients = JoinSet::new();
+    loop {
+        while clients.try_join_next().is_some() {}
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                clients.spawn(serve_client(stream, sim.clone()));
+            }
+            Err(e) => accept_failed(addr, e, clock).await,
+        }
+    }
+}
+
+/// Serves one control client: one reply per command line, until it disconnects.
+async fn serve_client(mut stream: TcpStream, sim: SimControl) {
+    let mut codec = LineCodec::device(FORMAT);
+    let mut buf = BytesMut::new();
+    while let Some(line) = read_item(&mut stream, &mut codec, &mut buf).await {
+        let mut reply = BytesMut::new();
+        if codec.encode(execute(&sim, &line), &mut reply).is_err()
+            || stream.write_all(&reply).await.is_err()
+        {
+            return;
+        }
+    }
+}
+
+/// Runs one control command line and returns its reply, `error <message>` included, without the line end.
+fn execute(sim: &SimControl, line: &str) -> String {
+    line.parse()
+        .and_then(|command| run(sim, command))
+        .unwrap_or_else(|e| format!("error {e}"))
+}
+
+/// Runs one command; the error is the message that follows `error `.
+fn run(sim: &SimControl, command: ControlCommand) -> Result<String, String> {
+    match command {
+        ControlCommand::Fault { device, fault } => {
+            sim.inject_fault(&device, fault)?;
             Ok("ok".into())
         }
-        ["actions", device] => {
-            let actions = sim.actions(device)?;
+        ControlCommand::Actions { device } => {
+            let actions = sim.actions(&device)?;
             let mut reply = format!("ok {}", actions.len());
             for action in actions {
                 reply.push('\n');
@@ -34,7 +97,24 @@ fn run(sim: &SimControl, line: &str) -> Result<String, String> {
             }
             Ok(reply)
         }
-        _ => Err(USAGE.into()),
+    }
+}
+
+impl FromStr for ControlCommand {
+    type Err = String;
+
+    fn from_str(line: &str) -> Result<Self, String> {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words.as_slice() {
+            ["fault", device, rest @ ..] => Ok(Self::Fault {
+                device: (*device).into(),
+                fault: parse_fault(rest)?,
+            }),
+            ["actions", device] => Ok(Self::Actions {
+                device: (*device).into(),
+            }),
+            _ => Err(USAGE.into()),
+        }
     }
 }
 
@@ -77,9 +157,14 @@ fn secs(text: &str) -> Result<Duration, String> {
 mod tests {
     use super::*;
 
-    fn parse(line: &str) -> Result<Fault, String> {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        parse_fault(&words)
+    fn fault(line: &str) -> Result<Fault, String> {
+        match format!("fault dev {line}").parse()? {
+            ControlCommand::Fault { device, fault } => {
+                assert_eq!(device, "dev");
+                Ok(fault)
+            }
+            other => panic!("{line:?} parsed as {other:?}"),
+        }
     }
 
     #[test]
@@ -98,7 +183,7 @@ mod tests {
             ("offline for 5", FaultKind::Offline, Span::For(ms(5000))),
         ];
         for (line, kind, span) in cases {
-            assert_eq!(parse(line), Ok(Fault { kind, span }), "{line}");
+            assert_eq!(fault(line), Ok(Fault { kind, span }), "{line}");
         }
     }
 
@@ -113,9 +198,27 @@ mod tests {
             "drop for",
             "drop for -1",
             "drop for x",
+            "drop for 1e20",
             "drop once now",
         ] {
-            assert!(parse(line).is_err(), "{line:?}");
+            assert!(fault(line).is_err(), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn parses_actions_and_rejects_other_commands() {
+        assert_eq!(
+            "  actions rct-1 ".parse(),
+            Ok(ControlCommand::Actions {
+                device: "rct-1".into()
+            })
+        );
+        for line in ["", "help", "actions", "actions a b", "fault"] {
+            assert_eq!(
+                line.parse::<ControlCommand>(),
+                Err(USAGE.into()),
+                "{line:?}"
+            );
         }
     }
 }

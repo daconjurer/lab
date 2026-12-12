@@ -1,0 +1,26 @@
+[package]
+name = "lab-drivers"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = ["ika-rct-digital"]
+# One feature per driver, `<vendor>-<driver>`, enabling only what that driver needs.
+ika-rct-digital = ["dep:lab-clock", "dep:lab-transport", "dep:tokio"]
+
+[dependencies]
+lab-clock = { path = "../lab-clock", optional = true }
+lab-transport = { path = "../lab-transport", optional = true }
+tokio = { version = "1", features = ["net"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "rt-multi-thread"] }
+
+[[test]]
+name = "ika_rct_digital"
+required-features = ["ika-rct-digital"]
+
+[lints]
+workspace = true

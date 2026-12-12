@@ -2,8 +2,8 @@
 //! plus one control port for the test harness (see [`control`]).
 //! [`Simulator`] starts and serves them; the [`simulator`] module describes how device ports behave.
 //!
-//! Shared machinery for every device: virtual time with a speed factor ([`Clock`]), an action log of every command received,
-//! and fault injection ([`Fault`]).
+//! Shared machinery for every device: the run's clock (`lab_clock::Clock`, virtual time at a fixed speed), an action
+//! log of every command received, and fault injection ([`Fault`]).
 //!
 //! To try it, start the sample configuration and drive it from Python (standard library only):
 //!
@@ -14,17 +14,16 @@
 
 #![warn(missing_docs)]
 
-pub mod clock;
 pub mod config;
 pub mod control;
+pub mod echo;
 pub mod fault;
 pub mod simulator;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-pub use clock::Clock;
 pub use fault::{Fault, FaultKind, Span};
-pub use simulator::{Device, GARBAGE, MAX_LINE, SimControl, SimDevice, Simulator};
+pub use simulator::{Device, GARBAGE, SimControl, SimDevice, Simulator};
 
 /// Locks `mutex` even if a thread panicked while holding it, rather than panicking in turn.
 /// The action logs and the fault slots change in a single assignment or push, so a panic cannot leave them

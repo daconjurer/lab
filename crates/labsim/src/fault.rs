@@ -1,11 +1,11 @@
 //! Fault injection: what goes wrong, for how long, and which command it hits.
 //!
 //! Faults model what a driver sees through a serial device server (see the plan's "Serial devices on a network").
-//! Durations are real time, not virtual time: they act on the connection, which the client times in real time.
+//! Durations are on the run's clock, as is the client's timeout, so a fault means the same at any speed.
 
 use std::time::Duration;
 
-use tokio::time::Instant;
+use lab_clock::ClockTime;
 
 /// What goes wrong on the device port.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -14,7 +14,7 @@ pub enum FaultKind {
     Drop,
     /// Handle the command, but reply with junk bytes (line noise, wrong communication configurations, hardware issues).
     Garbage,
-    /// Handle the command, but send the reply only after this real delay.
+    /// Handle the command, but send the reply only after this delay.
     Slow(Duration),
     /// Keep the connection open and never answer (device switched off behind the device server).
     NoReply,
@@ -42,10 +42,10 @@ pub struct Fault {
 
 /// The fault a device has right now; a new fault replaces the old one.
 #[derive(Debug, Default)]
-pub(crate) struct FaultSlot(Option<(FaultKind, Option<Instant>)>);
+pub(crate) struct FaultSlot(Option<(FaultKind, Option<ClockTime>)>);
 
 impl FaultSlot {
-    pub fn set(&mut self, fault: Fault, now: Instant) -> Result<(), String> {
+    pub fn set(&mut self, fault: Fault, now: ClockTime) -> Result<(), String> {
         let until = match fault.span {
             Span::Once if fault.kind == FaultKind::Offline => {
                 return Err("offline needs a duration: offline for <secs>".into());
@@ -60,7 +60,7 @@ impl FaultSlot {
     }
 
     /// The fault that hits a command received now; a `once` fault is used up by it.
-    pub fn on_command(&mut self, now: Instant) -> Option<FaultKind> {
+    pub fn on_command(&mut self, now: ClockTime) -> Option<FaultKind> {
         match self.0 {
             Some((kind, None)) => {
                 self.0 = None;
@@ -75,7 +75,7 @@ impl FaultSlot {
     }
 
     /// When the device comes back, if it is offline now.
-    pub fn offline_until(&self, now: Instant) -> Option<Instant> {
+    pub fn offline_until(&self, now: ClockTime) -> Option<ClockTime> {
         match self.0 {
             Some((FaultKind::Offline, Some(until))) if now < until => Some(until),
             _ => None,
@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn once_hits_the_next_command_only() {
-        let now = Instant::now();
+        let now = ClockTime::START + SEC;
         let mut slot = FaultSlot::default();
         slot.set(fault(FaultKind::Garbage, Span::Once), now)
             .expect("a once fault is valid");
@@ -105,7 +105,7 @@ mod tests {
 
     #[test]
     fn for_hits_every_command_until_it_ends() {
-        let now = Instant::now();
+        let now = ClockTime::START + SEC;
         let mut slot = FaultSlot::default();
         slot.set(fault(FaultKind::NoReply, Span::For(2 * SEC)), now)
             .expect("a two-second fault is valid");
@@ -121,7 +121,7 @@ mod tests {
 
     #[test]
     fn a_new_fault_replaces_the_old_one() {
-        let now = Instant::now();
+        let now = ClockTime::START + SEC;
         let mut slot = FaultSlot::default();
         slot.set(fault(FaultKind::Drop, Span::For(SEC)), now)
             .expect("a one-second fault is valid");
@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn offline_lasts_for_its_duration() {
-        let now = Instant::now();
+        let now = ClockTime::START + SEC;
         let mut slot = FaultSlot::default();
         slot.set(fault(FaultKind::Offline, Span::For(3 * SEC)), now)
             .expect("offline with a duration is valid");
@@ -145,10 +145,13 @@ mod tests {
     fn offline_needs_a_duration() {
         let mut slot = FaultSlot::default();
         assert!(
-            slot.set(fault(FaultKind::Offline, Span::Once), Instant::now())
-                .is_err()
+            slot.set(
+                fault(FaultKind::Offline, Span::Once),
+                ClockTime::START + SEC
+            )
+            .is_err()
         );
-        assert_eq!(slot.offline_until(Instant::now()), None);
+        assert_eq!(slot.offline_until(ClockTime::START + SEC), None);
     }
 
     #[test]
@@ -157,16 +160,16 @@ mod tests {
         assert!(
             slot.set(
                 fault(FaultKind::Garbage, Span::For(Duration::MAX)),
-                Instant::now()
+                ClockTime::START + SEC
             )
             .is_err()
         );
-        assert_eq!(slot.on_command(Instant::now()), None);
+        assert_eq!(slot.on_command(ClockTime::START + SEC), None);
     }
 
     #[test]
     fn other_faults_are_not_offline() {
-        let now = Instant::now();
+        let now = ClockTime::START + SEC;
         let mut slot = FaultSlot::default();
         slot.set(fault(FaultKind::Drop, Span::For(SEC)), now)
             .expect("a one-second fault is valid");

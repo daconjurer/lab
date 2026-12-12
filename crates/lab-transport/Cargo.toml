@@ -1,0 +1,19 @@
+[package]
+name = "lab-transport"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+bytes = "1"
+lab-clock = { path = "../lab-clock" }
+tokio = { version = "1", features = ["io-util", "net"] }
+tokio-util = { version = "0.7", features = ["codec"] }
+
+[dev-dependencies]
+labsim = { path = "../labsim" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

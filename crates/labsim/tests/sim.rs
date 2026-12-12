@@ -4,27 +4,37 @@ use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use labsim::{Device, GARBAGE, MAX_LINE, SimDevice, Simulator};
+use lab_clock::{Clock, ClockTime};
+use lab_transport::line::LineCodec;
+use labsim::{Device, GARBAGE, SimDevice, Simulator, echo};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::time::{sleep, timeout};
 
 /// Long enough for a reply on localhost, short enough to keep the suite fast.
 const REPLY_TIMEOUT: Duration = Duration::from_millis(100);
 /// Generous bound for things that must happen, so slow CI machines do not flake.
 const EVENTUALLY: Duration = Duration::from_secs(5);
 
-/// Replies with the virtual time in seconds; `QUIET` gets no reply, as some device commands do.
-struct VirtualTime(Duration);
+/// A test device whose whole state is the last time it was stepped to: replies with that time in seconds, and `QUIET`
+/// gets no reply, as some device commands do.
+struct VirtualTime(ClockTime);
 
 impl SimDevice for VirtualTime {
-    fn step(&mut self, now: Duration) {
+    type Request = String;
+    type Reply = String;
+    type Codec = LineCodec;
+
+    fn codec(&self) -> LineCodec {
+        LineCodec::device(echo::FORMAT)
+    }
+
+    fn step(&mut self, now: ClockTime) {
         self.0 = now;
     }
 
-    fn handle(&mut self, command: &str) -> Option<String> {
-        (command != "QUIET").then(|| format!("{:.3}", self.0.as_secs_f64()))
+    fn handle(&mut self, command: String) -> Option<String> {
+        (command != "QUIET").then(|| format!("{:.3}", self.0.since_start().as_secs_f64()))
     }
 }
 
@@ -32,28 +42,40 @@ impl SimDevice for VirtualTime {
 struct Buggy;
 
 impl SimDevice for Buggy {
-    fn step(&mut self, _now: Duration) {}
+    type Request = String;
+    type Reply = String;
+    type Codec = LineCodec;
 
-    fn handle(&mut self, command: &str) -> Option<String> {
+    fn codec(&self) -> LineCodec {
+        LineCodec::device(echo::FORMAT)
+    }
+
+    fn step(&mut self, _now: ClockTime) {}
+
+    fn handle(&mut self, command: String) -> Option<String> {
         assert_ne!(command, "PANIC", "a bug in the model, on purpose");
-        Some(command.to_owned())
+        Some(command)
     }
 }
 
 async fn start(speed: f64) -> Simulator {
-    let device = Device {
-        id: "dev".into(),
-        port: 0,
-        model: Box::new(VirtualTime(Duration::ZERO)),
-    };
-    Simulator::start(0, speed, vec![device])
+    let clock = Clock::new(speed).expect("the test speed is valid");
+    let device = Device::new("dev", 0, VirtualTime(ClockTime::START));
+    Simulator::start(0, clock, vec![device])
         .await
         .expect("the simulator starts on free ports")
 }
 
+/// Real time, for the test's own waits.
+fn real() -> Clock {
+    Clock::real()
+}
+
 /// A line-based client, as a driver would use.
 struct Client {
+    /// Replies, read a line at a time.
     read: BufReader<OwnedReadHalf>,
+    /// Commands, written with their line end.
     write: OwnedWriteHalf,
 }
 
@@ -79,7 +101,10 @@ impl Client {
     /// The next line as raw bytes, `None` if nothing arrives within `wait`, empty on EOF.
     async fn read_bytes(&mut self, wait: Duration) -> Option<Vec<u8>> {
         let mut line = Vec::new();
-        match timeout(wait, self.read.read_until(b'\n', &mut line)).await {
+        match real()
+            .timeout(wait, self.read.read_until(b'\n', &mut line))
+            .await
+        {
             Ok(Ok(_)) => Some(line),
             Ok(Err(e)) if e.kind() == ErrorKind::ConnectionReset => Some(Vec::new()),
             Ok(Err(e)) => panic!("{e}"),
@@ -152,8 +177,8 @@ async fn replies_end_with_blank_cr_lf_and_quiet_commands_get_none() {
 async fn over_long_lines_are_discarded() {
     let sim = start(1.0).await;
     let mut client = Client::connect(device(&sim)).await;
-    // The longest accepted line: MAX_LINE bytes with its LF.
-    let longest = "A".repeat(MAX_LINE - 1);
+    // The longest accepted line: max_len bytes before its LF.
+    let longest = "A".repeat(echo::FORMAT.max_len);
     client
         .write
         .write_all(format!("{longest}\n").as_bytes())
@@ -161,7 +186,7 @@ async fn over_long_lines_are_discarded() {
         .expect("the longest line is written");
     assert!(client.read_line(REPLY_TIMEOUT).await.is_some());
     // One byte more is dropped up to its LF; the next line is handled.
-    let too_long = "B".repeat(MAX_LINE * 3);
+    let too_long = "B".repeat(echo::FORMAT.max_len * 3);
     client
         .write
         .write_all(format!("{too_long}\nTIME\n").as_bytes())
@@ -254,7 +279,7 @@ async fn no_reply_keeps_the_connection_open_for_its_duration() {
     control(&sim, "fault dev no_reply for 0.3").await;
     assert_eq!(client.request("TIME").await, None);
     assert_eq!(client.request("TIME").await, None);
-    sleep(Duration::from_millis(300)).await;
+    real().sleep(Duration::from_millis(300)).await;
     assert!(
         client.request("TIME").await.is_some(),
         "same connection, fault over"
@@ -272,14 +297,14 @@ async fn offline_refuses_connections_then_recovers() {
         .await
         .expect_err("an offline device refuses connections");
     assert_eq!(refused.kind(), ErrorKind::ConnectionRefused);
-    let deadline = tokio::time::Instant::now() + EVENTUALLY;
+    let clock = real();
     let mut client = loop {
         if let Ok(stream) = TcpStream::connect(addr).await {
             drop(stream);
             break Client::connect(addr).await;
         }
-        assert!(tokio::time::Instant::now() < deadline, "still offline");
-        sleep(Duration::from_millis(20)).await;
+        assert!(clock.now().since_start() < EVENTUALLY, "still offline");
+        clock.sleep(Duration::from_millis(20)).await;
     };
     assert!(client.request("TIME").await.is_some());
 }
@@ -298,7 +323,7 @@ async fn speed_scales_virtual_time() {
             .expect("TIME replies with seconds")
     };
     let before = time(&mut client).await;
-    sleep(Duration::from_millis(100)).await;
+    real().sleep(Duration::from_millis(100)).await;
     let elapsed = time(&mut client).await - before;
     // At least 100 ms of real time at speed 20, give or take the replies' millisecond rounding.
     assert!((1.9..100.0).contains(&elapsed), "{elapsed}");
@@ -306,12 +331,8 @@ async fn speed_scales_virtual_time() {
 
 #[tokio::test]
 async fn a_model_panic_closes_its_port_for_good_and_fails_the_test() {
-    let device = Device {
-        id: "buggy".into(),
-        port: 0,
-        model: Box::new(Buggy),
-    };
-    let sim = Simulator::start(0, 1.0, vec![device])
+    let device = Device::new("buggy", 0, Buggy);
+    let sim = Simulator::start(0, real(), vec![device])
         .await
         .expect("the simulator starts on free ports");
     let addr = sim.device_addr("buggy").expect("device buggy is hosted");
@@ -319,13 +340,13 @@ async fn a_model_panic_closes_its_port_for_good_and_fails_the_test() {
     assert!(client.request("PING").await.is_some());
     client.send("PANIC").await;
     assert!(client.closed().await);
-    let deadline = tokio::time::Instant::now() + EVENTUALLY;
+    let clock = real();
     while TcpStream::connect(addr).await.is_ok() {
         assert!(
-            tokio::time::Instant::now() < deadline,
+            clock.now().since_start() < EVENTUALLY,
             "the port still accepts connections"
         );
-        sleep(Duration::from_millis(20)).await;
+        clock.sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(
         sim.control()
@@ -350,8 +371,8 @@ async fn control_port_reports_errors() {
             "error offline needs a duration: offline for <secs>\n",
         ),
         (
-            "fault dev garbage for 1.5e19",
-            "error fault duration too long\n",
+            "fault dev garbage for 1e20",
+            "error not a duration in seconds: 1e20\n",
         ),
         ("actions nope", "error unknown device nope\n"),
     ] {
