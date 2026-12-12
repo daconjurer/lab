@@ -11,7 +11,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpStream, ToSocketAddrs};
 use tokio_util::codec::{Decoder, Encoder};
 
-use super::{LineCodec, LineError, LineFormat};
+use lab_transport_specs::line::LineFormat;
+
+use super::{LineCodec, LineError};
 use crate::TransportError;
 
 /// Most unexpected bytes discarded before a command; more means the link is not carrying replies to commands.

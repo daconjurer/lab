@@ -163,6 +163,7 @@ version = "0.0.0"
 dependencies = [
  "lab-clock",
  "lab-transport",
+ "lab-transport-specs",
  "tokio",
 ]
 
@@ -172,10 +173,15 @@ version = "0.0.0"
 dependencies = [
  "bytes",
  "lab-clock",
+ "lab-transport-specs",
  "labsim",
  "tokio",
  "tokio-util",
 ]
+
+[[package]]
+name = "lab-transport-specs"
+version = "0.0.0"
 
 [[package]]
 name = "labsim"
@@ -185,6 +191,7 @@ dependencies = [
  "clap",
  "lab-clock",
  "lab-transport",
+ "lab-transport-specs",
  "serde",
  "tokio",
  "tokio-util",

@@ -5,7 +5,7 @@ use std::{fmt, io, mem};
 use bytes::BytesMut;
 use tokio_util::codec::{Decoder, Encoder};
 
-use super::LineFormat;
+use lab_transport_specs::line::LineFormat;
 
 /// Frames lines in one [`LineFormat`]: the client end ([`LineCodec::client`]) writes commands and reads replies, the
 /// device end ([`LineCodec::device`], used by the simulator) reads commands and writes replies.

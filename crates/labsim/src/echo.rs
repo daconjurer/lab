@@ -4,7 +4,8 @@
 use std::time::Duration;
 
 use lab_clock::ClockTime;
-use lab_transport::line::{LineCodec, LineFormat};
+use lab_transport::line::LineCodec;
+use lab_transport_specs::line::LineFormat;
 
 use crate::SimDevice;
 
