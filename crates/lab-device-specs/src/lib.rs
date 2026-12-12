@@ -6,6 +6,7 @@
 //! The specs know no lab (no capabilities, no units beyond the device's own numbers) and do no input/output: the crate
 //! is `no_std` and depends only on `lab-transport-specs`, the definitions a spec is written in.
 //!
+//! [`kind`] declares a device's kinds of command as an enum that lists its variants, whatever its protocol.
 //! [`line`](mod@line) holds what every line device's spec shares: its kinds of command as data, and building, checking
 //! and parsing commands and replies from them; each device module holds only its format, ranges and table.
 
@@ -15,4 +16,5 @@
 extern crate alloc;
 
 pub mod ika;
+pub mod kind;
 pub mod line;

@@ -116,7 +116,8 @@ mod tests {
     use alloc::format;
 
     use super::*;
-    use crate::line::{InvalidCommand, MalformedReply, OutOfRange, Variants};
+    use crate::kind::Variants;
+    use crate::line::{InvalidCommand, MalformedReply, OutOfRange};
 
     fn command(kind: Kind, arg: Option<u16>) -> Command {
         Command::new(kind, arg).expect("a command the spec accepts")
