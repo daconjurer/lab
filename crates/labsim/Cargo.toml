@@ -9,6 +9,7 @@ publish = false
 bytes = "1"
 clap = { version = "4", features = ["derive"] }
 lab-clock = { path = "../lab-clock" }
+lab-device-specs = { path = "../lab-device-specs" }
 lab-transport = { path = "../lab-transport" }
 lab-transport-specs = { path = "../lab-transport-specs" }
 serde = { version = "1", features = ["derive"] }

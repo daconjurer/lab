@@ -197,6 +197,7 @@ dependencies = [
  "bytes",
  "clap",
  "lab-clock",
+ "lab-device-specs",
  "lab-transport",
  "lab-transport-specs",
  "serde",

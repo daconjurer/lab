@@ -2,6 +2,8 @@
 //! plus one control port for the test harness (see [`control`]).
 //! [`Simulator`] starts and serves them; the [`simulator`] module describes how device ports behave.
 //!
+//! Devices: [`echo`], and the IKA RCT digital hotplate stirrer ([`ika::rct_digital`]).
+//!
 //! Shared machinery for every device: the run's clock (`lab_clock::Clock`, virtual time at a fixed speed), an action
 //! log of every command received, and fault injection ([`Fault`]).
 //!
@@ -18,6 +20,7 @@ pub mod config;
 pub mod control;
 pub mod echo;
 pub mod fault;
+pub mod ika;
 pub mod simulator;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};

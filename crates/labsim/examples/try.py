@@ -4,7 +4,7 @@ The commands and framing follow the reference device, the IKA RCT digital hotpla
 `IN_PV_1` (read the external temperature), ended by a blank, CR and LF.
 Its public manual, "IKA Plate (RCT digital) / RCT 5 digital" (document 20000023651g_EN, 04/2024, pp. 29-31), is at
 https://www.wolflabs.co.uk/documents/IKA_Stirrers-magnetic_RCT-digital-manual.pdf
-Until the simulated RCT digital lands, the sample config runs an `echo` device, which replies with the command itself.
+The sample config runs a simulated RCT digital as `rct-1`.
 
 Start the simulator with the sample config first:
 

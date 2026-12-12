@@ -8,8 +8,8 @@ control_port = 4100
 speed = 20
 
 # One table per device, each on its own device port.
-# `echo` replies with the command itself; `ika_rct_digital` arrives with VS-684.
+# `ika_rct_digital` is the IKA RCT digital hotplate stirrer; `echo` replies with the command itself.
 [[device]]
 id = "rct-1"
-kind = "echo"
+kind = "ika_rct_digital"
 port = 5001
