@@ -16,9 +16,10 @@ line-length = 120
 extend-exclude = ["planning", "spikes"]
 
 [tool.ruff.lint]
+# `ruff format` warns that COM812 (trailing commas) may conflict with it: checked, the two agree,
+# so the warning is expected. The formatter keeps a trailing comma but never adds one; COM812 does.
 select = ["ALL"]
 ignore = [
-    "COM812", # conflicts with the formatter
     "CPY001", # no copyright notices: the repo has no licence yet
     "D203",   # conflicts with D211: no blank line before a class docstring
     "D213",   # conflicts with D212: the summary starts on the docstring's first line
@@ -33,9 +34,17 @@ ignore = [
 typeCheckingMode = "strict"
 # Strict mode leaves one rule (reportMissingModuleSource) at warning, which exits 0 without this.
 failOnWarnings = true
+# A `pyright: ignore` that suppresses nothing is an error, as RUF100 does for `noqa`.
+reportUnnecessaryTypeIgnoreComment = "error"
 # Setting `exclude` replaces the defaults, so the first three restate them.
 exclude = ["**/node_modules", "**/__pycache__", "**/.*", "spikes"]
 
 [tool.pytest]
 testpaths = ["tests"]
 strict = true
+filterwarnings = [
+    # A leak the garbage collector reports during a test fails it instead of passing as a warning.
+    "error::pytest.PytestUnraisableExceptionWarning",
+    # Unclosed sockets, serial ports and files fail the test too.
+    "error::ResourceWarning",
+]
