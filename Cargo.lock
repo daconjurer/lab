@@ -158,6 +158,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lab-device-specs"
+version = "0.0.0"
+dependencies = [
+ "lab-transport-specs",
+]
+
+[[package]]
 name = "lab-drivers"
 version = "0.0.0"
 dependencies = [
