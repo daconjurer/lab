@@ -25,7 +25,8 @@ def read_line(sock: socket.socket) -> bytes:
     while not line.endswith(b"\n"):
         byte = sock.recv(1)
         if not byte:
-            raise ConnectionError("connection closed")
+            msg = "connection closed"
+            raise ConnectionError(msg)
         line += byte
     return line
 
@@ -34,14 +35,15 @@ def control(sock: socket.socket, command: str) -> list[str]:
     """Sends a control command; returns the reply line and any lines it announces (`ok <n>`)."""
     sock.sendall(f"{command}\n".encode())
     reply = read_line(sock).decode().strip()
-    lines = [reply]
-    words = reply.split()
-    if words[0] == "ok" and len(words) == 2:
-        lines += [read_line(sock).decode().strip() for _ in range(int(words[1]))]
-    return lines
+    match reply.split():
+        case ["ok", count]:
+            return [reply, *(read_line(sock).decode().strip() for _ in range(int(count)))]
+        case _:
+            return [reply]
 
 
 def main() -> None:
+    """Sends a device command, injects a fault, and reads the action log back."""
     device = socket.create_connection(DEVICE, timeout=1)
     ctl = socket.create_connection(CONTROL, timeout=1)
 

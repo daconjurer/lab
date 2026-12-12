@@ -1,0 +1,39 @@
+[project]
+name = "lab"
+version = "0.0.0"
+requires-python = ">=3.12"
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.40.2",
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+
+[tool.ruff]
+line-length = 120
+# `planning` is a submodule with its own docs, and `spikes` holds throwaway code.
+extend-exclude = ["planning", "spikes"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "COM812", # conflicts with the formatter
+    "CPY001", # no copyright notices: the repo has no licence yet
+    "D203",   # conflicts with D211: no blank line before a class docstring
+    "D213",   # conflicts with D212: the summary starts on the docstring's first line
+    "D401",   # docstrings are in the third person ("Reads one line"), as in the Rust crates
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Examples are standalone scripts that print what they do.
+"**/examples/*.py" = ["INP001", "T201"]
+
+[tool.basedpyright]
+typeCheckingMode = "strict"
+# Setting `exclude` replaces the defaults, so the first three restate them.
+exclude = ["**/node_modules", "**/__pycache__", "**/.*", "spikes"]
+
+[tool.pytest]
+testpaths = ["tests"]
+strict = true
