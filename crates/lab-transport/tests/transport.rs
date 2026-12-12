@@ -20,8 +20,11 @@ const EVENTUALLY: Duration = Duration::from_secs(100);
 
 /// A simulator hosting one `echo` device, and the clock it shares with the transport.
 struct Run {
+    /// The run's clock, virtual at `SPEED`.
     clock: Clock,
+    /// Kept for the test's length: dropping it stops the simulator.
     sim: Simulator,
+    /// The `echo` device's port.
     addr: SocketAddr,
 }
 

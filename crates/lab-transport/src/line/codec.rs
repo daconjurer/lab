@@ -20,6 +20,7 @@ pub struct LineCodec {
     end: u8,
     /// Written after every outgoing line.
     terminator: &'static str,
+    /// The format's `max_len`: longest line in either direction, not counting the byte that ends it.
     max_len: usize,
     /// Whether a malformed incoming line is an error (client) or skipped (device).
     report: bool,

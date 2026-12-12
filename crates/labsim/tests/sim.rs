@@ -16,7 +16,8 @@ const REPLY_TIMEOUT: Duration = Duration::from_millis(100);
 /// Generous bound for things that must happen, so slow CI machines do not flake.
 const EVENTUALLY: Duration = Duration::from_secs(5);
 
-/// Replies with the virtual time in seconds; `QUIET` gets no reply, as some device commands do.
+/// A test device whose whole state is the last time it was stepped to: replies with that time in seconds, and `QUIET`
+/// gets no reply, as some device commands do.
 struct VirtualTime(ClockTime);
 
 impl SimDevice for VirtualTime {
@@ -72,7 +73,9 @@ fn real() -> Clock {
 
 /// A line-based client, as a driver would use.
 struct Client {
+    /// Replies, read a line at a time.
     read: BufReader<OwnedReadHalf>,
+    /// Commands, written with their line end.
     write: OwnedWriteHalf,
 }
 

@@ -26,6 +26,7 @@ pub(crate) const FORMAT: LineFormat = LineFormat {
     min_gap: Duration::ZERO,
 };
 
+/// The reply to a line that is not a command.
 const USAGE: &str = "expected: fault <device> <kind> [once|for <secs>] or actions <device>";
 
 /// One control command, parsed from its line.

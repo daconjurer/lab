@@ -27,15 +27,21 @@ const DRAIN_LIMIT: usize = 16 * 1024;
 /// is poisoned: every later call fails with `Disconnected` without touching the stream, and the owner reconnects.
 #[derive(Debug)]
 pub struct LineTransport<S = TcpStream> {
+    /// The connection to the device.
     stream: S,
+    /// The device's line protocol, which builds each command and sets `min_gap`.
     format: LineFormat,
+    /// Frames commands and replies in `format`; replaced before each command, so a half-read long line is forgotten.
     codec: LineCodec,
     /// Bytes read but not yet decoded.
     read: BytesMut,
+    /// Bounds every exchange, on `clock`.
     timeout: Duration,
+    /// The run's clock, for the timeout and the pacing.
     clock: Clock,
     /// When the last exchange ended, for `min_gap`.
     last_exchange: Option<ClockTime>,
+    /// Set after a timeout or a disconnect: every later call fails without touching the stream.
     poisoned: bool,
 }
 

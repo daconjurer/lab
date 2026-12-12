@@ -49,12 +49,15 @@ pub trait SimDevice: Send + 'static {
 
 /// A device to host: its id, its device port and its model.
 pub struct Device {
+    /// Name the control port and the action log use for this device, such as `rct-1`.
     id: String,
+    /// TCP port of the device port on localhost; 0 picks a free one, see [`Simulator::device_addr`].
     port: u16,
     /// Serves the device port, with the model's type known.
     run: Box<dyn FnOnce(String, TcpListener, Arc<DeviceState>, Clock) -> PortTask + Send>,
 }
 
+/// A running device port, as [`Device`]'s `run` returns it.
 type PortTask = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 impl Device {
@@ -84,15 +87,20 @@ pub const GARBAGE: &[u8] = b"\xfe\x13?\xff~\x00 \r\n";
 /// A device that panics (a bug in its model) is reported on stderr and its port stays closed; dropping the simulator
 /// then re-raises the panic, so a Rust test that runs the simulator in-process fails on it.
 pub struct Simulator {
+    /// The in-process control, sharing its state with the control port.
     control: SimControl,
+    /// Where the control port listens.
     control_addr: SocketAddr,
+    /// Every device port task and the control port task; dropping the set aborts them, which stops the simulator.
     _tasks: JoinSet<()>,
 }
 
 /// Controls a running simulator: what the control port does, for Rust tests that run the simulator in-process.
 #[derive(Clone)]
 pub struct SimControl {
+    /// The run's clock, which times faults.
     clock: Clock,
+    /// Every device's shared state, by device id.
     devices: Arc<HashMap<String, Arc<DeviceState>>>,
 }
 
@@ -100,7 +108,9 @@ pub struct SimControl {
 struct DeviceState {
     /// Where the device port listens, kept to bind it again after an `offline` fault.
     addr: SocketAddr,
+    /// The action log: every command the device port received, in order.
     actions: Mutex<Vec<String>>,
+    /// The fault the device has right now, if any.
     fault: Mutex<FaultSlot>,
     /// Woken when a fault is injected, so the device port can go offline.
     fault_changed: Notify,

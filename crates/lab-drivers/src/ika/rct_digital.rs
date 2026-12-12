@@ -43,6 +43,7 @@ pub const WATCHDOG: RangeInclusive<u16> = 20..=1500;
 /// capability implementations.
 #[derive(Debug)]
 pub struct RctDigitalClient {
+    /// The connection to the device, speaking [`FORMAT`].
     transport: LineTransport,
 }
 
