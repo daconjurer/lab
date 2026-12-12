@@ -380,3 +380,19 @@ async fn control_port_reports_errors() {
     }
     assert!(control(&sim, "help").await.starts_with("error expected: "));
 }
+
+#[tokio::test]
+async fn control_port_tells_the_time_on_the_run_s_clock() {
+    let sim = start(20.0).await;
+    let time = |reply: String| -> f64 {
+        reply
+            .strip_prefix("ok 1\n")
+            .and_then(|secs| secs.trim().parse().ok())
+            .unwrap_or_else(|| panic!("{reply:?} is not `ok 1` and a time"))
+    };
+    let before = time(control(&sim, "time").await);
+    real().sleep(Duration::from_millis(100)).await;
+    let after = time(control(&sim, "time").await);
+    // 0.1 s of real time is 2 s on the run's clock at speed 20.
+    assert!(after - before >= 2.0, "{before} then {after}");
+}
