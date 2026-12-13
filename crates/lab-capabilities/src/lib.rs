@@ -2,9 +2,9 @@
 //! for the set of traits it uses, as in `D: Heating + Stirring`.
 //!
 //! Every capability extends [`Device`], which holds what every device has: an identity and a connection.
-//! Values carry their units ([`Celsius`], [`Rpm`]), and each capability reports its [`Limits`]; an implementation checks
-//! a value against them before anything reaches its protocol client, so an out-of-range value never reaches the
-//! device.
+//! Values are `lab_quantities` types ([`Temperature`], [`RotationalSpeed`], [`Time`]), and each capability reports its
+//! [`Limits`]; an implementation checks a value against them before anything reaches its protocol client, so an
+//! out-of-range value never reaches the device.
 //!
 //! A capability states what a device can do, so a device that cannot do something does not implement the trait:
 //! [`Heating`] can only add heat, and a device that can also remove it (a chiller or a thermostat) will implement a
@@ -19,14 +19,14 @@
 
 #![warn(missing_docs)]
 
+use std::error::Error;
 use std::fmt;
-use std::time::Duration;
+use std::sync::Arc;
+
+use lab_quantities::{Limits, OutOfRange, Quantity, RotationalSpeed, Temperature, Time};
 
 #[cfg(any(test, feature = "conformance"))]
 pub mod conformance;
-mod units;
-
-pub use units::{Celsius, Limits, OutOfRange, Quantity, Rpm};
 
 /// Whether a device's connection can carry commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,10 +39,10 @@ pub enum ConnectionState {
 }
 
 /// Why a capability's command failed.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum CapabilityError {
     /// A value outside the device's limits; nothing was sent.
-    OutOfRange(OutOfRange),
+    OutOfRange(AnyOutOfRange),
     /// The device could not be reached: the command timed out, or the connection is down.
     /// Whether the command took effect is unknown.
     Unavailable(String),
@@ -60,11 +60,29 @@ impl fmt::Display for CapabilityError {
     }
 }
 
-impl std::error::Error for CapabilityError {}
+impl Error for CapabilityError {}
 
-impl From<OutOfRange> for CapabilityError {
-    fn from(error: OutOfRange) -> Self {
-        Self::OutOfRange(error)
+impl<Q: Quantity> From<OutOfRange<Q>> for CapabilityError {
+    fn from(error: OutOfRange<Q>) -> Self {
+        Self::OutOfRange(AnyOutOfRange(Arc::new(error)))
+    }
+}
+
+/// An [`OutOfRange`] of any quantity, so one method can refuse values of different quantities (a volume and a rate)
+/// with one error type; [`downcast`](Self::downcast) reads the typed error back.
+#[derive(Debug, Clone)]
+pub struct AnyOutOfRange(Arc<dyn Error + Send + Sync>);
+
+impl AnyOutOfRange {
+    /// The typed error, if the value refused was a `Q`.
+    pub fn downcast<Q: Quantity>(&self) -> Option<&OutOfRange<Q>> {
+        self.0.downcast_ref()
+    }
+}
+
+impl fmt::Display for AnyOutOfRange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
     }
 }
 
@@ -84,15 +102,12 @@ pub trait Device {
 /// A device without one keeps doing what it was last told when the host goes silent, and does not implement this.
 pub trait CommsWatchdog: Device {
     /// The timeouts the watchdog accepts; a watchdog with a fixed timeout accepts only that one.
-    fn timeout_limits(&self) -> Limits<Duration>;
+    fn timeout_limits(&self) -> Limits<Time>;
 
     /// Arms the watchdog with `timeout`, or re-arms it: the host must call this again within `timeout`.
     /// Fails with [`OutOfRange`](CapabilityError::OutOfRange), sending nothing, for a timeout outside
     /// [`timeout_limits`](Self::timeout_limits).
-    fn arm(
-        &mut self,
-        timeout: Duration,
-    ) -> impl Future<Output = Result<(), CapabilityError>> + Send;
+    fn arm(&mut self, timeout: Time) -> impl Future<Output = Result<(), CapabilityError>> + Send;
 }
 
 /// Adds heat to bring a load up to a target temperature and hold it there; it cannot remove heat.
@@ -101,14 +116,14 @@ pub trait CommsWatchdog: Device {
 /// a rate the device does not control.
 pub trait Heating: Device {
     /// The targets the device accepts.
-    fn temperature_limits(&self) -> Limits<Celsius>;
+    fn temperature_limits(&self) -> Limits<Temperature>;
 
     /// Sets the target and starts heating towards it; heating already on moves to the new target.
     /// Fails with [`OutOfRange`](CapabilityError::OutOfRange), sending nothing, for a target outside
     /// [`temperature_limits`](Self::temperature_limits).
     fn set_target_temperature(
         &mut self,
-        target: Celsius,
+        target: Temperature,
     ) -> impl Future<Output = Result<(), CapabilityError>> + Send;
 
     /// Stops adding heat; the device keeps its target, which the next
@@ -118,23 +133,23 @@ pub trait Heating: Device {
     /// The target the device holds, whether or not it is heating.
     fn target_temperature(
         &mut self,
-    ) -> impl Future<Output = Result<Celsius, CapabilityError>> + Send;
+    ) -> impl Future<Output = Result<Temperature, CapabilityError>> + Send;
 
     /// The temperature the device regulates, measured now.
-    fn temperature(&mut self) -> impl Future<Output = Result<Celsius, CapabilityError>> + Send;
+    fn temperature(&mut self) -> impl Future<Output = Result<Temperature, CapabilityError>> + Send;
 }
 
 /// Turns a stirrer at a target speed.
 pub trait Stirring: Device {
     /// The target speeds the device accepts.
-    fn speed_limits(&self) -> Limits<Rpm>;
+    fn speed_limits(&self) -> Limits<RotationalSpeed>;
 
     /// Sets the target speed and starts stirring at it; stirring already on moves to the new speed.
     /// Fails with [`OutOfRange`](CapabilityError::OutOfRange), sending nothing, for a speed outside
     /// [`speed_limits`](Self::speed_limits).
     fn set_target_speed(
         &mut self,
-        target: Rpm,
+        target: RotationalSpeed,
     ) -> impl Future<Output = Result<(), CapabilityError>> + Send;
 
     /// Stops stirring; the device keeps its target speed, which the next
@@ -142,8 +157,10 @@ pub trait Stirring: Device {
     fn stop_stirring(&mut self) -> impl Future<Output = Result<(), CapabilityError>> + Send;
 
     /// The target speed the device holds, whether or not it is stirring.
-    fn target_speed(&mut self) -> impl Future<Output = Result<Rpm, CapabilityError>> + Send;
+    fn target_speed(
+        &mut self,
+    ) -> impl Future<Output = Result<RotationalSpeed, CapabilityError>> + Send;
 
     /// The stirrer's speed, measured now.
-    fn speed(&mut self) -> impl Future<Output = Result<Rpm, CapabilityError>> + Send;
+    fn speed(&mut self) -> impl Future<Output = Result<RotationalSpeed, CapabilityError>> + Send;
 }

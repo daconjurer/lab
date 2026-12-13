@@ -13,7 +13,9 @@
 
 use std::time::Duration;
 
-use crate::{CapabilityError, Celsius, CommsWatchdog, ConnectionState, Heating, Rpm, Stirring};
+use lab_quantities::{RotationalSpeed, Temperature, Time};
+
+use crate::{CapabilityError, CommsWatchdog, ConnectionState, Heating, Stirring};
 
 /// What a suite needs that the traits do not offer; the test provides it for the device under test.
 pub trait Harness {
@@ -34,7 +36,10 @@ pub async fn heating<D: Heating>(device: &mut D, harness: &mut impl Harness) {
     let limits = device.temperature_limits();
     assert!(limits.min <= limits.max, "limits {limits:?} are empty");
 
-    let middle = Celsius(((limits.min.0 + limits.max.0) / 2.0).round());
+    let celsius = Temperature::from_celsius;
+    let (min, max) = (limits.min.as_celsius(), limits.max.as_celsius());
+    let middle =
+        celsius(((min + max) / 2.0).round()).expect("the middle of the limits is a temperature");
     for target in [limits.min, middle] {
         device
             .set_target_temperature(target)
@@ -47,11 +52,10 @@ pub async fn heating<D: Heating>(device: &mut D, harness: &mut impl Harness) {
         assert_eq!(read, target, "set {target}, read back {read}");
     }
 
-    for target in [
-        Celsius(limits.max.0 + 1.0),
-        Celsius(limits.min.0 - 1.0),
-        Celsius(f64::NAN),
-    ] {
+    for target in [celsius(max + 1.0), celsius(min - 1.0)]
+        .into_iter()
+        .flatten()
+    {
         let result = device.set_target_temperature(target).await;
         assert!(
             matches!(result, Err(CapabilityError::OutOfRange(_))),
@@ -88,7 +92,9 @@ pub async fn stirring<D: Stirring>(device: &mut D, harness: &mut impl Harness) {
     let limits = device.speed_limits();
     assert!(limits.min <= limits.max, "limits {limits:?} are empty");
 
-    let middle = Rpm(limits.min.0 + (limits.max.0 - limits.min.0) / 2);
+    let rpm = RotationalSpeed::from_rpm;
+    let (min, max) = (limits.min.as_rpm(), limits.max.as_rpm());
+    let middle = rpm(((min + max) / 2.0).round()).expect("the middle of the limits is a speed");
     for target in [limits.min, middle] {
         device
             .set_target_speed(target)
@@ -98,9 +104,7 @@ pub async fn stirring<D: Stirring>(device: &mut D, harness: &mut impl Harness) {
         assert_eq!(read, target, "set {target}, read back {read}");
     }
 
-    let below = limits.min.0.checked_sub(1).map(Rpm);
-    let above = limits.max.0.checked_add(1).map(Rpm);
-    for target in [above, below].into_iter().flatten() {
+    for target in [rpm(max + 1.0), rpm(min - 1.0)].into_iter().flatten() {
         let result = device.set_target_speed(target).await;
         assert!(
             matches!(result, Err(CapabilityError::OutOfRange(_))),
@@ -131,24 +135,26 @@ pub async fn watchdog<D: CommsWatchdog>(device: &mut D, harness: &mut impl Harne
     let limits = device.timeout_limits();
     assert!(limits.min <= limits.max, "limits {limits:?} are empty");
 
-    let second = Duration::from_secs(1);
-    let below = limits.min.checked_sub(second);
-    let above = limits.max.checked_add(second);
-    for timeout in [above, below].into_iter().flatten() {
+    let seconds = Time::from_seconds;
+    let (min, max) = (limits.min.as_seconds(), limits.max.as_seconds());
+    for timeout in [seconds(max + 1.0), seconds(min - 1.0)]
+        .into_iter()
+        .flatten()
+    {
         let result = device.arm(timeout).await;
         assert!(
             matches!(result, Err(CapabilityError::OutOfRange(_))),
-            "{timeout:?} is outside {limits:?}, yet got {result:?}"
+            "{timeout} is outside {limits:?}, yet got {result:?}"
         );
     }
 
-    let timeout = limits.min;
+    let timeout = Duration::try_from(limits.min).expect("the shortest timeout fits a Duration");
     let in_time = timeout * 3 / 4;
     for _ in 0..2 {
         device
-            .arm(timeout)
+            .arm(limits.min)
             .await
-            .unwrap_or_else(|e| panic!("{timeout:?} is within {limits:?}, yet refused: {e}"));
+            .unwrap_or_else(|e| panic!("{} is within {limits:?}, yet refused: {e}", limits.min));
         harness.stay_silent(in_time).await;
     }
     assert!(
@@ -170,14 +176,16 @@ mod tests {
     use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
     use std::task::{Context, Waker};
 
+    use lab_quantities::{Limits, Quantity};
+
     use super::*;
-    use crate::{Device, Limits};
+    use crate::Device;
 
     /// A fake device's state, shared by the device and its harness.
     struct State {
         connected: bool,
-        target_temperature: Celsius,
-        target_speed: Rpm,
+        target_temperature: Temperature,
+        target_speed: RotationalSpeed,
         /// The armed timeout and the silence since it was armed.
         armed: Option<(Duration, Duration)>,
         tripped: bool,
@@ -190,24 +198,44 @@ mod tests {
     struct FakeDevice(Arc<Mutex<State>>);
     struct FakeHarness(Arc<Mutex<State>>);
 
-    const TEMPERATURE: Limits<Celsius> = Limits {
-        min: Celsius(0.0),
-        max: Celsius(310.0),
-    };
-    const SPEED: Limits<Rpm> = Limits {
-        min: Rpm(0),
-        max: Rpm(1500),
-    };
-    const WATCHDOG: Limits<Duration> = Limits {
-        min: Duration::from_secs(20),
-        max: Duration::from_secs(1500),
-    };
+    fn celsius(value: f64) -> Temperature {
+        Temperature::from_celsius(value).expect("a temperature")
+    }
+
+    fn rpm(value: f64) -> RotationalSpeed {
+        RotationalSpeed::from_rpm(value).expect("a speed")
+    }
+
+    fn seconds(value: f64) -> Time {
+        Time::from_seconds(value).expect("a time")
+    }
+
+    fn temperature_limits() -> Limits<Temperature> {
+        Limits {
+            min: celsius(0.0),
+            max: celsius(310.0),
+        }
+    }
+
+    fn speed_limits() -> Limits<RotationalSpeed> {
+        Limits {
+            min: rpm(0.0),
+            max: rpm(1500.0),
+        }
+    }
+
+    fn watchdog_limits() -> Limits<Time> {
+        Limits {
+            min: seconds(20.0),
+            max: seconds(1500.0),
+        }
+    }
 
     fn fake() -> (FakeDevice, FakeHarness) {
         let state = Arc::new(Mutex::new(State {
             connected: true,
-            target_temperature: Celsius(0.0),
-            target_speed: Rpm(0),
+            target_temperature: celsius(0.0),
+            target_speed: rpm(0.0),
             armed: None,
             tripped: false,
             skips_limits: false,
@@ -237,10 +265,7 @@ mod tests {
             }
         }
 
-        fn check<T>(&self, limits: Limits<T>, value: T) -> Result<T, CapabilityError>
-        where
-            T: PartialOrd + Copy + Into<crate::Quantity>,
-        {
+        fn check<Q: Quantity>(&self, limits: Limits<Q>, value: Q) -> Result<Q, CapabilityError> {
             if lock(&self.0).skips_limits {
                 Ok(value)
             } else {
@@ -264,24 +289,28 @@ mod tests {
     }
 
     impl CommsWatchdog for FakeDevice {
-        fn timeout_limits(&self) -> Limits<Duration> {
-            WATCHDOG
+        fn timeout_limits(&self) -> Limits<Time> {
+            watchdog_limits()
         }
 
-        async fn arm(&mut self, timeout: Duration) -> Result<(), CapabilityError> {
-            let timeout = self.check(WATCHDOG, timeout)?;
+        async fn arm(&mut self, timeout: Time) -> Result<(), CapabilityError> {
+            let timeout = self.check(watchdog_limits(), timeout)?;
+            let timeout = Duration::try_from(timeout).expect("a watchdog timeout fits a Duration");
             self.send()?.armed = Some((timeout, Duration::ZERO));
             Ok(())
         }
     }
 
     impl Heating for FakeDevice {
-        fn temperature_limits(&self) -> Limits<Celsius> {
-            TEMPERATURE
+        fn temperature_limits(&self) -> Limits<Temperature> {
+            temperature_limits()
         }
 
-        async fn set_target_temperature(&mut self, target: Celsius) -> Result<(), CapabilityError> {
-            let target = self.check(TEMPERATURE, target)?;
+        async fn set_target_temperature(
+            &mut self,
+            target: Temperature,
+        ) -> Result<(), CapabilityError> {
+            let target = self.check(temperature_limits(), target)?;
             self.send()?.target_temperature = target;
             Ok(())
         }
@@ -290,22 +319,25 @@ mod tests {
             self.send().map(drop)
         }
 
-        async fn target_temperature(&mut self) -> Result<Celsius, CapabilityError> {
+        async fn target_temperature(&mut self) -> Result<Temperature, CapabilityError> {
             Ok(self.send()?.target_temperature)
         }
 
-        async fn temperature(&mut self) -> Result<Celsius, CapabilityError> {
-            self.send().map(|_| Celsius(22.0))
+        async fn temperature(&mut self) -> Result<Temperature, CapabilityError> {
+            self.send().map(|_| celsius(22.0))
         }
     }
 
     impl Stirring for FakeDevice {
-        fn speed_limits(&self) -> Limits<Rpm> {
-            SPEED
+        fn speed_limits(&self) -> Limits<RotationalSpeed> {
+            speed_limits()
         }
 
-        async fn set_target_speed(&mut self, target: Rpm) -> Result<(), CapabilityError> {
-            let target = self.check(SPEED, target)?;
+        async fn set_target_speed(
+            &mut self,
+            target: RotationalSpeed,
+        ) -> Result<(), CapabilityError> {
+            let target = self.check(speed_limits(), target)?;
             self.send()?.target_speed = target;
             Ok(())
         }
@@ -314,12 +346,12 @@ mod tests {
             self.send().map(drop)
         }
 
-        async fn target_speed(&mut self) -> Result<Rpm, CapabilityError> {
+        async fn target_speed(&mut self) -> Result<RotationalSpeed, CapabilityError> {
             Ok(self.send()?.target_speed)
         }
 
-        async fn speed(&mut self) -> Result<Rpm, CapabilityError> {
-            self.send().map(|_| Rpm(0))
+        async fn speed(&mut self) -> Result<RotationalSpeed, CapabilityError> {
+            self.send().map(|_| rpm(0.0))
         }
     }
 
@@ -341,6 +373,24 @@ mod tests {
         async fn watchdog_tripped(&mut self) -> bool {
             lock(&self.0).tripped
         }
+    }
+
+    #[test]
+    fn an_out_of_range_error_reads_back_as_its_quantity() {
+        let error = CapabilityError::from(
+            temperature_limits()
+                .check(celsius(400.0))
+                .expect_err("400 °C is above 310 °C"),
+        );
+        let CapabilityError::OutOfRange(any) = &error else {
+            panic!("expected OutOfRange, got {error:?}");
+        };
+        let typed = any
+            .downcast::<Temperature>()
+            .expect("a temperature was refused");
+        assert_eq!(typed.value, celsius(400.0));
+        assert!(any.downcast::<RotationalSpeed>().is_none());
+        assert_eq!(error.to_string(), "400 °C is outside 0 °C to 310 °C");
     }
 
     #[test]

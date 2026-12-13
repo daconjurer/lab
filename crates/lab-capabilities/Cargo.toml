@@ -9,5 +9,8 @@ publish = false
 # The conformance suites, for driver tests: enable it in a driver's dev-dependencies.
 conformance = []
 
+[dependencies]
+lab-quantities = { path = "../lab-quantities" }
+
 [lints]
 workspace = true
