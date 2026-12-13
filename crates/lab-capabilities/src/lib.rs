@@ -26,7 +26,7 @@ use std::time::Duration;
 pub mod conformance;
 mod units;
 
-pub use units::{Celsius, Limits, Quantity, Rpm};
+pub use units::{Celsius, Limits, OutOfRange, Quantity, Rpm};
 
 /// Whether a device's connection can carry commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,14 +42,7 @@ pub enum ConnectionState {
 #[derive(Debug, Clone, PartialEq)]
 pub enum CapabilityError {
     /// A value outside the device's limits; nothing was sent.
-    OutOfRange {
-        /// The value given.
-        value: Quantity,
-        /// The lowest value accepted.
-        min: Quantity,
-        /// The highest value accepted.
-        max: Quantity,
-    },
+    OutOfRange(OutOfRange),
     /// The device could not be reached: the command timed out, or the connection is down.
     /// Whether the command took effect is unknown.
     Unavailable(String),
@@ -60,7 +53,7 @@ pub enum CapabilityError {
 impl fmt::Display for CapabilityError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::OutOfRange { value, min, max } => write!(f, "{value} is outside {min} to {max}"),
+            Self::OutOfRange(error) => error.fmt(f),
             Self::Unavailable(detail) => write!(f, "device unavailable: {detail}"),
             Self::Device(detail) => write!(f, "device error: {detail}"),
         }
@@ -68,6 +61,12 @@ impl fmt::Display for CapabilityError {
 }
 
 impl std::error::Error for CapabilityError {}
+
+impl From<OutOfRange> for CapabilityError {
+    fn from(error: OutOfRange) -> Self {
+        Self::OutOfRange(error)
+    }
+}
 
 /// What every device has, whatever it can do: the supertrait of every capability.
 pub trait Device {

@@ -54,7 +54,7 @@ pub async fn heating<D: Heating>(device: &mut D, harness: &mut impl Harness) {
     ] {
         let result = device.set_target_temperature(target).await;
         assert!(
-            matches!(result, Err(CapabilityError::OutOfRange { .. })),
+            matches!(result, Err(CapabilityError::OutOfRange(_))),
             "{target} is outside {limits:?}, yet got {result:?}"
         );
         let read = device
@@ -103,7 +103,7 @@ pub async fn stirring<D: Stirring>(device: &mut D, harness: &mut impl Harness) {
     for target in [above, below].into_iter().flatten() {
         let result = device.set_target_speed(target).await;
         assert!(
-            matches!(result, Err(CapabilityError::OutOfRange { .. })),
+            matches!(result, Err(CapabilityError::OutOfRange(_))),
             "{target} is outside {limits:?}, yet got {result:?}"
         );
         let read = device.target_speed().await.expect("the target reads back");
@@ -137,7 +137,7 @@ pub async fn watchdog<D: CommsWatchdog>(device: &mut D, harness: &mut impl Harne
     for timeout in [above, below].into_iter().flatten() {
         let result = device.arm(timeout).await;
         assert!(
-            matches!(result, Err(CapabilityError::OutOfRange { .. })),
+            matches!(result, Err(CapabilityError::OutOfRange(_))),
             "{timeout:?} is outside {limits:?}, yet got {result:?}"
         );
     }
@@ -244,7 +244,7 @@ mod tests {
             if lock(&self.0).skips_limits {
                 Ok(value)
             } else {
-                limits.check(value)
+                Ok(limits.check(value)?)
             }
         }
     }

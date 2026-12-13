@@ -3,8 +3,6 @@
 use std::fmt;
 use std::time::Duration;
 
-use crate::CapabilityError;
-
 /// A temperature in degrees Celsius.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 pub struct Celsius(pub f64);
@@ -25,7 +23,7 @@ impl fmt::Display for Rpm {
     }
 }
 
-/// Any value a capability takes, with its unit: what an [`OutOfRange`](CapabilityError::OutOfRange) error carries.
+/// Any value a capability takes, with its unit: what an [`OutOfRange`] error carries.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Quantity {
     /// A temperature.
@@ -64,6 +62,25 @@ impl fmt::Display for Quantity {
     }
 }
 
+/// A value outside the [`Limits`] it was checked against.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OutOfRange {
+    /// The value given.
+    pub value: Quantity,
+    /// The lowest value accepted.
+    pub min: Quantity,
+    /// The highest value accepted.
+    pub max: Quantity,
+}
+
+impl fmt::Display for OutOfRange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} is outside {} to {}", self.value, self.min, self.max)
+    }
+}
+
+impl std::error::Error for OutOfRange {}
+
 /// The values a device accepts, both ends included.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Limits<T> {
@@ -79,13 +96,13 @@ impl<T: PartialOrd + Copy + Into<Quantity>> Limits<T> {
         self.min <= value && value <= self.max
     }
 
-    /// `value` if it is within the limits, otherwise [`OutOfRange`](CapabilityError::OutOfRange): what a capability
-    /// implementation calls before anything reaches its device.
-    pub fn check(&self, value: T) -> Result<T, CapabilityError> {
+    /// `value` if it is within the limits, otherwise [`OutOfRange`]: what a capability implementation calls before
+    /// anything reaches its device.
+    pub fn check(&self, value: T) -> Result<T, OutOfRange> {
         if self.contains(value) {
             Ok(value)
         } else {
-            Err(CapabilityError::OutOfRange {
+            Err(OutOfRange {
                 value: value.into(),
                 min: self.min.into(),
                 max: self.max.into(),
@@ -109,7 +126,7 @@ mod tests {
         assert_eq!(HOTPLATE.check(Celsius(310.0)), Ok(Celsius(310.0)));
         assert_eq!(
             HOTPLATE.check(Celsius(310.5)),
-            Err(CapabilityError::OutOfRange {
+            Err(OutOfRange {
                 value: Quantity::Temperature(Celsius(310.5)),
                 min: Quantity::Temperature(Celsius(0.0)),
                 max: Quantity::Temperature(Celsius(310.0)),
