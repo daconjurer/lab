@@ -1,0 +1,13 @@
+[package]
+name = "lab-gateway"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+# One feature per server the gateway runs. With none, the gateway's core and the code every server shares build without
+# any protocol, which CI checks.
+[features]
+
+[lints]
+workspace = true

@@ -5,3 +5,4 @@ docs/internal/
 /site/.astro/
 .DS_Store
 /implementation-notes/
+__pycache__/
