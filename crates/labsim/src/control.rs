@@ -2,6 +2,8 @@
 //!
 //! - `fault <device> <kind> [once|for <secs>]`, kind one of `drop`, `garbage`, `slow <secs>`, `no_reply`, `offline`; replies `ok`.
 //! - `actions <device>`: replies `ok <n>`, then the device's n logged commands, one per line.
+//! - `time`: replies `ok 1`, then the time on the run's clock, in seconds since its start with millisecond precision,
+//!   so a client outside the process can see virtual time pass.
 //!
 //! Errors reply `error <message>`. Without `once` or `for`, a fault hits the next command only.
 //! Durations are in seconds on the run's clock.
@@ -12,6 +14,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use bytes::BytesMut;
+use lab_clock::ClockTime;
 use lab_transport::line::LineCodec;
 use lab_transport_specs::line::LineFormat;
 use tokio::io::AsyncWriteExt;
@@ -35,7 +38,7 @@ const FORMAT: LineFormat = LineFormat {
 };
 
 /// The reply to a line that is not a command.
-const USAGE: &str = "expected: fault <device> <kind> [once|for <secs>] or actions <device>";
+const USAGE: &str = "expected: fault <device> <kind> [once|for <secs>], actions <device> or time";
 
 /// One control command, parsed from its line.
 #[derive(Debug, PartialEq)]
@@ -44,6 +47,8 @@ enum ControlCommand {
     Fault { device: String, fault: Fault },
     /// Read a device's action log.
     Actions { device: String },
+    /// Read the time on the run's clock.
+    Time,
 }
 
 /// Serves the control port: any number of clients at once, each on its own task.
@@ -98,7 +103,13 @@ fn run(sim: &SimControl, command: ControlCommand) -> Result<String, String> {
             }
             Ok(reply)
         }
+        ControlCommand::Time => Ok(format!("ok 1\n{}", seconds(sim.now()))),
     }
+}
+
+/// A time on the run's clock as the `time` command replies it: seconds since the start, to the millisecond.
+fn seconds(time: ClockTime) -> String {
+    format!("{:.3}", time.since_start().as_secs_f64())
 }
 
 impl FromStr for ControlCommand {
@@ -114,6 +125,7 @@ impl FromStr for ControlCommand {
             ["actions", device] => Ok(Self::Actions {
                 device: (*device).into(),
             }),
+            ["time"] => Ok(Self::Time),
             _ => Err(USAGE.into()),
         }
     }
@@ -207,19 +219,28 @@ mod tests {
     }
 
     #[test]
-    fn parses_actions_and_rejects_other_commands() {
+    fn parses_actions_and_time_and_rejects_other_commands() {
         assert_eq!(
             "  actions rct-1 ".parse(),
             Ok(ControlCommand::Actions {
                 device: "rct-1".into()
             })
         );
-        for line in ["", "help", "actions", "actions a b", "fault"] {
+        assert_eq!(" time ".parse(), Ok(ControlCommand::Time));
+        for line in ["", "help", "actions", "actions a b", "fault", "time now"] {
             assert_eq!(
                 line.parse::<ControlCommand>(),
                 Err(USAGE.into()),
                 "{line:?}"
             );
         }
+    }
+
+    #[test]
+    fn time_is_in_seconds_to_the_millisecond() {
+        let at = |d| ClockTime::START + d;
+        assert_eq!(seconds(ClockTime::START), "0.000");
+        assert_eq!(seconds(at(Duration::from_micros(12_345_678))), "12.346");
+        assert_eq!(seconds(at(Duration::from_secs(3600))), "3600.000");
     }
 }

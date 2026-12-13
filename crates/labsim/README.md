@@ -11,6 +11,11 @@ python3 crates/labsim/examples/try.py
 ```
 
 [`examples/labsim.toml`](examples/labsim.toml) is a commented configuration.
+
+The simulated RCT digital has its own examples in [`examples/ika_rct_digital/`](examples/ika_rct_digital/):
+
+- `cargo run -p labsim --example ika_rct_digital` steps the model through an hour of virtual time in about a millisecond and prints a table of the plate, the medium and the stirrer as it heats, stirs and has its watchdog trip.
+- `python3 crates/labsim/examples/ika_rct_digital/heat.py`, with the simulator running, does the same over TCP for about 8 min of virtual time in 25 s, reading virtual time from the control port's `time` command.
 `cargo doc -p labsim --open` documents the library, the control port commands and the fault kinds.
 
 ## How it runs

@@ -9,7 +9,7 @@
 //!
 //! [[device]]
 //! id = "rct-1"
-//! kind = "echo"
+//! kind = "ika_rct_digital"
 //! port = 5001
 //! ```
 
@@ -19,6 +19,7 @@ use serde::Deserialize;
 
 use crate::Device;
 use crate::echo::Echo;
+use crate::ika::rct_digital::RctDigitalSim;
 
 /// A whole `labsim.toml`: one simulator process and the devices it hosts.
 #[derive(Debug, Deserialize)]
@@ -53,6 +54,8 @@ pub struct DeviceConfig {
 pub enum DeviceKind {
     /// `echo`: replies to every command with the command itself (see [`crate::echo`]).
     Echo,
+    /// `ika_rct_digital`: the IKA RCT digital hotplate stirrer (see [`crate::ika::rct_digital`]).
+    IkaRctDigital,
 }
 
 /// Default for [`Config::speed`]: serde's `default` takes a function, not a literal, so this one returns 1.0.
@@ -77,6 +80,7 @@ impl DeviceConfig {
     fn build(&self) -> Device {
         match self.kind {
             DeviceKind::Echo => Device::new(&self.id, self.port, Echo),
+            DeviceKind::IkaRctDigital => Device::new(&self.id, self.port, RctDigitalSim::default()),
         }
     }
 }
@@ -86,6 +90,7 @@ impl fmt::Display for DeviceKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Echo => "echo",
+            Self::IkaRctDigital => "ika_rct_digital",
         })
     }
 }
@@ -95,7 +100,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_a_device() {
+    fn parses_each_kind() {
         let config = Config::from_toml(
             r#"
             control_port = 4100
@@ -103,31 +108,38 @@ mod tests {
 
             [[device]]
             id = "rct-1"
-            kind = "echo"
+            kind = "ika_rct_digital"
             port = 5001
+
+            [[device]]
+            id = "echo-1"
+            kind = "echo"
+            port = 5002
             "#,
         )
-        .expect("an echo device config parses");
+        .expect("a config with both kinds parses");
         assert_eq!(config.control_port, 4100);
         assert_eq!(config.speed, 20.0);
-        assert_eq!(config.devices.len(), 1);
+        assert_eq!(config.devices.len(), 2);
         assert_eq!(config.devices[0].id, "rct-1");
-        assert_eq!(config.devices[0].kind, DeviceKind::Echo);
-        assert_eq!(config.devices[0].kind.to_string(), "echo");
+        assert_eq!(config.devices[0].kind, DeviceKind::IkaRctDigital);
+        assert_eq!(config.devices[0].kind.to_string(), "ika_rct_digital");
         assert_eq!(config.devices[0].port, 5001);
-        assert_eq!(config.build_devices().len(), 1);
+        assert_eq!(config.devices[1].kind, DeviceKind::Echo);
+        assert_eq!(config.devices[1].kind.to_string(), "echo");
+        assert_eq!(config.build_devices().len(), 2);
     }
 
     #[test]
     fn an_unknown_kind_fails_parsing_naming_the_known_ones() {
-        // The plan's example: not built yet (VS-684), so the simulator says so instead of starting without it.
+        // A device on the roadmap but not simulated yet, so the simulator says so instead of starting without it.
         let Err(err) = Config::from_toml(
-            "control_port = 4100\n[[device]]\nid = \"rct-1\"\nkind = \"ika_rct_digital\"\nport = 5001",
+            "control_port = 4100\n[[device]]\nid = \"cf41-1\"\nkind = \"julabo_cf41\"\nport = 5001",
         ) else {
-            panic!("ika_rct_digital is not built yet, so parsing it must fail");
+            panic!("julabo_cf41 is not simulated, so parsing it must fail");
         };
         assert!(
-            err.contains("unknown variant `ika_rct_digital`, expected `echo`"),
+            err.contains("unknown variant `julabo_cf41`, expected `echo` or `ika_rct_digital`"),
             "{err}"
         );
     }
