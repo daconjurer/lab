@@ -3,7 +3,7 @@
 **Most lab devices lack an interface with the guarantees automation at scale needs, so labs cannot plug them into the software platforms that power physical AI workflows reliably.**
 
 `lab` gives low-spec lab devices that interface: one controller per lab cell at a time, a safe state when that controller disappears, and a recording of every run.
-It speaks SiLA 2, the open standard for lab automation, so any SiLA 2 client can run workflows against those devices.
+Each lab cell is served by one gateway, through a gRPC API for the whole cell and, beside it, SiLA 2, the open standard for lab automation, so any SiLA 2 client can drive those devices too.
 
 <!-- GIF: Foxglove live view of a run, with a dropped connection and recovery. -->
 
@@ -23,9 +23,11 @@ Labs run instruments from many vendors.
 Expensive instruments increasingly ship with standard interfaces such as SiLA 2, but the long tail of cheaper, older or bespoke devices does not: chillers, hotplates, stirrers and pumps that speak a few ASCII commands over a serial line, usually reached over the network through an RS-232-to-Ethernet converter.
 Those devices sit at the centre of chemistry workflows, and every integration with them is a one-off: no discovery, no consistent timestamps, no replay, no single owner while a reaction runs, and no safe state when the software controlling them crashes.
 
-A SiLA 2 client never talks to a device directly; it talks to a SiLA 2 server.
-Instruments with native support run that server themselves.
-For everything else, the `lab` gateway is the server: it speaks the device's own protocol on one side and SiLA 2 on the other, and adds what the device cannot do for itself.
+The guarantees that matter in a reaction belong to the lab cell, not to one device: a hotplate and a pump work on the same flask, so they need one owner at a time and one safe state.
+A `lab` gateway runs one cell.
+Its core speaks each device's own protocol, owns the cell's lease, runs and safe state, and uses no protocol of its own.
+Clients reach the core through servers beside it: a gRPC cell API that addresses devices by ID and describes the cell, and, in a later phase, SiLA 2 servers, one per device as SiLA 2 intends, all taking the same lease.
+Instruments that ship their own SiLA 2 server are reached the other way, as devices the gateway drives.
 
 ## Architecture
 
@@ -35,32 +37,42 @@ flowchart LR
     other["<b>Any SiLA 2 client</b>"]
 
     subgraph orch["Orchestration"]
-        runner["<b>Recipe runner</b><br/>Python, sila2"]
+        prefect["<b>Prefect</b><br/>self-hosted, flows"]
+        runner["<b>Recipe runner</b><br/>Python, cell API client"]
         hist[("<b>Run history</b><br/>SQLite")]
     end
 
-    subgraph cell["Lab cell"]
-        gw["<b>Gateway</b><br/>Rust, sila2-rs"]
+    subgraph cell["Lab cell: one gateway"]
+        subgraph servers["Servers, one per protocol"]
+            api["<b>Cell API</b><br/>gRPC, devices by ID"]
+            sila["<b>SiLA 2 servers</b><br/>sila_rust, one per device,<br/>later phase"]
+        end
+        core["<b>Cell core</b><br/>lease, runs, safe state,<br/>device actors"]
         viz["<b>Live view</b><br/>Foxglove, MCAP"]
         dev["<b>IKA RCT digital</b><br/>labsim in the demo"]
     end
 
-    platform -. "workflows" .-> runner
+    platform -. "workflows" .-> prefect
+    prefect --> runner
     runner --> hist
-    runner -- "SiLA 2 over TLS" --> gw
-    other -- "reads only" --> gw
-    gw --> viz
-    gw -- "NAMUR over TCP" --> dev
+    runner -- "gRPC over TLS" --> api
+    other -- "SiLA 2 over TLS" --> sila
+    api --> core
+    sila --> core
+    core --> viz
+    core -- "NAMUR over TCP" --> dev
 
     classDef container fill:#438dd5,stroke:#3c7fc0,color:#fff
     classDef external fill:#8a8a8a,stroke:#6b6b6b,color:#fff
-    class runner,hist,gw,viz container
+    class prefect,runner,hist,api,sila,core,viz container
     class platform,other,dev external
     style orch fill:none,stroke:#888,stroke-dasharray:6 4
     style cell fill:none,stroke:#888,stroke-dasharray:6 4
+    style servers fill:none,stroke:#888
 ```
 
 Blue: built in the slice. Grey: outside it. Dotted: described, not built.
+The cell core uses no protocol; each server translates its own protocol onto it, and every server takes the same cell lease.
 
 A run on a cell, with a fault on a critical action, a second client, and a runner that dies:
 
@@ -70,30 +82,31 @@ sequenceDiagram
     participant R as Recipe runner
     participant G as Gateway
     participant P as IKA RCT digital
-    participant O as Other SiLA client
+    participant O as Other client
 
-    R->>G: LockController.LockServer(lock id, timeout 30 s)
+    R->>G: Cell.AcquireLease(timeout 30 s)
+    G-->>R: lease token
     G->>G: start run, open MCAP file
-    R->>G: Heating.SetTargetTemperature(80 °C) [lock id], critical
+    R->>G: Heating.SetTargetTemperature(rct-1, 80 °C) [token], critical
     G-xP: OUT_SP_1 80 (connection drops)
-    G-->>R: DeviceUnavailable
+    G-->>R: UNAVAILABLE: device unavailable
     R->>R: attempt 1 failed, deviation "retried", workflow flagged
-    R->>G: retry after backoff [lock id]
+    R->>G: retry after backoff [token]
     G->>P: reconnect, re-arm watchdog, read state back, OUT_SP_1 80
     G-->>R: OK
-    O->>G: Stirring.SetSpeed(1000)
-    G-->>O: rejected: cell is locked
-    O->>G: Heating.Get_CurrentTemperature
+    O->>G: Stirring.SetTargetSpeed(rct-1, 1000 rpm)
+    G-->>O: FAILED_PRECONDITION: cell is leased
+    O->>G: Heating.GetHeatingState(rct-1)
     G-->>O: temperature (reads stay open)
-    loop hold, heartbeat every 10 s
-        R->>G: CellRun.KeepAlive [lock id]
+    loop hold, renew every 10 s
+        R->>G: Cell.RenewLease [token]
     end
-    Note over R: runner killed, heartbeats stop
-    G->>G: lock expires after 30 s
+    Note over R: runner killed, renewals stop
+    G->>G: lease expires after 30 s
     G->>P: STOP_1, STOP_4 (cell safe state)
     G->>G: end run as "expired", close MCAP file
     Note over R: runner restarts
-    R->>G: CellRun.Get_LastRun
+    R->>G: Cell.GetLastRun
     G-->>R: expired, safe state applied
     R->>R: workflow needs_attention
 ```
@@ -105,18 +118,18 @@ sequenceDiagram
 | [`crates/lab-transport`](https://github.com/daconjurer/lab/tree/main/crates/lab-transport) | Rust | Transports for drivers, one module each with one error type. First: line-based ASCII over TCP with timeouts, pacing and typed errors, as used by serial devices behind an RS-232-to-Ethernet converter; each device's line protocol is data. |
 | [`crates/lab-drivers`](https://github.com/daconjurer/lab/tree/main/crates/lab-drivers) | Rust | Device drivers, grouped by vendor with one module per driver: a protocol client with one method per command and no lab meaning, and the capability implementations built on it. Each driver uses its device's transport and sits behind its own Cargo feature, so a cell's binary carries only its drivers. First: IKA's RCT digital. |
 | [`crates/lab-capabilities`](https://github.com/daconjurer/lab/tree/main/crates/lab-capabilities) | Rust | Composable capability traits (`Heating`, `Stirring`, `CommsWatchdog`) with units, limits and a conformance suite per trait. A device implements the traits it supports. |
-| [`crates/sila2-rs`](https://github.com/daconjurer/lab/tree/main/crates/sila2-rs) | Rust | A SiLA 2 server library on tonic, including metadata and the standard `LockController`. |
-| [`crates/gateway`](https://github.com/daconjurer/lab/tree/main/crates/gateway) | Rust | The SiLA 2 server for one lab cell: one actor per device, one feature per capability, cell runs through `LockController`, a safe state when a lock expires, a live Foxglove view and one MCAP file per run. |
-| [`runner/`](https://github.com/daconjurer/lab/tree/main/runner) | Python | `labrun`: runs a workflow of recipes and actions against a cell with the official `sila2` client, with retries, critical actions, deviations and a run history in SQLite. |
+| [`crates/lab-gateway`](https://github.com/daconjurer/lab/tree/main/crates/lab-gateway) | Rust | The gateway for one lab cell. Its core owns one actor per device, the cell lease, runs and the safe state when a lease expires, and uses no protocol. Around it, one server per protocol, each behind its own Cargo feature: first a gRPC cell API on tonic that describes the cell and addresses devices by ID, then SiLA 2 servers on [`sila_rust`](https://gitlab.com/SiLA2/sila_rust), one per device. A live Foxglove view and one MCAP file per run. |
+| [`runner/`](https://github.com/daconjurer/lab/tree/main/runner) | Python | `labrun`: runs a workflow of recipes, steps and actions against a cell through a Python client generated from the cell API, with retries, critical actions, deviations and a run history in SQLite. Workflows run on a self-hosted Prefect server: a recipe is a subflow and a step a task. |
 
 ## Status
 
 | Working now | Next | Later |
 |---|---|---|
 | Nothing yet. | Simulator with fault injection, IKA driver and capability traits with conformance suites. | A platform service for many partners: API, queue, workers and monitoring, to be described in [`docs/integration/platform.md`](https://github.com/daconjurer/lab/blob/main/docs/integration/platform.md). |
-| | SiLA 2 gateway over TLS with a live Foxglove view and MCAP recording. | A durable command journal in the gateway, so a crashed client can ask whether its command ran. |
-| | Cell runs with `LockController`, safe state on lock expiry, and the recipe runner. | Mutual TLS and per-partner identities. |
-| | Failure demos as end-to-end tests in CI. | More devices: a Cavro-protocol syringe pump next, whose dispense is not safe to resend; then chillers, Modbus and HTTP instruments. |
+| | The gateway with its gRPC cell API over TLS, a live Foxglove view and MCAP recording. | A durable command journal in the gateway, so a crashed client can ask whether its command ran. |
+| | Cell runs with a lease, safe state on lease expiry, the recipe runner, and workflows on Prefect. | Mutual TLS and per-partner identities. |
+| | Failure demos as end-to-end tests in CI. | SiLA 2 servers, one per device, on the same cell lease. |
+| | | More devices: a Cavro-protocol syringe pump next, whose dispense is not safe to resend; then chillers, Modbus and HTTP instruments. |
 
 ## Quickstart
 
@@ -136,20 +149,20 @@ Planned: each one will be a documented command and a test in CI.
 | Demo | What happens |
 |---|---|
 | Cable pull during a critical setpoint | The gateway reconnects and reads the device state back, the runner retries, and the workflow completes flagged with a deviation for a scientist to review. |
-| Second client during a run | A stock SiLA 2 client can read the cell's state but cannot send it commands while another client holds the lock. |
-| Runner killed mid-run | Heartbeats stop, the lock expires, the gateway switches heating and stirring off, and `labrun resume` reports that the workflow needs attention instead of carrying on. |
+| Second client during a run | A second client can read the cell's state but cannot send it commands while another client holds the lease; once the SiLA 2 servers land, a stock SiLA 2 client is refused the same way. |
+| Runner killed mid-run | Lease renewals stop, the lease expires, the gateway switches heating and stirring off, and `labrun resume` reports that the workflow needs attention instead of carrying on. |
 | Gateway killed mid-run | The hotplate's own watchdog switches heating and stirring off. |
 
 ## Design decisions
 
 Short records of the decisions behind the design will live in [`docs/adr/`](https://github.com/daconjurer/lab/tree/main/docs/adr) (not written yet):
 
-- Why SiLA 2, and the gateway as the SiLA server for devices without one
+- Why a gRPC cell API first, what SiLA 2 adds beside it, and one SiLA 2 server per device in front of a protocol-neutral cell
 - Composable capabilities: transport, protocol client and capability traits, with conformance suites
 - Why MCAP and Foxglove
-- Cell runs and safe state: `LockController` as a lease, and what happens when its holder disappears
-- Workflows and critical actions: resend versus retry, deviations, and when a workflow needs a scientist
+- Cell runs and safe state: the cell lease in the gateway's core, taken through each server's own protocol, and what happens when its holder disappears
+- Workflows and critical actions: workflow, recipe, step and action; resend versus retry; deviations; when a workflow needs a scientist; and why Prefect never retries an action by itself
 - Onboarding a new lab partner
-- Securing the link to a partner lab: outbound connections from the lab, mutual TLS, secrets, and what data leaves the lab
+- Securing the link to a partner lab: outbound connections from the lab, mutual TLS, secrets, what data leaves the lab, and keeping the plaintext device link off shared networks
 
 How a platform service builds on this will be described in [`docs/integration/platform.md`](https://github.com/daconjurer/lab/blob/main/docs/integration/platform.md), and how LIMS and ELN apps fit in will be described in [`docs/integration/lims-eln.md`](https://github.com/daconjurer/lab/blob/main/docs/integration/lims-eln.md).
