@@ -2,8 +2,8 @@
 //! for the set of traits it uses, as in `D: Heating + Stirring`.
 //!
 //! Values are `lab_quantities` types ([`Temperature`], [`RotationalSpeed`], [`Time`]), and each capability reports its
-//! [`Limits`]; an implementation checks a value against them before anything reaches its protocol client, so an
-//! out-of-range value never reaches the device.
+//! [`Limits`]; an implementation checks a value against them before anything reaches its protocol client, so a value
+//! out of range, or off the device's step, never reaches the device.
 //!
 //! A capability states what a device can do, so a device that cannot do something does not implement the trait:
 //! [`Heating`] can only add heat, and a device that can also remove it (a chiller or a thermostat) will implement a
@@ -22,7 +22,9 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
-use lab_quantities::{Limits, OutOfRange, Quantity, RotationalSpeed, Temperature, Time};
+use lab_quantities::{
+    LimitError, Limits, OffStep, OutOfRange, Quantity, RotationalSpeed, Temperature, Time,
+};
 
 #[cfg(any(test, feature = "conformance"))]
 pub mod conformance;
@@ -32,6 +34,9 @@ pub mod conformance;
 pub enum CapabilityError {
     /// A value outside the device's limits; nothing was sent.
     OutOfRange(AnyOutOfRange),
+    /// A value within the device's limits but finer than it can be set, as 80.5 °C for a device that takes whole
+    /// degrees; nothing was sent.
+    Resolution(AnyOffStep),
     /// The device could not be reached: the command timed out, or the connection is down.
     /// Whether the command took effect is unknown.
     Unavailable(String),
@@ -43,6 +48,7 @@ impl fmt::Display for CapabilityError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::OutOfRange(error) => error.fmt(f),
+            Self::Resolution(error) => error.fmt(f),
             Self::Unavailable(detail) => write!(f, "device unavailable: {detail}"),
             Self::Device(detail) => write!(f, "device error: {detail}"),
         }
@@ -54,6 +60,21 @@ impl Error for CapabilityError {}
 impl<Q: Quantity> From<OutOfRange<Q>> for CapabilityError {
     fn from(error: OutOfRange<Q>) -> Self {
         Self::OutOfRange(AnyOutOfRange(Arc::new(error)))
+    }
+}
+
+impl<Q: Quantity> From<OffStep<Q>> for CapabilityError {
+    fn from(error: OffStep<Q>) -> Self {
+        Self::Resolution(AnyOffStep(Arc::new(error)))
+    }
+}
+
+impl<Q: Quantity> From<LimitError<Q>> for CapabilityError {
+    fn from(error: LimitError<Q>) -> Self {
+        match error {
+            LimitError::OutOfRange(error) => error.into(),
+            LimitError::OffStep(error) => error.into(),
+        }
     }
 }
 
@@ -75,6 +96,24 @@ impl fmt::Display for AnyOutOfRange {
     }
 }
 
+/// An [`OffStep`] of any quantity, read back typed with [`downcast`](Self::downcast), as [`AnyOutOfRange`] is.
+// ponytail: a second type-erased wrapper beside `AnyOutOfRange`; merge them into one if a third kind of refusal comes.
+#[derive(Debug, Clone)]
+pub struct AnyOffStep(Arc<dyn Error + Send + Sync>);
+
+impl AnyOffStep {
+    /// The typed error, if the value refused was a `Q`.
+    pub fn downcast<Q: Quantity>(&self) -> Option<&OffStep<Q>> {
+        self.0.downcast_ref()
+    }
+}
+
+impl fmt::Display for AnyOffStep {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 /// Reaches the device's own safe state when the host stops talking to it, so a crashed host or a cut link cannot leave
 /// it running; what that state is (for a hotplate stirrer, heating and stirring off) is the device's.
 ///
@@ -86,7 +125,8 @@ pub trait CommsWatchdog {
 
     /// Arms the watchdog with `timeout`, or re-arms it: the host must call this again within `timeout`.
     /// Fails with [`OutOfRange`](CapabilityError::OutOfRange), sending nothing, for a timeout outside
-    /// [`timeout_limits`](Self::timeout_limits).
+    /// [`timeout_limits`](Self::timeout_limits); a timeout finer than the device takes may be rounded down, since a
+    /// shorter timeout is only ever safer.
     fn arm(&mut self, timeout: Time) -> impl Future<Output = Result<(), CapabilityError>> + Send;
 }
 
@@ -94,13 +134,16 @@ pub trait CommsWatchdog {
 ///
 /// A target below the current temperature is accepted: the device stops adding heat and the load cools by itself, at
 /// a rate the device does not control.
+/// A target below the room is not: it could only mean "do not heat", which [`stop_heating`](Self::stop_heating) says,
+/// so the lowest target is never below [`Temperature::STANDARD_AMBIENT`], and code that needs cooling finds out at once.
 pub trait Heating {
-    /// The targets the device accepts.
+    /// The targets the device accepts, from [`Temperature::STANDARD_AMBIENT`] up.
     fn temperature_limits(&self) -> Limits<Temperature>;
 
     /// Sets the target and starts heating towards it; heating already on moves to the new target.
-    /// Fails with [`OutOfRange`](CapabilityError::OutOfRange), sending nothing, for a target outside
-    /// [`temperature_limits`](Self::temperature_limits).
+    /// Fails, sending nothing, with [`OutOfRange`](CapabilityError::OutOfRange) for a target outside
+    /// [`temperature_limits`](Self::temperature_limits), or [`Resolution`](CapabilityError::Resolution) for one off
+    /// their step.
     fn set_target_temperature(
         &mut self,
         target: Temperature,
@@ -125,8 +168,8 @@ pub trait Stirring {
     fn speed_limits(&self) -> Limits<RotationalSpeed>;
 
     /// Sets the target speed and starts stirring at it; stirring already on moves to the new speed.
-    /// Fails with [`OutOfRange`](CapabilityError::OutOfRange), sending nothing, for a speed outside
-    /// [`speed_limits`](Self::speed_limits).
+    /// Fails, sending nothing, with [`OutOfRange`](CapabilityError::OutOfRange) for a speed outside
+    /// [`speed_limits`](Self::speed_limits), or [`Resolution`](CapabilityError::Resolution) for one off their step.
     fn set_target_speed(
         &mut self,
         target: RotationalSpeed,
