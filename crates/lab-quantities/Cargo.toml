@@ -1,0 +1,12 @@
+[package]
+name = "lab-quantities"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+uom = { version = "0.38", default-features = false, features = ["f64", "si", "std"] }
+
+[lints]
+workspace = true
