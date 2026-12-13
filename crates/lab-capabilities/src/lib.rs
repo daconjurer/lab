@@ -1,7 +1,6 @@
 //! Lab capabilities: small async traits a device implements for each thing it can do, so code that needs a device asks
 //! for the set of traits it uses, as in `D: Heating + Stirring`.
 //!
-//! Every capability extends [`Device`], which holds what every device has: an identity and a connection.
 //! Values are `lab_quantities` types ([`Temperature`], [`RotationalSpeed`], [`Time`]), and each capability reports its
 //! [`Limits`]; an implementation checks a value against them before anything reaches its protocol client, so an
 //! out-of-range value never reaches the device.
@@ -27,16 +26,6 @@ use lab_quantities::{Limits, OutOfRange, Quantity, RotationalSpeed, Temperature,
 
 #[cfg(any(test, feature = "conformance"))]
 pub mod conformance;
-
-/// Whether a device's connection can carry commands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConnectionState {
-    /// Commands reach the device.
-    Connected,
-    /// The connection failed, and every command fails with [`CapabilityError::Unavailable`] until the device is
-    /// connected again.
-    Disconnected,
-}
 
 /// Why a capability's command failed.
 #[derive(Debug, Clone)]
@@ -86,21 +75,12 @@ impl fmt::Display for AnyOutOfRange {
     }
 }
 
-/// What every device has, whatever it can do: the supertrait of every capability.
-pub trait Device {
-    /// The device's identifier in its cell, from the cell's configuration.
-    fn id(&self) -> &str;
-
-    /// Whether the device's connection can carry commands.
-    fn connection_state(&self) -> ConnectionState;
-}
-
 /// Reaches the device's own safe state when the host stops talking to it, so a crashed host or a cut link cannot leave
 /// it running; what that state is (for a hotplate stirrer, heating and stirring off) is the device's.
 ///
 /// The host arms it on every connect and re-arms it well within the timeout; it is not exposed to clients.
 /// A device without one keeps doing what it was last told when the host goes silent, and does not implement this.
-pub trait CommsWatchdog: Device {
+pub trait CommsWatchdog {
     /// The timeouts the watchdog accepts; a watchdog with a fixed timeout accepts only that one.
     fn timeout_limits(&self) -> Limits<Time>;
 
@@ -114,7 +94,7 @@ pub trait CommsWatchdog: Device {
 ///
 /// A target below the current temperature is accepted: the device stops adding heat and the load cools by itself, at
 /// a rate the device does not control.
-pub trait Heating: Device {
+pub trait Heating {
     /// The targets the device accepts.
     fn temperature_limits(&self) -> Limits<Temperature>;
 
@@ -140,7 +120,7 @@ pub trait Heating: Device {
 }
 
 /// Turns a stirrer at a target speed.
-pub trait Stirring: Device {
+pub trait Stirring {
     /// The target speeds the device accepts.
     fn speed_limits(&self) -> Limits<RotationalSpeed>;
 

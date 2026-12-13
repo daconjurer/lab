@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use lab_quantities::{RotationalSpeed, Temperature, Time};
 
-use crate::{CapabilityError, CommsWatchdog, ConnectionState, Heating, Stirring};
+use crate::{CapabilityError, CommsWatchdog, Heating, Stirring};
 
 /// What a suite needs that the traits do not offer; the test provides it for the device under test.
 pub trait Harness {
@@ -32,7 +32,6 @@ pub trait Harness {
 /// Checks a [`Heating`] implementation: targets within limits are set and read back, targets outside them are refused
 /// without reaching the device, stopping keeps the target, and a lost connection is [`CapabilityError::Unavailable`].
 pub async fn heating<D: Heating>(device: &mut D, harness: &mut impl Harness) {
-    assert_eq!(device.connection_state(), ConnectionState::Connected);
     let limits = device.temperature_limits();
     assert!(limits.min <= limits.max, "limits {limits:?} are empty");
 
@@ -82,13 +81,11 @@ pub async fn heating<D: Heating>(device: &mut D, harness: &mut impl Harness) {
         matches!(result, Err(CapabilityError::Unavailable(_))),
         "a lost connection gave {result:?}"
     );
-    assert_eq!(device.connection_state(), ConnectionState::Disconnected);
 }
 
 /// Checks a [`Stirring`] implementation: speeds within limits are set and read back, speeds outside them are refused
 /// without reaching the device, stopping keeps the target, and a lost connection is [`CapabilityError::Unavailable`].
 pub async fn stirring<D: Stirring>(device: &mut D, harness: &mut impl Harness) {
-    assert_eq!(device.connection_state(), ConnectionState::Connected);
     let limits = device.speed_limits();
     assert!(limits.min <= limits.max, "limits {limits:?} are empty");
 
@@ -125,13 +122,11 @@ pub async fn stirring<D: Stirring>(device: &mut D, harness: &mut impl Harness) {
         matches!(result, Err(CapabilityError::Unavailable(_))),
         "a lost connection gave {result:?}"
     );
-    assert_eq!(device.connection_state(), ConnectionState::Disconnected);
 }
 
 /// Checks a [`CommsWatchdog`] implementation: timeouts outside its limits are refused, re-arming in time keeps it
 /// from tripping, and silence past the timeout trips it.
 pub async fn watchdog<D: CommsWatchdog>(device: &mut D, harness: &mut impl Harness) {
-    assert_eq!(device.connection_state(), ConnectionState::Connected);
     let limits = device.timeout_limits();
     assert!(limits.min <= limits.max, "limits {limits:?} are empty");
 
@@ -179,7 +174,6 @@ mod tests {
     use lab_quantities::{Limits, Quantity};
 
     use super::*;
-    use crate::Device;
 
     /// A fake device's state, shared by the device and its harness.
     struct State {
@@ -270,20 +264,6 @@ mod tests {
                 Ok(value)
             } else {
                 Ok(limits.check(value)?)
-            }
-        }
-    }
-
-    impl Device for FakeDevice {
-        fn id(&self) -> &str {
-            "fake-1"
-        }
-
-        fn connection_state(&self) -> ConnectionState {
-            if lock(&self.0).connected {
-                ConnectionState::Connected
-            } else {
-                ConnectionState::Disconnected
             }
         }
     }
