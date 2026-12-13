@@ -5,9 +5,28 @@ edition.workspace = true
 rust-version.workspace = true
 publish = false
 
-# One feature per server the gateway runs. With none, the gateway's core and the code every server shares build without
-# any protocol, which CI checks.
 [features]
+default = ["sila2"]
+# One feature per server the gateway runs. With none, the gateway's core (`cell`) and the code every server shares
+# (`servers::shared`) build without any protocol, which CI checks.
+sila2 = ["dep:sila2-build", "dep:sila2-server", "dep:sila2-types", "dep:tonic", "dep:uuid"]
+
+[dependencies]
+# sila_rust is pre-1.0, so its crates are pinned exactly (D53).
+sila2-server = { version = "=0.1.0", optional = true }
+sila2-types = { version = "=0.1.0", optional = true }
+tonic = { version = "0.14", optional = true }
+uuid = { version = "1", optional = true }
+
+[build-dependencies]
+sila2-build = { version = "=0.1.0", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[[example]]
+name = "sila_test_server"
+required-features = ["sila2"]
 
 [lints]
 workspace = true

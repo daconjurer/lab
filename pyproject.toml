@@ -8,6 +8,7 @@ dev = [
     "basedpyright>=1.40.2",
     "pytest>=9.2.0",
     "ruff>=0.17.7",
+    "sila2[cryptography]>=0.14.0",
 ]
 
 [tool.ruff]
@@ -29,6 +30,9 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Examples are standalone scripts that print what they do.
 "**/examples/*.py" = ["INP001", "T201"]
+# Tests: pytest's asserts, names that say what each test checks, a test directory that is not a package, and the
+# project's own binaries started through `cargo` from PATH.
+"tests/**/*.py" = ["D103", "INP001", "S101", "S603", "S607"]
 
 [tool.basedpyright]
 typeCheckingMode = "strict"

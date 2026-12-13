@@ -43,7 +43,21 @@ jobs:
       - run: uv run ruff check
       - run: uv run ruff format --check
       - run: uv run basedpyright
-      # pytest joins with the first Python tests: until then it collects nothing and exits 5.
+
+  # The Python tests drive the gateway's servers with their official clients, so they need Rust as well.
+  interop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+      - run: uv sync --locked
+      # Built before the tests, so their server starts without compiling under the tests' timeout.
+      - run: cargo build -p lab-gateway --example sila_test_server
+      - run: uv run pytest
 
   site:
     runs-on: ubuntu-latest
