@@ -44,6 +44,13 @@ pub trait SimDevice: Send + 'static {
 
     /// Handles one request and returns the reply, if the device sends one.
     fn handle(&mut self, request: Self::Request) -> Option<Self::Reply>;
+
+    /// What the device shows now, as name and value pairs, for the control port's `state` command: what a test needs to
+    /// see that the device's protocol may not report, as whether a watchdog tripped.
+    /// Read after [`step`](Self::step) to the current time; a device with nothing to show keeps the default.
+    fn state(&self) -> Vec<(&'static str, String)> {
+        Vec::new()
+    }
 }
 
 /// A device to host: its id, its device port and its model.
@@ -54,7 +61,12 @@ pub struct Device {
     port: u16,
     /// Serves the device port, with the model's type known.
     run: Box<dyn FnOnce(String, TcpListener, Arc<DeviceState>, Clock) -> PortTask + Send>,
+    /// Steps the model to a time and reads its state, for the control port.
+    state: StateFn,
 }
+
+/// Steps a device's model to a time and reads its [`SimDevice::state`], with the model's type known.
+type StateFn = Box<dyn Fn(ClockTime) -> Vec<(&'static str, String)> + Send + Sync>;
 
 /// A running device port, as [`Device`]'s `run` returns it.
 type PortTask = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -63,11 +75,19 @@ impl Device {
     /// A device named `id` (such as `rct-1`, the name the control port and the action log use) on TCP port `port` of
     /// localhost, where 0 picks a free one (see [`Simulator::device_addr`]).
     pub fn new<D: SimDevice>(id: impl Into<String>, port: u16, model: D) -> Self {
+        // Shared by the device port, which handles commands, and the control port, which reads the state.
+        let model = Arc::new(Mutex::new(model));
+        let read = Arc::clone(&model);
         Self {
             id: id.into(),
             port,
             run: Box::new(move |id, listener, state, clock| {
                 Box::pin(run_device(id, listener, state, clock, model))
+            }),
+            state: Box::new(move |now| {
+                let mut model = lock(&read);
+                model.step(now);
+                model.state()
             }),
         }
     }
@@ -115,6 +135,8 @@ struct DeviceState {
     fault_changed: Notify,
     /// A panic that closed the device port for good, re-raised when the [`Simulator`] is dropped.
     panic: Mutex<Option<Box<dyn Any + Send>>>,
+    /// Steps the model to a time and reads its state.
+    state: StateFn,
 }
 
 impl Simulator {
@@ -131,6 +153,7 @@ impl Simulator {
                 fault: Mutex::default(),
                 fault_changed: Notify::new(),
                 panic: Mutex::default(),
+                state: device.state,
             });
             if states.insert(device.id.clone(), state.clone()).is_some() {
                 return Err(io::Error::new(
@@ -199,6 +222,17 @@ impl SimControl {
         Ok(lock(&self.device(device)?.actions).clone())
     }
 
+    /// What the device shows now ([`SimDevice::state`]), after stepping its model to the current time, so a watchdog
+    /// that ran out since the last command shows as tripped; fails on an unknown device or one whose model panicked.
+    /// Stepping here changes nothing a command would not: the model is pure and the clock never goes back.
+    pub fn state(&self, device: &str) -> Result<Vec<(&'static str, String)>, String> {
+        let state = self.device(device)?;
+        if lock(&state.panic).is_some() {
+            return Err(format!("device {device} panicked, a bug in its model"));
+        }
+        Ok((state.state)(self.clock.now()))
+    }
+
     /// The time now on the run's clock.
     pub fn now(&self) -> ClockTime {
         self.clock.now()
@@ -219,10 +253,8 @@ async fn run_device<D: SimDevice>(
     listener: TcpListener,
     device: Arc<DeviceState>,
     clock: Clock,
-    model: D,
+    model: Arc<Mutex<D>>,
 ) {
-    // Shared with the client task, so a panic in the model ends that task and is caught here.
-    let model = Arc::new(Mutex::new(model));
     let mut listener = Some(listener);
     // At most one task: the client being served, on its own task so that a panic in the model ends only that task.
     let mut serving = JoinSet::new();

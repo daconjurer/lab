@@ -9,7 +9,9 @@
 //! - writes (`OUT_SP_*`, `START_*`, `STOP_*`) get no reply, since the manual does not say they reply;
 //! - the watchdog's echo is the time alone, and any reply carrying the time is accepted.
 //!
-//! Watchdog mode 2 (`OUT_WD2@m`, `OUT_SP_12@n`, `OUT_SP_42@n`), `IN_PV_5`, `IN_SP_3`, `RESET` and `SET_MODE_n` are in
+//! Of the operating modes (`SET_MODE_n`) only mode A is here: after a power cut it keeps the settings and brings
+//! heating and stirring back off (the manual's menu details, p. 21), while mode B brings them back on if they were on.
+//! Watchdog mode 2 (`OUT_WD2@m`, `OUT_SP_12@n`, `OUT_SP_42@n`), `IN_PV_5`, `IN_SP_3`, `RESET` and modes B and D are in
 //! the manual but not here: `lab` does not use them.
 //!
 //! Each kind of command is stated once, in [`Kind`]'s [`CommandKind::spec`]: its word, where its argument goes and
@@ -76,6 +78,9 @@ kinds! {
         /// [`WATCHDOG`], answered with an echo of the time.
         /// If no `OUT_WD1@m` follows within that time, the device switches heating and stirring off and shows Er02.
         ArmWatchdog,
+        /// `SET_MODE_A`: operating mode A, so heating and stirring come back off after a power cut.
+        /// Its own kind, since a line argument is a number and the mode is a letter.
+        SetModeA,
     }
 }
 
@@ -83,8 +88,9 @@ kinds! {
 pub type Command = line::Command<Kind>;
 
 impl CommandKind for Kind {
-    /// The manual's table: temperatures are read to 0.1 K, on channel 1 for the medium and 2 for the plate, and speeds
-    /// in whole rpm, on channel 4.
+    /// The manual's commands; the manual shows no reply format, so readings follow this spec's reading of it (see the
+    /// module docs): temperatures to 0.1 K, on channel 1 for the medium and 2 for the plate, and speeds in whole rpm,
+    /// on channel 4.
     fn spec(self) -> Spec {
         use Arg::{Glued, Separate};
         use Reply::{Echo, Nothing, Text};
@@ -106,6 +112,7 @@ impl CommandKind for Kind {
             Self::StartStirring => ("START_4", None, Nothing),
             Self::StopStirring => ("STOP_4", None, Nothing),
             Self::ArmWatchdog => ("OUT_WD1@", Some(Glued(WATCHDOG)), Echo),
+            Self::SetModeA => ("SET_MODE_A", None, Nothing),
         };
         Spec { word, arg, reply }
     }
@@ -157,6 +164,7 @@ mod tests {
             (StartStirring, None, "START_4"),
             (StopStirring, None, "STOP_4"),
             (ArmWatchdog, Some(60), "OUT_WD1@60"),
+            (SetModeA, None, "SET_MODE_A"),
         ];
         for (kind, arg, line) in cases {
             assert_eq!(command(kind, arg).line(&FORMAT), line);
@@ -222,6 +230,8 @@ mod tests {
             "OUT_WD1@ 60",
             "OUT_WD2@60",
             "START_1 now",
+            "SET_MODE_B",
+            "SET_MODE_A A",
         ] {
             assert_eq!(
                 Command::parse(&FORMAT, line),

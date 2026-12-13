@@ -43,7 +43,7 @@ def control(sock: socket.socket, command: str) -> list[str]:
 
 
 def main() -> None:
-    """Sends a device command, injects a fault, and reads the action log back."""
+    """Sends a device command, injects a fault, and reads the action log and the device's state back."""
     device = socket.create_connection(DEVICE, timeout=1)
     ctl = socket.create_connection(CONTROL, timeout=1)
 
@@ -61,6 +61,9 @@ def main() -> None:
 
     # The action log has every command the device received, faulted ones included.
     print("actions:", control(ctl, "actions rct-1")[1:])
+
+    # What the device shows that NAMUR cannot read: heating, stirring and Er02.
+    print("state:", control(ctl, "state rct-1")[1:])
 
 
 if __name__ == "__main__":

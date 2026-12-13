@@ -222,6 +222,7 @@ dependencies = [
  "clap",
  "lab-clock",
  "lab-device-specs",
+ "lab-quantities",
  "lab-transport",
  "lab-transport-specs",
  "serde",
