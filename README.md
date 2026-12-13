@@ -3,7 +3,7 @@
 **Most lab devices lack an interface with the guarantees automation at scale needs, so labs cannot plug them into the software platforms that power physical AI workflows reliably.**
 
 `lab` gives low-spec lab devices that interface: one controller per lab cell at a time, a safe state when that controller disappears, and a recording of every run.
-It speaks SiLA 2, the open standard for lab automation, so any SiLA 2 client can run workflows against those devices.
+It speaks SiLA 2, the open standard for lab automation, so any SiLA 2 client can run workflows against those devices, and other protocols can sit beside it.
 
 <!-- GIF: Foxglove live view of a run, with a dropped connection and recovery. -->
 
@@ -23,9 +23,10 @@ Labs run instruments from many vendors.
 Expensive instruments increasingly ship with standard interfaces such as SiLA 2, but the long tail of cheaper, older or bespoke devices does not: chillers, hotplates, stirrers and pumps that speak a few ASCII commands over a serial line, usually reached over the network through an RS-232-to-Ethernet converter.
 Those devices sit at the centre of chemistry workflows, and every integration with them is a one-off: no discovery, no consistent timestamps, no replay, no single owner while a reaction runs, and no safe state when the software controlling them crashes.
 
-A SiLA 2 client never talks to a device directly; it talks to a SiLA 2 server.
+A SiLA 2 client never talks to a device directly; it talks to a SiLA 2 server, one per instrument.
 Instruments with native support run that server themselves.
-For everything else, the `lab` gateway is the server: it speaks the device's own protocol on one side and SiLA 2 on the other, and adds what the device cannot do for itself.
+For everything else, a `lab` gateway runs it: one gateway per lab cell, with a SiLA 2 server for each of the cell's devices, speaking the device's own protocol on one side and SiLA 2 on the other.
+What the devices cannot do for themselves, one owner for the cell at a time and a safe state when that owner disappears, lives in the gateway's core, which uses no protocol: SiLA 2 is one of the gateway's servers, not the whole of it.
 
 ## Architecture
 
@@ -35,32 +36,44 @@ flowchart LR
     other["<b>Any SiLA 2 client</b>"]
 
     subgraph orch["Orchestration"]
+        prefect["<b>Prefect</b><br/>self-hosted, flows"]
         runner["<b>Recipe runner</b><br/>Python, sila2"]
         hist[("<b>Run history</b><br/>SQLite")]
     end
 
-    subgraph cell["Lab cell"]
-        gw["<b>Gateway</b><br/>Rust, sila2-rs"]
+    subgraph cell["Lab cell: one gateway"]
+        subgraph servers["Servers, one per protocol"]
+            sila["<b>SiLA 2 servers</b><br/>sila_rust, one per device"]
+            native["<b>Native API</b><br/>gRPC, by device ID"]
+        end
+        core["<b>Cell core</b><br/>lease, runs, safe state,<br/>device actors"]
         viz["<b>Live view</b><br/>Foxglove, MCAP"]
         dev["<b>IKA RCT digital</b><br/>labsim in the demo"]
     end
 
-    platform -. "workflows" .-> runner
+    platform -. "workflows" .-> prefect
+    prefect --> runner
     runner --> hist
-    runner -- "SiLA 2 over TLS" --> gw
-    other -- "reads only" --> gw
-    gw --> viz
-    gw -- "NAMUR over TCP" --> dev
+    runner -- "SiLA 2 over TLS" --> sila
+    other -- "reads only" --> sila
+    sila --> core
+    native -.-> core
+    core --> viz
+    core -- "NAMUR over TCP" --> dev
 
     classDef container fill:#438dd5,stroke:#3c7fc0,color:#fff
     classDef external fill:#8a8a8a,stroke:#6b6b6b,color:#fff
-    class runner,hist,gw,viz container
+    classDef described fill:none,stroke:#888,stroke-dasharray:6 4
+    class prefect,runner,hist,sila,core,viz container
     class platform,other,dev external
+    class native described
     style orch fill:none,stroke:#888,stroke-dasharray:6 4
     style cell fill:none,stroke:#888,stroke-dasharray:6 4
+    style servers fill:none,stroke:#888
 ```
 
 Blue: built in the slice. Grey: outside it. Dotted: described, not built.
+The cell core holds what the devices cannot do for themselves and uses no protocol; SiLA 2 is one of the gateway's servers, and every server takes the same cell lease.
 
 A run on a cell, with a fault on a critical action, a second client, and a runner that dies:
 
@@ -74,16 +87,16 @@ sequenceDiagram
 
     R->>G: LockController.LockServer(lock id, timeout 30 s)
     G->>G: start run, open MCAP file
-    R->>G: Heating.SetTargetTemperature(80 °C) [lock id], critical
+    R->>G: IkaRctDigitalHeating.SetTargetTemperature(80 °C) [lock id], critical
     G-xP: OUT_SP_1 80 (connection drops)
     G-->>R: DeviceUnavailable
     R->>R: attempt 1 failed, deviation "retried", workflow flagged
     R->>G: retry after backoff [lock id]
     G->>P: reconnect, re-arm watchdog, read state back, OUT_SP_1 80
     G-->>R: OK
-    O->>G: Stirring.SetSpeed(1000)
+    O->>G: IkaRctDigitalStirring.SetSpeed(1000)
     G-->>O: rejected: cell is locked
-    O->>G: Heating.Get_CurrentTemperature
+    O->>G: IkaRctDigitalHeating.Get_CurrentTemperature
     G-->>O: temperature (reads stay open)
     loop hold, heartbeat every 10 s
         R->>G: CellRun.KeepAlive [lock id]
@@ -105,9 +118,8 @@ sequenceDiagram
 | [`crates/lab-transport`](https://github.com/daconjurer/lab/tree/main/crates/lab-transport) | Rust | Transports for drivers, one module each with one error type. First: line-based ASCII over TCP with timeouts, pacing and typed errors, as used by serial devices behind an RS-232-to-Ethernet converter; each device's line protocol is data. |
 | [`crates/lab-drivers`](https://github.com/daconjurer/lab/tree/main/crates/lab-drivers) | Rust | Device drivers, grouped by vendor with one module per driver: a protocol client with one method per command and no lab meaning, and the capability implementations built on it. Each driver uses its device's transport and sits behind its own Cargo feature, so a cell's binary carries only its drivers. First: IKA's RCT digital. |
 | [`crates/lab-capabilities`](https://github.com/daconjurer/lab/tree/main/crates/lab-capabilities) | Rust | Composable capability traits (`Heating`, `Stirring`, `CommsWatchdog`) with units, limits and a conformance suite per trait. A device implements the traits it supports. |
-| [`crates/sila2-rs`](https://github.com/daconjurer/lab/tree/main/crates/sila2-rs) | Rust | A SiLA 2 server library on tonic, including metadata and the standard `LockController`. |
-| [`crates/gateway`](https://github.com/daconjurer/lab/tree/main/crates/gateway) | Rust | The SiLA 2 server for one lab cell: one actor per device, one feature per capability, cell runs through `LockController`, a safe state when a lock expires, a live Foxglove view and one MCAP file per run. |
-| [`runner/`](https://github.com/daconjurer/lab/tree/main/runner) | Python | `labrun`: runs a workflow of recipes and actions against a cell with the official `sila2` client, with retries, critical actions, deviations and a run history in SQLite. |
+| [`crates/lab-gateway`](https://github.com/daconjurer/lab/tree/main/crates/lab-gateway) | Rust | The gateway for one lab cell. Its core owns one actor per device, the cell lease, runs and the safe state when a lease expires, a live Foxglove view and one MCAP file per run, and uses no protocol. Around it, one server per protocol: first SiLA 2 on [`sila_rust`](https://gitlab.com/SiLA2/sila_rust), one SiLA 2 server per device with a feature per capability of its device type, and `LockController` taking the cell lease. |
+| [`runner/`](https://github.com/daconjurer/lab/tree/main/runner) | Python | `labrun`: runs a workflow of recipes and actions against a cell with the official `sila2` client, with retries, critical actions, deviations and a run history in SQLite. Workflows run on a self-hosted Prefect server: a recipe is a subflow and a step a task. |
 
 ## Status
 
@@ -144,12 +156,12 @@ Planned: each one will be a documented command and a test in CI.
 
 Short records of the decisions behind the design will live in [`docs/adr/`](https://github.com/daconjurer/lab/tree/main/docs/adr) (not written yet):
 
-- Why SiLA 2, and the gateway as the SiLA server for devices without one
+- Why SiLA 2, what it adds over a bespoke API, and one SiLA 2 server per device in front of a protocol-neutral cell
 - Composable capabilities: transport, protocol client and capability traits, with conformance suites
 - Why MCAP and Foxglove
-- Cell runs and safe state: `LockController` as a lease, and what happens when its holder disappears
+- Cell runs and safe state: the cell lease in the gateway's core, `LockController` as SiLA 2's way to take it, and what happens when its holder disappears
 - Workflows and critical actions: resend versus retry, deviations, and when a workflow needs a scientist
 - Onboarding a new lab partner
-- Securing the link to a partner lab: outbound connections from the lab, mutual TLS, secrets, and what data leaves the lab
+- Securing the link to a partner lab: outbound connections from the lab, mutual TLS, secrets, what data leaves the lab, and keeping the plaintext device link off shared networks
 
 How a platform service builds on this will be described in [`docs/integration/platform.md`](https://github.com/daconjurer/lab/blob/main/docs/integration/platform.md), and how LIMS and ELN apps fit in will be described in [`docs/integration/lims-eln.md`](https://github.com/daconjurer/lab/blob/main/docs/integration/lims-eln.md).
