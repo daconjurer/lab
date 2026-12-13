@@ -37,7 +37,7 @@ flowchart LR
     other["<b>Any SiLA 2 client</b>"]
 
     subgraph orch["Orchestration"]
-        prefect["<b>Prefect</b><br/>self-hosted, flows"]
+        prefect["<b>Prefect</b><br/>or any workflow orchestrator"]
         runner["<b>Recipe runner</b><br/>Python, cell API client"]
         hist[("<b>Run history</b><br/>SQLite")]
     end
