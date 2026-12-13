@@ -5,14 +5,22 @@
 //! `lab_device_specs::ika::rct_digital`, which the simulated device reads too; it cites the manual and states how the
 //! client reads what the manual leaves open (it parses only the first token of a reply, and does not wait for replies
 //! to writes).
+//!
+//! [`RctDigitalClient`] maps the commands one to one with plain numbers; [`RctDigital`] implements the lab
+//! capabilities on it ([`Heating`], [`Stirring`], [`CommsWatchdog`]), and is the one place where those numbers become
+//! quantities, with limits derived from the spec's ranges.
 
 use std::fmt;
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
+use lab_capabilities::{CapabilityError, CommsWatchdog, Heating, Stirring};
 use lab_clock::Clock;
-use lab_device_specs::ika::rct_digital::{Command, FORMAT, Kind};
+use lab_device_specs::ika::rct_digital::{
+    Command, FORMAT, Kind, SPEED_SETPOINT, TEMPERATURE_SETPOINT, WATCHDOG,
+};
 use lab_device_specs::line::{InvalidCommand, MalformedReply, OutOfRange};
+use lab_quantities::{InvalidQuantity, Limits, RotationalSpeed, Temperature, Time};
 use lab_transport::TransportError;
 use lab_transport::line::LineTransport;
 use tokio::net::ToSocketAddrs;
@@ -117,6 +125,12 @@ impl RctDigitalClient {
         self.send(Kind::StopStirring, None).await
     }
 
+    /// Sets operating mode A (`SET_MODE_A`): after a power cut the device keeps its settings and comes back with
+    /// heating and stirring off, rather than restarting them as mode B does.
+    pub async fn set_mode_a(&mut self) -> Result<(), RctDigitalError> {
+        self.send(Kind::SetModeA, None).await
+    }
+
     /// Starts the watchdog in mode 1 with a time within the spec's `WATCHDOG` (`OUT_WD1@<secs>`): if no `OUT_WD1@m`
     /// follows within that time, the device switches heating and stirring off and shows Er02.
     /// Checks that the device echoes the time back; re-sending it in time is the caller's job.
@@ -184,3 +198,283 @@ impl fmt::Display for RctDigitalError {
 }
 
 impl std::error::Error for RctDigitalError {}
+
+/// Which temperature [`Heating::temperature`] reads, and so which one the device regulates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemperatureSensor {
+    /// The external sensor in the medium, a PT 1000 or an ETS-D5/D6 (`IN_PV_1`): plugged in, the device regulates the
+    /// medium.
+    Medium,
+    /// The hotplate's own sensor (`IN_PV_2`), when no external sensor is plugged in.
+    Plate,
+}
+
+/// The RCT digital as lab capabilities: [`Heating`], [`Stirring`] and [`CommsWatchdog`] over one connected
+/// [`RctDigitalClient`].
+///
+/// It neither connects nor reconnects: whoever owns the device builds a new one on every connection, after what the
+/// capabilities do not cover, such as [`RctDigitalClient::set_mode_a`].
+/// Setting a target sends the setpoint, then the start command; if the second fails, the call fails with
+/// [`CapabilityError::Unavailable`] and the setpoint may have changed.
+/// Stopping keeps the setpoint on the device.
+#[derive(Debug)]
+pub struct RctDigital {
+    /// The connection to the device.
+    client: RctDigitalClient,
+    /// Which temperature [`Heating::temperature`] reads.
+    sensor: TemperatureSensor,
+}
+
+impl RctDigital {
+    /// The capabilities of the device behind `client`; `sensor` says whether an external sensor is plugged in, which
+    /// NAMUR cannot tell, so it comes from the cell's configuration.
+    pub fn new(client: RctDigitalClient, sensor: TemperatureSensor) -> Self {
+        Self { client, sensor }
+    }
+}
+
+/// The targets [`Heating`] accepts: the spec's `TEMPERATURE_SETPOINT` in whole °C, from standard ambient up, since the
+/// device cannot cool.
+fn temperature_limits() -> Limits<Temperature> {
+    let celsius = |value: u16| {
+        Temperature::from_celsius(f64::from(value)).expect("the spec's setpoints are temperatures")
+    };
+    let lowest = celsius(*TEMPERATURE_SETPOINT.start());
+    Limits {
+        min: if lowest < Temperature::STANDARD_AMBIENT {
+            Temperature::STANDARD_AMBIENT
+        } else {
+            lowest
+        },
+        max: celsius(*TEMPERATURE_SETPOINT.end()),
+        step: Some(celsius(1)),
+    }
+}
+
+/// The speeds [`Stirring`] accepts: the spec's `SPEED_SETPOINT`, in whole rpm.
+fn speed_limits() -> Limits<RotationalSpeed> {
+    let rpm = |value: u16| {
+        RotationalSpeed::from_rpm(f64::from(value)).expect("the spec's speeds are speeds")
+    };
+    Limits {
+        min: rpm(*SPEED_SETPOINT.start()),
+        max: rpm(*SPEED_SETPOINT.end()),
+        step: Some(rpm(1)),
+    }
+}
+
+/// The timeouts [`CommsWatchdog`] accepts: the spec's `WATCHDOG`, in seconds; a fractional timeout is rounded down, so
+/// it has no step.
+fn timeout_limits() -> Limits<Time> {
+    let seconds =
+        |value: u16| Time::from_seconds(f64::from(value)).expect("the spec's times are times");
+    Limits {
+        min: seconds(*WATCHDOG.start()),
+        max: seconds(*WATCHDOG.end()),
+        step: None,
+    }
+}
+
+/// A value its limits accepted, in whole device units: on a step of one within a `u16` range, so rounding only takes
+/// away conversion noise, and the cast cannot overflow.
+fn whole(value: f64) -> u16 {
+    value.round() as u16
+}
+
+/// A reading from the device as a quantity; a number the quantity refuses, such as a speed below zero, is the device
+/// saying something impossible.
+fn reading<Q>(
+    value: f64,
+    quantity: fn(f64) -> Result<Q, InvalidQuantity>,
+) -> Result<Q, CapabilityError> {
+    quantity(value).map_err(|e| CapabilityError::Device(format!("an impossible reading: {e}")))
+}
+
+impl From<RctDigitalError> for CapabilityError {
+    /// A broken or timed-out connection is [`Unavailable`](Self::Unavailable): the transport is poisoned, and a new
+    /// connection is the owner's to make.
+    /// A reply that makes no sense is [`Device`](Self::Device), and so is an argument the spec refuses, which the
+    /// limits should have caught first: a bug between the limits and the spec, not the caller's mistake.
+    fn from(error: RctDigitalError) -> Self {
+        match error {
+            RctDigitalError::Transport(
+                TransportError::Timeout | TransportError::Disconnected(_),
+            ) => Self::Unavailable(error.to_string()),
+            RctDigitalError::Transport(TransportError::Malformed(_))
+            | RctDigitalError::Malformed(_)
+            | RctDigitalError::OutOfRange { .. } => Self::Device(error.to_string()),
+        }
+    }
+}
+
+impl Heating for RctDigital {
+    fn temperature_limits(&self) -> Limits<Temperature> {
+        temperature_limits()
+    }
+
+    async fn set_target_temperature(&mut self, target: Temperature) -> Result<(), CapabilityError> {
+        let target = temperature_limits().check(target)?;
+        self.client
+            .set_temperature_setpoint(whole(target.as_celsius()))
+            .await?;
+        Ok(self.client.start_heating().await?)
+    }
+
+    async fn stop_heating(&mut self) -> Result<(), CapabilityError> {
+        Ok(self.client.stop_heating().await?)
+    }
+
+    async fn target_temperature(&mut self) -> Result<Temperature, CapabilityError> {
+        reading(
+            self.client.temperature_setpoint().await?,
+            Temperature::from_celsius,
+        )
+    }
+
+    async fn temperature(&mut self) -> Result<Temperature, CapabilityError> {
+        let celsius = match self.sensor {
+            TemperatureSensor::Medium => self.client.medium_temperature().await?,
+            TemperatureSensor::Plate => self.client.plate_temperature().await?,
+        };
+        reading(celsius, Temperature::from_celsius)
+    }
+}
+
+impl Stirring for RctDigital {
+    fn speed_limits(&self) -> Limits<RotationalSpeed> {
+        speed_limits()
+    }
+
+    async fn set_target_speed(&mut self, target: RotationalSpeed) -> Result<(), CapabilityError> {
+        let target = speed_limits().check(target)?;
+        self.client
+            .set_speed_setpoint(whole(target.as_rpm()))
+            .await?;
+        Ok(self.client.start_stirring().await?)
+    }
+
+    async fn stop_stirring(&mut self) -> Result<(), CapabilityError> {
+        Ok(self.client.stop_stirring().await?)
+    }
+
+    async fn target_speed(&mut self) -> Result<RotationalSpeed, CapabilityError> {
+        reading(
+            self.client.speed_setpoint().await?,
+            RotationalSpeed::from_rpm,
+        )
+    }
+
+    async fn speed(&mut self) -> Result<RotationalSpeed, CapabilityError> {
+        reading(self.client.speed().await?, RotationalSpeed::from_rpm)
+    }
+}
+
+impl CommsWatchdog for RctDigital {
+    fn timeout_limits(&self) -> Limits<Time> {
+        timeout_limits()
+    }
+
+    /// Rounds a fractional timeout down to whole seconds, since a shorter timeout is only ever safer.
+    async fn arm(&mut self, timeout: Time) -> Result<(), CapabilityError> {
+        let timeout = timeout_limits().check(timeout)?;
+        // Seconds are the quantity's base unit, so there is no conversion noise to floor across.
+        let seconds = timeout.as_seconds().floor() as u16;
+        Ok(self.client.arm_watchdog(seconds).await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use lab_quantities::LimitError;
+
+    use super::*;
+
+    fn celsius(value: f64) -> Temperature {
+        Temperature::from_celsius(value).expect("a temperature")
+    }
+
+    #[test]
+    fn limits_come_from_the_spec_with_heating_from_standard_ambient() {
+        assert_eq!(
+            temperature_limits().to_string(),
+            "25 °C to 310 °C in steps of 1 °C"
+        );
+        assert_eq!(
+            speed_limits().to_string(),
+            "0 rpm to 1500 rpm in steps of 1 rpm"
+        );
+        assert_eq!(timeout_limits().to_string(), "20 s to 1500 s");
+    }
+
+    #[test]
+    fn whole_values_reach_the_wire_and_fractional_ones_do_not() {
+        let limits = temperature_limits();
+        for degrees in [25.0, 80.0, 168.0, 310.0] {
+            let target = limits
+                .check(celsius(degrees))
+                .expect("a whole degree is accepted");
+            assert_eq!(f64::from(whole(target.as_celsius())), degrees);
+        }
+        assert!(matches!(
+            limits.check(celsius(80.5)),
+            Err(LimitError::OffStep(_))
+        ));
+        assert!(matches!(
+            CapabilityError::from(limits.check(celsius(80.5)).expect_err("off the step")),
+            CapabilityError::Resolution(_)
+        ));
+        assert!(matches!(
+            CapabilityError::from(limits.check(celsius(24.0)).expect_err("below the room")),
+            CapabilityError::OutOfRange(_)
+        ));
+    }
+
+    #[test]
+    fn impossible_readings_are_device_errors() {
+        assert_eq!(
+            reading(80.0, Temperature::from_celsius).expect("a temperature"),
+            celsius(80.0)
+        );
+        let error = reading(-5.0, RotationalSpeed::from_rpm).expect_err("a negative speed");
+        assert!(
+            matches!(&error, CapabilityError::Device(why) if why == "an impossible reading: -5 rpm is not a valid rotational speed"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn errors_map_to_what_the_caller_can_do_about_them() {
+        let unavailable = [
+            RctDigitalError::Transport(TransportError::Timeout),
+            RctDigitalError::Transport(TransportError::Disconnected(io::ErrorKind::BrokenPipe)),
+        ];
+        for error in unavailable {
+            assert!(
+                matches!(
+                    CapabilityError::from(error.clone()),
+                    CapabilityError::Unavailable(_)
+                ),
+                "{error:?}"
+            );
+        }
+        let device = [
+            RctDigitalError::Transport(TransportError::Malformed("not ASCII".into())),
+            RctDigitalError::Malformed("IN_PV_1 replied \"x\"".into()),
+            RctDigitalError::OutOfRange {
+                value: 311,
+                range: TEMPERATURE_SETPOINT,
+            },
+        ];
+        for error in device {
+            assert!(
+                matches!(
+                    CapabilityError::from(error.clone()),
+                    CapabilityError::Device(_)
+                ),
+                "{error:?}"
+            );
+        }
+    }
+}

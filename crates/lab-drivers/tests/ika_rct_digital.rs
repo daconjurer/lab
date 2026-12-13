@@ -89,6 +89,7 @@ async fn every_command_has_its_wire_bytes_and_reads_parse() {
         client.stop_heating().await?;
         client.start_stirring().await?;
         client.stop_stirring().await?;
+        client.set_mode_a().await?;
         client.arm_watchdog(60).await
     };
     writes.await.expect("every write is sent");
@@ -107,6 +108,7 @@ async fn every_command_has_its_wire_bytes_and_reads_parse() {
             "STOP_1 \r\n",
             "START_4 \r\n",
             "STOP_4 \r\n",
+            "SET_MODE_A \r\n",
             "OUT_WD1@60 \r\n",
         ]
     );
