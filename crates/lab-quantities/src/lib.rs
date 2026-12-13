@@ -140,9 +140,15 @@ impl Temperature {
     pub fn as_kelvin(&self) -> f64 {
         self.0.get::<thermodynamic_temperature::kelvin>()
     }
+
+    /// The temperature in degrees Fahrenheit.
+    pub fn as_fahrenheit(&self) -> f64 {
+        self.0.get::<thermodynamic_temperature::degree_fahrenheit>()
+    }
 }
 
 impl From<Duration> for Time {
+    /// The same span as a time; it cannot fail, since a [`Duration`] is always finite and never negative.
     fn from(duration: Duration) -> Self {
         Self(si::Time::new::<time::second>(duration.as_secs_f64()))
     }
@@ -247,6 +253,8 @@ mod tests {
         assert_eq!(shown(&Time::from_seconds(2.5).expect("a time")), "2.5 s");
         assert_eq!(format!("{:?}", celsius(80.0)), "Temperature(80 °C)");
         assert!((celsius(80.0).as_kelvin() - 353.15).abs() < 1e-9);
+        assert!((celsius(100.0).as_fahrenheit() - 212.0).abs() < 1e-9);
+        assert!((celsius(-40.0).as_fahrenheit() + 40.0).abs() < 1e-9);
     }
 
     #[test]
