@@ -27,6 +27,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Each driver sits behind its own Cargo feature, so a deployment builds only its own: check the crate builds with none.
       - run: cargo clippy -p lab-drivers --no-default-features --all-targets -- -D warnings
+      # Each server sits behind its own Cargo feature too, and with none the gateway's core must build without any protocol.
+      - run: cargo clippy -p lab-gateway --no-default-features --all-targets -- -D warnings
       - run: cargo test --workspace
 
   python:
