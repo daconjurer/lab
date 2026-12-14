@@ -4,6 +4,9 @@ import { defineConfig } from "astro/config";
 const readme = fileURLToPath(new URL("../README.md", import.meta.url));
 
 export default defineConfig({
+  // GitHub Pages serves the project under its repository name.
+  site: "https://daconjurer.github.io",
+  base: "/lab",
   markdown: {
     // Mermaid fences stay plain code blocks; the page script renders them.
     syntaxHighlight: { type: "shiki", excludeLangs: ["mermaid"] },

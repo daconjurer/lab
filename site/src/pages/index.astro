@@ -3,6 +3,8 @@
 import { Content, getHeadings } from "../../../README.md";
 
 const title = getHeadings()[0]?.text ?? "lab";
+// GitHub Pages serves the site under /lab, so local paths start from the base, with one trailing slash.
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
 ---
 
 <!doctype html>
@@ -11,7 +13,7 @@ const title = getHeadings()[0]?.text ?? "lab";
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title}</title>
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
     <script is:inline>
       // Before first paint: mark JS as on and restore a pinned theme.
       document.documentElement.dataset.js = "";
