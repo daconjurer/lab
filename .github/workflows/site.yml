@@ -1,0 +1,75 @@
+name: Site
+
+# Builds the site rendered from the README and checks its links and anchors on every pull request;
+# deploys it to GitHub Pages from main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  LYCHEE_VERSION: 0.24.2
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Installs the pnpm version pinned in site/package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: site/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: site/pnpm-lock.yaml
+      - name: Install lychee
+        working-directory: ${{ runner.temp }}
+        run: |
+          base=https://github.com/lycheeverse/lychee/releases/download/lychee-v$LYCHEE_VERSION
+          name=lychee-x86_64-unknown-linux-gnu
+          curl -sSfLO "$base/$name.tar.gz"
+          curl -sSfL "$base/$name.tar.gz.sha256" | sha256sum -c -
+          tar xzf "$name.tar.gz"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm build
+      # Pages serves the build under /lab, so check it laid out the same way, with links to the
+      # published site mapped onto the build; links to other sites are not fetched.
+      - run: |
+          mkdir -p "$RUNNER_TEMP/pages" && cp -R dist "$RUNNER_TEMP/pages/lab"
+          lychee --offline --include-fragments --no-progress \
+            --root-dir "$RUNNER_TEMP/pages" \
+            --remap "https://daconjurer.github.io/lab file://$RUNNER_TEMP/pages/lab" \
+            "$RUNNER_TEMP/pages/lab/index.html"
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site/dist
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    # The only job that writes: a Pages deployment needs these two, and nothing else does.
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
