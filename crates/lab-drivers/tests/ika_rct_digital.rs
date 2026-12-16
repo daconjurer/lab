@@ -1,6 +1,11 @@
 //! The RCT digital protocol client against a scripted device over TCP: every command's wire bytes, reply parsing and
 //! argument checks.
 
+#![allow(
+    clippy::expect_used,
+    reason = "test helpers outside #[test] functions panic on failure, as tests do"
+)]
+
 use std::net::SocketAddr;
 use std::time::Duration;
 

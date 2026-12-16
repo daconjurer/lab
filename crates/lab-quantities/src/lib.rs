@@ -74,14 +74,16 @@ fn write_value(f: &mut fmt::Formatter<'_>, value: f64, symbol: &str) -> fmt::Res
     write!(f, "{text} {symbol}")
 }
 
-/// Declares a quantity type over a `uom` quantity: its constructor and accessor in the lab's unit, its lowest valid
+/// Declares a quantity type over a `uom` quantity: its constructors and accessor in the lab's unit, its lowest valid
 /// value in that unit (`None` for any finite value), and how it shows.
+/// The whole-unit constructor takes a `u16`, which cannot fail because the lowest valid value is at most zero; the
+/// build fails for a quantity where it is not.
 macro_rules! quantity {
     (
         $(#[$doc:meta])*
         $name:ident($inner:ident), $what:literal,
         $(#[$ctor_doc:meta])*
-        $ctor:ident / $get:ident in $unit:path, $symbol:literal, lowest $lowest:expr
+        $ctor:ident, $whole:ident / $get:ident in $unit:path, $symbol:literal, lowest $lowest:expr
     ) => {
         $(#[$doc])*
         #[derive(Clone, Copy, PartialEq, PartialOrd)]
@@ -101,6 +103,20 @@ macro_rules! quantity {
                         unit: $symbol,
                     })
                 }
+            }
+
+            #[doc = concat!("A whole number of ", $symbol, ", which is always a valid ", $what, ".")]
+            pub fn $whole(value: u16) -> Self {
+                const {
+                    assert!(
+                        match $lowest {
+                            Some(lowest) => lowest <= 0.0,
+                            None => true,
+                        },
+                        concat!("a ", $what, " can be below its lowest valid value from a u16"),
+                    )
+                };
+                Self(si::$inner::new::<$unit>(f64::from(value)))
             }
 
             #[doc = concat!("The ", $what, " in ", $symbol, ".")]
@@ -135,21 +151,21 @@ quantity! {
     /// A temperature, absolute: what a thermometer reads.
     Temperature(ThermodynamicTemperature), "temperature",
     /// A temperature in degrees Celsius.
-    from_celsius / as_celsius in thermodynamic_temperature::degree_celsius, "°C", lowest Some(-273.15)
+    from_celsius, from_whole_celsius / as_celsius in thermodynamic_temperature::degree_celsius, "°C", lowest Some(-273.15)
 }
 
 quantity! {
     /// How fast something turns, as a stirrer; never negative, so a direction, where a device has one, is separate.
     RotationalSpeed(AngularVelocity), "rotational speed",
     /// A rotational speed in revolutions per minute.
-    from_rpm / as_rpm in angular_velocity::revolution_per_minute, "rpm", lowest Some(0.0)
+    from_rpm, from_whole_rpm / as_rpm in angular_velocity::revolution_per_minute, "rpm", lowest Some(0.0)
 }
 
 quantity! {
     /// A span of time, as a hold or a timeout; converts to and from [`Duration`], the clock's type.
     Time(Time), "time",
     /// A time in seconds.
-    from_seconds / as_seconds in time::second, "s", lowest Some(0.0)
+    from_seconds, from_whole_seconds / as_seconds in time::second, "s", lowest Some(0.0)
 }
 
 impl Temperature {

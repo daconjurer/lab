@@ -6,9 +6,10 @@
 //! client reads what the manual leaves open (it parses only the first token of a reply, and does not wait for replies
 //! to writes).
 //!
-//! [`RctDigitalClient`] maps the commands one to one with plain numbers; [`RctDigital`] implements the lab
-//! capabilities on it ([`Heating`], [`Stirring`], [`CommsWatchdog`]), and is the one place where those numbers become
-//! quantities, with limits derived from the spec's ranges.
+//! [`RctDigitalClient`] has one method per command, taking and returning bare values in the device's units
+//! (°C, rpm, seconds); [`RctDigital`] implements the lab capabilities on it ([`Heating`], [`Stirring`],
+//! [`CommsWatchdog`]), and is the one place where those values become quantities, with limits derived from the
+//! spec's ranges.
 
 use std::fmt;
 use std::ops::RangeInclusive;
@@ -233,12 +234,13 @@ impl RctDigital {
     }
 }
 
+// The limits are free functions, not only the trait methods, so the unit tests below can check them without a
+// connected device; the trait methods return them unchanged.
+
 /// The targets [`Heating`] accepts: the spec's `TEMPERATURE_SETPOINT` in whole °C, from standard ambient up, since the
 /// device cannot cool.
 fn temperature_limits() -> Limits<Temperature> {
-    let celsius = |value: u16| {
-        Temperature::from_celsius(f64::from(value)).expect("the spec's setpoints are temperatures")
-    };
+    let celsius = Temperature::from_whole_celsius;
     let lowest = celsius(*TEMPERATURE_SETPOINT.start());
     Limits {
         min: if lowest < Temperature::STANDARD_AMBIENT {
@@ -253,9 +255,7 @@ fn temperature_limits() -> Limits<Temperature> {
 
 /// The speeds [`Stirring`] accepts: the spec's `SPEED_SETPOINT`, in whole rpm.
 fn speed_limits() -> Limits<RotationalSpeed> {
-    let rpm = |value: u16| {
-        RotationalSpeed::from_rpm(f64::from(value)).expect("the spec's speeds are speeds")
-    };
+    let rpm = RotationalSpeed::from_whole_rpm;
     Limits {
         min: rpm(*SPEED_SETPOINT.start()),
         max: rpm(*SPEED_SETPOINT.end()),
@@ -266,8 +266,7 @@ fn speed_limits() -> Limits<RotationalSpeed> {
 /// The timeouts [`CommsWatchdog`] accepts: the spec's `WATCHDOG`, in seconds; a fractional timeout is rounded down, so
 /// it has no step.
 fn timeout_limits() -> Limits<Time> {
-    let seconds =
-        |value: u16| Time::from_seconds(f64::from(value)).expect("the spec's times are times");
+    let seconds = Time::from_whole_seconds;
     Limits {
         min: seconds(*WATCHDOG.start()),
         max: seconds(*WATCHDOG.end()),

@@ -27,6 +27,10 @@ use lab_quantities::{
 };
 
 #[cfg(any(test, feature = "conformance"))]
+#[allow(
+    clippy::expect_used,
+    reason = "a suite is a test, and panics on the first check that fails"
+)]
 pub mod conformance;
 
 /// Why a capability's command failed.

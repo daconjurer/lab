@@ -1,6 +1,11 @@
 //! The transport against the simulator's `echo` device over TCP, both on one virtual clock: framing, pacing and every
 //! fault kind.
 
+#![allow(
+    clippy::expect_used,
+    reason = "test helpers outside #[test] functions panic on failure, as tests do"
+)]
+
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::time::Duration;

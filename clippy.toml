@@ -11,3 +11,6 @@ disallowed-methods = [
   { path = "tokio::time::interval", reason = "take a lab_clock::Clock" },
   { path = "tokio::time::interval_at", reason = "take a lab_clock::Clock" },
 ]
+
+# Production code does not panic: `expect`, like `unwrap`, is denied outside tests (see the workspace lints).
+allow-expect-in-tests = true

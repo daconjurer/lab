@@ -1,6 +1,11 @@
 //! The capability conformance suites against `RctDigital` on the simulated RCT digital, on one virtual clock shared by
 //! the simulator and the driver.
 
+#![allow(
+    clippy::expect_used,
+    reason = "test helpers outside #[test] functions panic on failure, as tests do"
+)]
+
 use std::time::Duration;
 
 use lab_capabilities::conformance::{self, Harness};

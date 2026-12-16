@@ -1,5 +1,10 @@
 //! The simulated RCT digital over real TCP, from a `labsim.toml`, through the driver's line transport.
 
+#![allow(
+    clippy::expect_used,
+    reason = "test helpers outside #[test] functions panic on failure, as tests do"
+)]
+
 use std::time::Duration;
 
 use lab_clock::Clock;
