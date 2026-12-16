@@ -234,8 +234,8 @@ impl RctDigital {
     }
 }
 
-// The limits are free functions, not only the trait methods, so the unit tests below can check them without a
-// connected device; the trait methods return them unchanged.
+// The limits are free functions so the unit tests below can check them without a connected device; the driver
+// itself goes through the trait methods, which return them unchanged.
 
 /// The targets [`Heating`] accepts: the spec's `TEMPERATURE_SETPOINT` in whole °C, from standard ambient up, since the
 /// device cannot cool.
@@ -312,7 +312,7 @@ impl Heating for RctDigital {
     }
 
     async fn set_target_temperature(&mut self, target: Temperature) -> Result<(), CapabilityError> {
-        let target = temperature_limits().check(target)?;
+        let target = self.temperature_limits().check(target)?;
         self.client
             .set_temperature_setpoint(whole(target.as_celsius()))
             .await?;
@@ -345,7 +345,7 @@ impl Stirring for RctDigital {
     }
 
     async fn set_target_speed(&mut self, target: RotationalSpeed) -> Result<(), CapabilityError> {
-        let target = speed_limits().check(target)?;
+        let target = self.speed_limits().check(target)?;
         self.client
             .set_speed_setpoint(whole(target.as_rpm()))
             .await?;
@@ -375,7 +375,7 @@ impl CommsWatchdog for RctDigital {
 
     /// Rounds a fractional timeout down to whole seconds, since a shorter timeout is only ever safer.
     async fn arm(&mut self, timeout: Time) -> Result<(), CapabilityError> {
-        let timeout = timeout_limits().check(timeout)?;
+        let timeout = self.timeout_limits().check(timeout)?;
         // Seconds are the quantity's base unit, so there is no conversion noise to floor across.
         let seconds = timeout.as_seconds().floor() as u16;
         Ok(self.client.arm_watchdog(seconds).await?)
