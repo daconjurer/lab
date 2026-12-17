@@ -181,9 +181,12 @@ dependencies = [
 name = "lab-drivers"
 version = "0.0.0"
 dependencies = [
+ "lab-capabilities",
  "lab-clock",
  "lab-device-specs",
+ "lab-quantities",
  "lab-transport",
+ "labsim",
  "tokio",
 ]
 
@@ -222,6 +225,7 @@ dependencies = [
  "clap",
  "lab-clock",
  "lab-device-specs",
+ "lab-quantities",
  "lab-transport",
  "lab-transport-specs",
  "serde",

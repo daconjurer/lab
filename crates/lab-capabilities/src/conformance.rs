@@ -9,7 +9,7 @@
 //! on a device of its own.
 //! A suite panics, as a test does, on the first check that fails.
 //! Setpoints stay at the bottom and the middle of a device's limits, never at the top, in case a suite ever runs on
-//! real hardware.
+//! real hardware; the middle is on the limits' step, and half a step above it must be refused.
 
 use std::time::Duration;
 
@@ -29,21 +29,34 @@ pub trait Harness {
     fn watchdog_tripped(&mut self) -> impl Future<Output = bool>;
 }
 
-/// Checks a [`Heating`] implementation: targets within limits are set and read back, targets outside them are refused
-/// without reaching the device, stopping keeps the target, and a lost connection is [`CapabilityError::Unavailable`].
+/// The middle of `min..=max`, on whole numbers of `step` from `min` (of 1 without a step), in the quantity's unit.
+fn middle(min: f64, max: f64, step: Option<f64>) -> f64 {
+    let step = step.unwrap_or(1.0);
+    min + ((max - min) / 2.0 / step).round() * step
+}
+
+/// Checks a [`Heating`] implementation: the lowest target is not below standard ambient, targets within limits are
+/// set and read back, targets outside them or off their step are refused without reaching the device, stopping keeps
+/// the target, and a lost connection is [`CapabilityError::Unavailable`].
 pub async fn heating<D: Heating>(device: &mut D, harness: &mut impl Harness) {
     let limits = device.temperature_limits();
-    assert!(limits.min <= limits.max, "limits {limits:?} are empty");
+    assert!(limits.min <= limits.max, "limits {limits} are empty");
+    assert!(
+        limits.min >= Temperature::STANDARD_AMBIENT,
+        "limits {limits} start below standard ambient, {}, which a heater cannot hold",
+        Temperature::STANDARD_AMBIENT
+    );
 
     let celsius = Temperature::from_celsius;
     let (min, max) = (limits.min.as_celsius(), limits.max.as_celsius());
+    let step = limits.step.map(|step| step.as_celsius());
     let middle =
-        celsius(((min + max) / 2.0).round()).expect("the middle of the limits is a temperature");
+        celsius(middle(min, max, step)).expect("the middle of the limits is a temperature");
     for target in [limits.min, middle] {
         device
             .set_target_temperature(target)
             .await
-            .unwrap_or_else(|e| panic!("{target} is within {limits:?}, yet refused: {e}"));
+            .unwrap_or_else(|e| panic!("{target} is within {limits}, yet refused: {e}"));
         let read = device
             .target_temperature()
             .await
@@ -58,7 +71,22 @@ pub async fn heating<D: Heating>(device: &mut D, harness: &mut impl Harness) {
         let result = device.set_target_temperature(target).await;
         assert!(
             matches!(result, Err(CapabilityError::OutOfRange(_))),
-            "{target} is outside {limits:?}, yet got {result:?}"
+            "{target} is outside {limits}, yet got {result:?}"
+        );
+        let read = device
+            .target_temperature()
+            .await
+            .expect("the target reads back");
+        assert_eq!(read, middle, "the refused {target} reached the device");
+    }
+
+    if let Some(step) = step {
+        let target =
+            celsius(middle.as_celsius() + step / 2.0).expect("half a step up is a temperature");
+        let result = device.set_target_temperature(target).await;
+        assert!(
+            matches!(result, Err(CapabilityError::Resolution(_))),
+            "{target} is off the step of {limits}, yet got {result:?}"
         );
         let read = device
             .target_temperature()
@@ -83,20 +111,22 @@ pub async fn heating<D: Heating>(device: &mut D, harness: &mut impl Harness) {
     );
 }
 
-/// Checks a [`Stirring`] implementation: speeds within limits are set and read back, speeds outside them are refused
-/// without reaching the device, stopping keeps the target, and a lost connection is [`CapabilityError::Unavailable`].
+/// Checks a [`Stirring`] implementation: speeds within limits are set and read back, speeds outside them or off their
+/// step are refused without reaching the device, stopping keeps the target, and a lost connection is
+/// [`CapabilityError::Unavailable`].
 pub async fn stirring<D: Stirring>(device: &mut D, harness: &mut impl Harness) {
     let limits = device.speed_limits();
-    assert!(limits.min <= limits.max, "limits {limits:?} are empty");
+    assert!(limits.min <= limits.max, "limits {limits} are empty");
 
     let rpm = RotationalSpeed::from_rpm;
     let (min, max) = (limits.min.as_rpm(), limits.max.as_rpm());
-    let middle = rpm(((min + max) / 2.0).round()).expect("the middle of the limits is a speed");
+    let step = limits.step.map(|step| step.as_rpm());
+    let middle = rpm(middle(min, max, step)).expect("the middle of the limits is a speed");
     for target in [limits.min, middle] {
         device
             .set_target_speed(target)
             .await
-            .unwrap_or_else(|e| panic!("{target} is within {limits:?}, yet refused: {e}"));
+            .unwrap_or_else(|e| panic!("{target} is within {limits}, yet refused: {e}"));
         let read = device.target_speed().await.expect("the target reads back");
         assert_eq!(read, target, "set {target}, read back {read}");
     }
@@ -105,7 +135,18 @@ pub async fn stirring<D: Stirring>(device: &mut D, harness: &mut impl Harness) {
         let result = device.set_target_speed(target).await;
         assert!(
             matches!(result, Err(CapabilityError::OutOfRange(_))),
-            "{target} is outside {limits:?}, yet got {result:?}"
+            "{target} is outside {limits}, yet got {result:?}"
+        );
+        let read = device.target_speed().await.expect("the target reads back");
+        assert_eq!(read, middle, "the refused {target} reached the device");
+    }
+
+    if let Some(step) = step {
+        let target = rpm(middle.as_rpm() + step / 2.0).expect("half a step up is a speed");
+        let result = device.set_target_speed(target).await;
+        assert!(
+            matches!(result, Err(CapabilityError::Resolution(_))),
+            "{target} is off the step of {limits}, yet got {result:?}"
         );
         let read = device.target_speed().await.expect("the target reads back");
         assert_eq!(read, middle, "the refused {target} reached the device");
@@ -128,7 +169,7 @@ pub async fn stirring<D: Stirring>(device: &mut D, harness: &mut impl Harness) {
 /// from tripping, and silence past the timeout trips it.
 pub async fn watchdog<D: CommsWatchdog>(device: &mut D, harness: &mut impl Harness) {
     let limits = device.timeout_limits();
-    assert!(limits.min <= limits.max, "limits {limits:?} are empty");
+    assert!(limits.min <= limits.max, "limits {limits} are empty");
 
     let seconds = Time::from_seconds;
     let (min, max) = (limits.min.as_seconds(), limits.max.as_seconds());
@@ -139,7 +180,7 @@ pub async fn watchdog<D: CommsWatchdog>(device: &mut D, harness: &mut impl Harne
         let result = device.arm(timeout).await;
         assert!(
             matches!(result, Err(CapabilityError::OutOfRange(_))),
-            "{timeout} is outside {limits:?}, yet got {result:?}"
+            "{timeout} is outside {limits}, yet got {result:?}"
         );
     }
 
@@ -149,7 +190,7 @@ pub async fn watchdog<D: CommsWatchdog>(device: &mut D, harness: &mut impl Harne
         device
             .arm(limits.min)
             .await
-            .unwrap_or_else(|e| panic!("{} is within {limits:?}, yet refused: {e}", limits.min));
+            .unwrap_or_else(|e| panic!("{} is within {limits}, yet refused: {e}", limits.min));
         harness.stay_silent(in_time).await;
     }
     assert!(
@@ -185,6 +226,10 @@ mod tests {
         tripped: bool,
         /// A broken fake, to show the suites catch it: sends values without checking them.
         skips_limits: bool,
+        /// A broken fake, to show the suites catch it: checks the range but not the step.
+        skips_step: bool,
+        /// A broken fake, to show the heating suite catches it: a heater whose targets start at 0 °C.
+        heats_from_zero: bool,
         /// A broken fake, to show the suites catch it: a watchdog that never trips.
         watchdog_never_trips: bool,
     }
@@ -206,8 +251,9 @@ mod tests {
 
     fn temperature_limits() -> Limits<Temperature> {
         Limits {
-            min: celsius(0.0),
+            min: Temperature::STANDARD_AMBIENT,
             max: celsius(310.0),
+            step: Some(celsius(1.0)),
         }
     }
 
@@ -215,6 +261,7 @@ mod tests {
         Limits {
             min: rpm(0.0),
             max: rpm(1500.0),
+            step: Some(rpm(1.0)),
         }
     }
 
@@ -222,6 +269,7 @@ mod tests {
         Limits {
             min: seconds(20.0),
             max: seconds(1500.0),
+            step: None,
         }
     }
 
@@ -233,6 +281,8 @@ mod tests {
             armed: None,
             tripped: false,
             skips_limits: false,
+            skips_step: false,
+            heats_from_zero: false,
             watchdog_never_trips: false,
         }));
         (FakeDevice(Arc::clone(&state)), FakeHarness(state))
@@ -260,8 +310,15 @@ mod tests {
         }
 
         fn check<Q: Quantity>(&self, limits: Limits<Q>, value: Q) -> Result<Q, CapabilityError> {
-            if lock(&self.0).skips_limits {
+            let state = lock(&self.0);
+            if state.skips_limits {
                 Ok(value)
+            } else if state.skips_step {
+                Ok(Limits {
+                    step: None,
+                    ..limits
+                }
+                .check(value)?)
             } else {
                 Ok(limits.check(value)?)
             }
@@ -283,7 +340,14 @@ mod tests {
 
     impl Heating for FakeDevice {
         fn temperature_limits(&self) -> Limits<Temperature> {
-            temperature_limits()
+            if lock(&self.0).heats_from_zero {
+                Limits {
+                    min: celsius(0.0),
+                    ..temperature_limits()
+                }
+            } else {
+                temperature_limits()
+            }
         }
 
         async fn set_target_temperature(
@@ -370,7 +434,28 @@ mod tests {
             .expect("a temperature was refused");
         assert_eq!(typed.value, celsius(400.0));
         assert!(any.downcast::<RotationalSpeed>().is_none());
-        assert_eq!(error.to_string(), "400 °C is outside 0 °C to 310 °C");
+        assert_eq!(error.to_string(), "400 °C is outside 25 °C to 310 °C");
+    }
+
+    #[test]
+    fn an_off_step_error_reads_back_as_its_quantity() {
+        let error = CapabilityError::from(
+            temperature_limits()
+                .check(celsius(80.5))
+                .expect_err("80.5 °C is off the 1 °C step"),
+        );
+        let CapabilityError::Resolution(any) = &error else {
+            panic!("expected Resolution, got {error:?}");
+        };
+        let typed = any
+            .downcast::<Temperature>()
+            .expect("a temperature was refused");
+        assert_eq!(typed.value, celsius(80.5));
+        assert!(any.downcast::<RotationalSpeed>().is_none());
+        assert_eq!(
+            error.to_string(),
+            "80.5 °C is not a whole number of 1 °C steps from 25 °C"
+        );
     }
 
     #[test]
@@ -405,6 +490,30 @@ mod tests {
         let (mut device, mut harness) = fake();
         lock(&device.0).skips_limits = true;
         now(watchdog(&mut device, &mut harness));
+    }
+
+    #[test]
+    #[should_panic(expected = "is off the step")]
+    fn the_heating_suite_catches_a_device_that_skips_its_step() {
+        let (mut device, mut harness) = fake();
+        lock(&device.0).skips_step = true;
+        now(heating(&mut device, &mut harness));
+    }
+
+    #[test]
+    #[should_panic(expected = "is off the step")]
+    fn the_stirring_suite_catches_a_device_that_skips_its_step() {
+        let (mut device, mut harness) = fake();
+        lock(&device.0).skips_step = true;
+        now(stirring(&mut device, &mut harness));
+    }
+
+    #[test]
+    #[should_panic(expected = "start below standard ambient")]
+    fn the_heating_suite_catches_a_heater_whose_targets_start_below_the_room() {
+        let (mut device, mut harness) = fake();
+        lock(&device.0).heats_from_zero = true;
+        now(heating(&mut device, &mut harness));
     }
 
     #[test]

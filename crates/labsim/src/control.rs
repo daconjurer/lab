@@ -2,6 +2,8 @@
 //!
 //! - `fault <device> <kind> [once|for <secs>]`, kind one of `drop`, `garbage`, `slow <secs>`, `no_reply`, `offline`; replies `ok`.
 //! - `actions <device>`: replies `ok <n>`, then the device's n logged commands, one per line.
+//! - `state <device>`: replies `ok <n>`, then n lines `<name> <value>`, what the device shows now that its protocol may
+//!   not report (for the RCT digital, whether heating and stirring are on and Er02 is showing).
 //! - `time`: replies `ok 1`, then the time on the run's clock, in seconds since its start with millisecond precision,
 //!   so a client outside the process can see virtual time pass.
 //!
@@ -38,7 +40,8 @@ const FORMAT: LineFormat = LineFormat {
 };
 
 /// The reply to a line that is not a command.
-const USAGE: &str = "expected: fault <device> <kind> [once|for <secs>], actions <device> or time";
+const USAGE: &str =
+    "expected: fault <device> <kind> [once|for <secs>], actions <device>, state <device> or time";
 
 /// One control command, parsed from its line.
 #[derive(Debug, PartialEq)]
@@ -47,6 +50,8 @@ enum ControlCommand {
     Fault { device: String, fault: Fault },
     /// Read a device's action log.
     Actions { device: String },
+    /// Read what a device shows now.
+    State { device: String },
     /// Read the time on the run's clock.
     Time,
 }
@@ -103,6 +108,14 @@ fn run(sim: &SimControl, command: ControlCommand) -> Result<String, String> {
             }
             Ok(reply)
         }
+        ControlCommand::State { device } => {
+            let state = sim.state(&device)?;
+            let mut reply = format!("ok {}", state.len());
+            for (name, value) in state {
+                reply.push_str(&format!("\n{name} {value}"));
+            }
+            Ok(reply)
+        }
         ControlCommand::Time => Ok(format!("ok 1\n{}", seconds(sim.now()))),
     }
 }
@@ -123,6 +136,9 @@ impl FromStr for ControlCommand {
                 fault: parse_fault(rest)?,
             }),
             ["actions", device] => Ok(Self::Actions {
+                device: (*device).into(),
+            }),
+            ["state", device] => Ok(Self::State {
                 device: (*device).into(),
             }),
             ["time"] => Ok(Self::Time),
@@ -226,8 +242,23 @@ mod tests {
                 device: "rct-1".into()
             })
         );
+        assert_eq!(
+            "state rct-1".parse(),
+            Ok(ControlCommand::State {
+                device: "rct-1".into()
+            })
+        );
         assert_eq!(" time ".parse(), Ok(ControlCommand::Time));
-        for line in ["", "help", "actions", "actions a b", "fault", "time now"] {
+        for line in [
+            "",
+            "help",
+            "actions",
+            "actions a b",
+            "state",
+            "state a b",
+            "fault",
+            "time now",
+        ] {
             assert_eq!(
                 line.parse::<ControlCommand>(),
                 Err(USAGE.into()),

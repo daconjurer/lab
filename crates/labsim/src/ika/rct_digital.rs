@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use lab_clock::ClockTime;
 use lab_device_specs::ika::rct_digital::{Command, FORMAT, Kind};
+use lab_quantities::Temperature;
 use lab_transport::line::LineCodec;
 
 use crate::SimDevice;
@@ -41,11 +42,12 @@ pub struct Physics {
 }
 
 impl Default for Physics {
-    /// 22 °C room, a plate with a 60 s time constant, a litre of water with 300 s, and a stirrer that reaches
+    /// A room at standard ambient temperature (25 °C, `Temperature::STANDARD_AMBIENT`, the lowest target a heater
+    /// takes), a plate with a 60 s time constant, a litre of water with 300 s, and a stirrer that reaches
     /// 1500 rpm in 6 s.
     fn default() -> Self {
         Self {
-            ambient: 22.0,
+            ambient: Temperature::STANDARD_AMBIENT.as_celsius(),
             plate_tau: Duration::from_secs(60),
             medium_tau: Duration::from_secs(300),
             stir_ramp: 250.0,
@@ -176,6 +178,20 @@ impl SimDevice for RctDigitalSim {
         self.advance(now);
     }
 
+    /// Whether heating and stirring are on and Er02 is showing, which NAMUR cannot read, then the temperatures and the
+    /// speed.
+    fn state(&self) -> Vec<(&'static str, String)> {
+        let on = |flag: bool| if flag { "on" } else { "off" }.to_owned();
+        vec![
+            ("heating", on(self.heating)),
+            ("stirring", on(self.stirring)),
+            ("er02", on(self.er02)),
+            ("plate", format!("{:.2}", self.plate)),
+            ("medium", format!("{:.2}", self.medium)),
+            ("speed", format!("{:.0}", self.speed)),
+        ]
+    }
+
     /// Applies one command at the time of the last [`step`](SimDevice::step); a line the spec does not accept is
     /// ignored, as the device ignores what it cannot parse.
     /// A command's argument is always there when its kind takes one, since the spec parsed it.
@@ -212,6 +228,8 @@ impl SimDevice for RctDigitalSim {
                 self.stirring = false;
                 None
             }
+            // The model has no power cut, so the operating mode changes nothing it shows.
+            Kind::SetModeA => None,
             Kind::ArmWatchdog => {
                 let secs = command.arg()?;
                 self.watchdog_deadline = Some(self.time + Duration::from_secs(secs.into()));
@@ -250,8 +268,8 @@ mod tests {
         let mut sim = RctDigitalSim::default();
         let replies = [
             ("IN_NAME", Some("RCT digital")),
-            ("IN_PV_1", Some("22.0 1")),
-            ("IN_PV_2", Some("22.0 2")),
+            ("IN_PV_1", Some("25.0 1")),
+            ("IN_PV_2", Some("25.0 2")),
             ("IN_PV_4", Some("0 4")),
             ("IN_SP_1", Some("0.0 1")),
             ("IN_SP_4", Some("0 4")),
@@ -264,6 +282,7 @@ mod tests {
             ("START_4", None),
             ("STOP_4", None),
             ("OUT_WD1@60", Some("60")),
+            ("SET_MODE_A", None),
         ];
         for (line, reply) in replies {
             assert_eq!(send(&mut sim, 0.0, line).as_deref(), reply, "{line}");
@@ -309,7 +328,7 @@ mod tests {
         send(&mut sim, 0.0, "START_1");
         sim.step(at(60.0));
         assert!(sim.medium < sim.plate, "the medium lags the plate");
-        // Five time constants: within 58 K * e^-5, about 0.39 K.
+        // Five time constants: within 55 K * e^-5, about 0.37 K.
         sim.step(at(300.0));
         assert_close(sim.plate, 80.0, 0.5);
         assert!(sim.medium < sim.plate, "the medium still lags the plate");
@@ -317,9 +336,9 @@ mod tests {
         sim.step(at(600.0));
         let medium = sim.medium;
         sim.step(at(900.0));
-        assert_close(sim.plate, 22.0, 0.01);
+        assert_close(sim.plate, 25.0, 0.01);
         assert!(sim.medium < medium, "the medium cools after the plate");
-        assert!(sim.medium > 22.0, "the medium cools slower than the plate");
+        assert!(sim.medium > 25.0, "the medium cools slower than the plate");
     }
 
     #[test]
@@ -328,7 +347,7 @@ mod tests {
         send(&mut sim, 0.0, "OUT_SP_1 10");
         send(&mut sim, 0.0, "START_1");
         sim.step(at(600.0));
-        assert_close(sim.plate, 22.0, 1e-9);
+        assert_close(sim.plate, 25.0, 1e-9);
     }
 
     #[test]
@@ -368,6 +387,25 @@ mod tests {
         assert!(!sim.heating && !sim.stirring && sim.er02);
         assert_eq!(sim.watchdog_deadline, None);
         assert_close(sim.speed, 0.0, 1e-9);
+    }
+
+    #[test]
+    fn state_shows_a_trip_once_stepped_past_the_deadline() {
+        let mut sim = running(Some(20));
+        let value = |sim: &RctDigitalSim, name| {
+            sim.state()
+                .into_iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, value)| value)
+                .expect("the state has the value")
+        };
+        assert_eq!(value(&sim, "er02"), "off");
+        assert_eq!(value(&sim, "heating"), "on");
+        // No command after the deadline: stepping alone trips it, as the control port's `state` does.
+        sim.step(at(21.0));
+        assert_eq!(value(&sim, "er02"), "on");
+        assert_eq!(value(&sim, "heating"), "off");
+        assert_eq!(value(&sim, "stirring"), "off");
     }
 
     #[test]
@@ -423,7 +461,7 @@ mod tests {
         assert_close(tripped.medium, stopped.medium, 1e-9);
         assert_close(tripped.speed, stopped.speed, 1e-9);
         assert!(
-            tripped.plate > 22.5,
+            tripped.plate > 25.5,
             "still cooling, so the comparison is not trivial"
         );
     }
@@ -442,7 +480,7 @@ mod tests {
         sim.step(at(2.4));
         assert_close(sim.speed, 240.0, 1e-9);
         sim.step(at(300.0));
-        // Half a time constant: 58 K * (1 - e^-0.5), about 22.8 K up.
-        assert_close(sim.plate, 22.0 + 58.0 * (1.0 - (-0.5f64).exp()), 1e-9);
+        // Half a time constant: 55 K * (1 - e^-0.5), about 21.6 K up.
+        assert_close(sim.plate, 25.0 + 55.0 * (1.0 - (-0.5f64).exp()), 1e-9);
     }
 }

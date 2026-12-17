@@ -28,8 +28,19 @@ use uom::si::{angular_velocity, thermodynamic_temperature, time};
 
 /// What every quantity type is: a value that compares, shows with its unit, and is cheap to copy and share.
 ///
-/// [`Limits`] and [`OutOfRange`] are generic over it, so a new quantity needs nothing else changed.
-pub trait Quantity: Copy + PartialOrd + fmt::Debug + fmt::Display + Send + Sync + 'static {}
+/// [`Limits`] and its errors are generic over it, so a new quantity needs nothing else changed.
+/// Only this crate's types implement it.
+pub trait Quantity:
+    Copy + PartialOrd + fmt::Debug + fmt::Display + Send + Sync + 'static + sealed::InLabUnit
+{
+}
+
+mod sealed {
+    /// The value in the unit the quantity shows in (°C, rpm, s): what [`Limits`](super::Limits) counts steps in.
+    pub trait InLabUnit {
+        fn in_lab_unit(&self) -> f64;
+    }
+}
 
 /// A number that is not a value of the quantity, such as a negative volume or NaN.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -63,14 +74,16 @@ fn write_value(f: &mut fmt::Formatter<'_>, value: f64, symbol: &str) -> fmt::Res
     write!(f, "{text} {symbol}")
 }
 
-/// Declares a quantity type over a `uom` quantity: its constructor and accessor in the lab's unit, its lowest valid
+/// Declares a quantity type over a `uom` quantity: its constructors and accessor in the lab's unit, its lowest valid
 /// value in that unit (`None` for any finite value), and how it shows.
+/// The whole-unit constructor takes a `u16`, which cannot fail because the lowest valid value is at most zero; the
+/// build fails for a quantity where it is not.
 macro_rules! quantity {
     (
         $(#[$doc:meta])*
         $name:ident($inner:ident), $what:literal,
         $(#[$ctor_doc:meta])*
-        $ctor:ident / $get:ident in $unit:path, $symbol:literal, lowest $lowest:expr
+        $ctor:ident, $whole:ident / $get:ident in $unit:path, $symbol:literal, lowest $lowest:expr
     ) => {
         $(#[$doc])*
         #[derive(Clone, Copy, PartialEq, PartialOrd)]
@@ -92,6 +105,20 @@ macro_rules! quantity {
                 }
             }
 
+            #[doc = concat!("A whole number of ", $symbol, ", which is always a valid ", $what, ".")]
+            pub fn $whole(value: u16) -> Self {
+                const {
+                    assert!(
+                        match $lowest {
+                            Some(lowest) => lowest <= 0.0,
+                            None => true,
+                        },
+                        concat!("a ", $what, " can be below its lowest valid value from a u16"),
+                    )
+                };
+                Self(si::$inner::new::<$unit>(f64::from(value)))
+            }
+
             #[doc = concat!("The ", $what, " in ", $symbol, ".")]
             pub fn $get(&self) -> f64 {
                 self.0.get::<$unit>()
@@ -99,6 +126,12 @@ macro_rules! quantity {
         }
 
         impl Quantity for $name {}
+
+        impl sealed::InLabUnit for $name {
+            fn in_lab_unit(&self) -> f64 {
+                self.$get()
+            }
+        }
 
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -118,24 +151,33 @@ quantity! {
     /// A temperature, absolute: what a thermometer reads.
     Temperature(ThermodynamicTemperature), "temperature",
     /// A temperature in degrees Celsius.
-    from_celsius / as_celsius in thermodynamic_temperature::degree_celsius, "°C", lowest Some(-273.15)
+    from_celsius, from_whole_celsius / as_celsius in thermodynamic_temperature::degree_celsius, "°C", lowest Some(-273.15)
 }
 
 quantity! {
     /// How fast something turns, as a stirrer; never negative, so a direction, where a device has one, is separate.
     RotationalSpeed(AngularVelocity), "rotational speed",
     /// A rotational speed in revolutions per minute.
-    from_rpm / as_rpm in angular_velocity::revolution_per_minute, "rpm", lowest Some(0.0)
+    from_rpm, from_whole_rpm / as_rpm in angular_velocity::revolution_per_minute, "rpm", lowest Some(0.0)
 }
 
 quantity! {
     /// A span of time, as a hold or a timeout; converts to and from [`Duration`], the clock's type.
     Time(Time), "time",
     /// A time in seconds.
-    from_seconds / as_seconds in time::second, "s", lowest Some(0.0)
+    from_seconds, from_whole_seconds / as_seconds in time::second, "s", lowest Some(0.0)
 }
 
 impl Temperature {
+    /// Standard ambient temperature, 25 °C (298.15 K), as IUPAC defines it for standard ambient temperature and
+    /// pressure (SATP).
+    /// A device that can only heat cannot hold anything below the room, so a heater's lowest target is this.
+    pub const STANDARD_AMBIENT: Self = Self(si::ThermodynamicTemperature {
+        dimension: std::marker::PhantomData,
+        units: std::marker::PhantomData,
+        value: 298.15,
+    });
+
     /// The temperature in kelvins.
     pub fn as_kelvin(&self) -> f64 {
         self.0.get::<thermodynamic_temperature::kelvin>()
@@ -163,33 +205,82 @@ impl TryFrom<Time> for Duration {
     }
 }
 
-/// The values a device accepts, both ends included.
+/// The values a device accepts: `min` to `max`, both ends included, and, when it has one, only whole numbers of
+/// `step` from `min`.
+///
+/// A step is counted in the unit the quantity shows in, so a temperature's step of 1 °C is a step of 1 K; it is a
+/// `Q` until the crate has interval types (a temperature difference), and only its size in that unit matters.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Limits<Q> {
     /// The lowest value accepted.
     pub min: Q,
     /// The highest value accepted.
     pub max: Q,
+    /// The resolution a device sets values to, if it has one, as 1 °C for a device that takes whole degrees.
+    pub step: Option<Q>,
 }
 
+/// How far, as a fraction of the step count, a value may be from a whole number of steps and still be on one: values
+/// converted through SI base units carry noise in their last digits (80 °C reads back as 80.00000000000006).
+const STEP_TOLERANCE: f64 = 1e-9;
+
 impl<Q: Quantity> Limits<Q> {
-    /// Whether `value` is within the limits.
+    /// Whether `value` is within the limits, on a step if they have one.
     pub fn contains(&self, value: Q) -> bool {
-        self.min <= value && value <= self.max
+        self.check(value).is_ok()
     }
 
-    /// `value` if it is within the limits, otherwise [`OutOfRange`].
-    pub fn check(&self, value: Q) -> Result<Q, OutOfRange<Q>> {
-        if self.contains(value) {
-            Ok(value)
-        } else {
-            Err(OutOfRange {
+    /// `value` if the limits accept it; otherwise why not, [`OutOfRange`] before [`OffStep`].
+    pub fn check(&self, value: Q) -> Result<Q, LimitError<Q>> {
+        if !(self.min <= value && value <= self.max) {
+            return Err(LimitError::OutOfRange(OutOfRange {
                 value,
                 limits: *self,
-            })
+            }));
+        }
+        if let Some(step) = self.step {
+            let steps = (value.in_lab_unit() - self.min.in_lab_unit()) / step.in_lab_unit();
+            if (steps - steps.round()).abs() > STEP_TOLERANCE * steps.abs().max(1.0) {
+                return Err(LimitError::OffStep(OffStep {
+                    value,
+                    limits: *self,
+                    step,
+                }));
+            }
+        }
+        Ok(value)
+    }
+}
+
+impl<Q: Quantity> fmt::Display for Limits<Q> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} to {}", self.min, self.max)?;
+        match self.step {
+            Some(step) => write!(f, " in steps of {step}"),
+            None => Ok(()),
         }
     }
 }
+
+/// Why [`Limits`] refused a value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LimitError<Q> {
+    /// Below the lowest or above the highest value.
+    OutOfRange(OutOfRange<Q>),
+    /// Within the range, but not on a step.
+    OffStep(OffStep<Q>),
+}
+
+impl<Q: Quantity> fmt::Display for LimitError<Q> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OutOfRange(e) => e.fmt(f),
+            Self::OffStep(e) => e.fmt(f),
+        }
+    }
+}
+
+impl<Q: Quantity> std::error::Error for LimitError<Q> {}
 
 /// A value outside the [`Limits`] it was checked against.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -211,6 +302,30 @@ impl<Q: Quantity> fmt::Display for OutOfRange<Q> {
 }
 
 impl<Q: Quantity> std::error::Error for OutOfRange<Q> {}
+
+/// A value within its [`Limits`], but not a whole number of steps from the lowest value, as 80.5 °C for a device that
+/// takes whole degrees.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OffStep<Q> {
+    /// The value given.
+    pub value: Q,
+    /// The limits it was checked against.
+    pub limits: Limits<Q>,
+    /// The step it is not on.
+    pub step: Q,
+}
+
+impl<Q: Quantity> fmt::Display for OffStep<Q> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} is not a whole number of {} steps from {}",
+            self.value, self.step, self.limits.min
+        )
+    }
+}
+
+impl<Q: Quantity> std::error::Error for OffStep<Q> {}
 
 #[cfg(test)]
 mod tests {
@@ -265,15 +380,59 @@ mod tests {
     }
 
     #[test]
+    fn standard_ambient_is_25_celsius() {
+        assert!((Temperature::STANDARD_AMBIENT.as_kelvin() - 298.15).abs() < 1e-12);
+        assert_eq!(Temperature::STANDARD_AMBIENT.to_string(), "25 °C");
+    }
+
+    #[test]
     fn limits_check_both_ends_and_say_why_a_value_is_out() {
         let limits = Limits {
             min: celsius(0.0),
             max: celsius(310.0),
+            step: None,
         };
         assert_eq!(limits.check(celsius(310.0)), Ok(celsius(310.0)));
+        assert_eq!(limits.check(celsius(80.5)), Ok(celsius(80.5)));
         let error = limits
             .check(celsius(-1.0))
             .expect_err("-1 °C is below 0 °C");
+        assert!(matches!(error, LimitError::OutOfRange(_)));
         assert_eq!(error.to_string(), "-1 °C is outside 0 °C to 310 °C");
+        assert_eq!(limits.to_string(), "0 °C to 310 °C");
+    }
+
+    #[test]
+    fn a_step_counts_from_the_lowest_value_in_the_labs_unit() {
+        let limits = Limits {
+            min: Temperature::STANDARD_AMBIENT,
+            max: celsius(310.0),
+            step: Some(celsius(1.0)),
+        };
+        assert_eq!(limits.to_string(), "25 °C to 310 °C in steps of 1 °C");
+        // Every whole degree survives the round trip through kelvins.
+        for degrees in 25..=310 {
+            let value = celsius(f64::from(degrees));
+            assert_eq!(limits.check(value), Ok(value), "{value}");
+        }
+        let error = limits
+            .check(celsius(80.5))
+            .expect_err("80.5 °C is off the step");
+        assert!(matches!(error, LimitError::OffStep(_)));
+        assert_eq!(
+            error.to_string(),
+            "80.5 °C is not a whole number of 1 °C steps from 25 °C"
+        );
+        // Out of range wins over off the step.
+        let error = limits.check(celsius(24.5)).expect_err("24.5 °C is out");
+        assert!(matches!(error, LimitError::OutOfRange(_)));
+
+        let speeds = Limits {
+            min: RotationalSpeed::from_rpm(50.0).expect("a speed"),
+            max: RotationalSpeed::from_rpm(1500.0).expect("a speed"),
+            step: Some(RotationalSpeed::from_rpm(10.0).expect("a speed")),
+        };
+        assert!(speeds.contains(RotationalSpeed::from_rpm(60.0).expect("a speed")));
+        assert!(!speeds.contains(RotationalSpeed::from_rpm(55.0).expect("a speed")));
     }
 }

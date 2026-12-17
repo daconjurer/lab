@@ -8,19 +8,34 @@ publish = false
 [features]
 default = ["ika-rct-digital"]
 # One feature per driver, `<vendor>-<driver>`, enabling only what that driver needs.
-ika-rct-digital = ["dep:lab-clock", "dep:lab-device-specs", "dep:lab-transport", "dep:tokio"]
+ika-rct-digital = [
+    "dep:lab-capabilities",
+    "dep:lab-clock",
+    "dep:lab-device-specs",
+    "dep:lab-quantities",
+    "dep:lab-transport",
+    "dep:tokio",
+]
 
 [dependencies]
+lab-capabilities = { path = "../lab-capabilities", optional = true }
 lab-clock = { path = "../lab-clock", optional = true }
 lab-device-specs = { path = "../lab-device-specs", optional = true }
+lab-quantities = { path = "../lab-quantities", optional = true }
 lab-transport = { path = "../lab-transport", optional = true }
 tokio = { version = "1", features = ["net"], optional = true }
 
 [dev-dependencies]
+lab-capabilities = { path = "../lab-capabilities", features = ["conformance"] }
+labsim = { path = "../labsim" }
 tokio = { version = "1", features = ["io-util", "macros", "rt-multi-thread"] }
 
 [[test]]
 name = "ika_rct_digital"
+required-features = ["ika-rct-digital"]
+
+[[test]]
+name = "ika_rct_digital_conformance"
 required-features = ["ika-rct-digital"]
 
 [lints]

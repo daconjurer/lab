@@ -1,5 +1,10 @@
 //! The simulator over real TCP: device ports, the control port and every fault kind.
 
+#![allow(
+    clippy::expect_used,
+    reason = "test helpers outside #[test] functions panic on failure, as tests do"
+)]
+
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -35,6 +40,10 @@ impl SimDevice for VirtualTime {
 
     fn handle(&mut self, command: String) -> Option<String> {
         (command != "QUIET").then(|| format!("{:.3}", self.0.since_start().as_secs_f64()))
+    }
+
+    fn state(&self) -> Vec<(&'static str, String)> {
+        vec![("time", format!("{:.3}", self.0.since_start().as_secs_f64()))]
     }
 }
 
@@ -354,6 +363,10 @@ async fn a_model_panic_closes_its_port_for_good_and_fails_the_test() {
             .expect("device buggy has an action log"),
         ["PING", "PANIC"]
     );
+    assert_eq!(
+        sim.control().state("buggy"),
+        Err("device buggy panicked, a bug in its model".into())
+    );
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(sim)));
     assert!(
         dropped.is_err(),
@@ -375,10 +388,27 @@ async fn control_port_reports_errors() {
             "error not a duration in seconds: 1e20\n",
         ),
         ("actions nope", "error unknown device nope\n"),
+        ("state nope", "error unknown device nope\n"),
     ] {
         assert_eq!(control(&sim, command).await, error, "{command}");
     }
     assert!(control(&sim, "help").await.starts_with("error expected: "));
+}
+
+#[tokio::test]
+async fn state_steps_the_model_to_now_without_a_command() {
+    let sim = start(20.0).await;
+    let time = |reply: String| -> f64 {
+        reply
+            .strip_prefix("ok 1\ntime ")
+            .and_then(|secs| secs.trim().parse().ok())
+            .unwrap_or_else(|| panic!("{reply:?} is not `ok 1` and the model's time"))
+    };
+    let before = time(control(&sim, "state dev").await);
+    real().sleep(Duration::from_millis(100)).await;
+    let after = time(control(&sim, "state dev").await);
+    // No command reached the device, yet its model moved on 2 s of the run's clock.
+    assert!(after - before >= 2.0, "{before} then {after}");
 }
 
 #[tokio::test]
