@@ -24,3 +24,8 @@ levels:
     kind: activity
     source: [tests-device.lobster]
     trace-to: [Device requirements]
+  - name: Device code
+    kind: implementation
+    source: [code-device.lobster]
+    # Optional: a requirement is covered by its tests; code links say where it is met.
+    trace-to: [Device requirements]

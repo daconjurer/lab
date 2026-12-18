@@ -288,6 +288,7 @@ fn whole(value: f64) -> u16 {
 
 /// Whether the device holds the setpoint just `sent`, as read back: a setpoint is a whole number in the device's
 /// units, so the reading is rounded before it is compared.
+// Implements: ika_rct_digital.setpoint_held
 fn held(sent: u16, read: f64) -> Result<(), CapabilityError> {
     if read.round() == f64::from(sent) {
         Ok(())
@@ -329,6 +330,7 @@ impl Heating for RctDigital {
         temperature_limits()
     }
 
+    // Implements: ika_rct_digital.writes, ika_rct_digital.setpoint_held
     async fn set_target_temperature(&mut self, target: Temperature) -> Result<(), CapabilityError> {
         let celsius = whole(self.temperature_limits().check(target)?.as_celsius());
         self.client.set_temperature_setpoint(celsius).await?;
@@ -361,6 +363,7 @@ impl Stirring for RctDigital {
         speed_limits()
     }
 
+    // Implements: ika_rct_digital.writes, ika_rct_digital.setpoint_held
     async fn set_target_speed(&mut self, target: RotationalSpeed) -> Result<(), CapabilityError> {
         let rpm = whole(self.speed_limits().check(target)?.as_rpm());
         self.client.set_speed_setpoint(rpm).await?;
