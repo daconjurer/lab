@@ -299,6 +299,7 @@ mod tests {
         );
     }
 
+    /// Verifies: line_transport.lost_link
     #[tokio::test(start_paused = true)]
     async fn a_timeout_closes_the_connection() {
         let (mut transport, mut device) = transport(FORMAT);
