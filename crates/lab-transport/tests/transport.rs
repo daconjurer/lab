@@ -124,7 +124,7 @@ async fn commands_are_paced_on_the_shared_clock() {
 }
 
 #[tokio::test]
-async fn no_reply_times_out_and_poisons_the_transport() {
+async fn no_reply_times_out_and_closes_the_connection() {
     let run = start().await;
     let mut transport = run.connect().await;
     run.fault(FaultKind::NoReply, Span::Once);
@@ -139,7 +139,7 @@ async fn no_reply_times_out_and_poisons_the_transport() {
     assert_eq!(
         run.actions(),
         ["IN_PV_1"],
-        "a poisoned transport sends nothing"
+        "a closed transport sends nothing"
     );
 }
 
@@ -192,7 +192,7 @@ async fn an_over_long_reply_is_malformed() {
 }
 
 #[tokio::test]
-async fn drop_disconnects_and_poisons_the_transport() {
+async fn drop_disconnects_and_closes_the_connection() {
     let run = start().await;
     let mut transport = run.connect().await;
     run.fault(FaultKind::Drop, Span::Once);
