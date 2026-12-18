@@ -1,0 +1,31 @@
+package line_transport
+import Requirements
+
+Requirements.Transport_Requirement lost_link {
+  title     = "a lost link fails the request in time and closes the connection"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  category  = Requirements.Category.Fault_Tolerance
+  tier      = Requirements.Tier.Invariant
+  statement = '''If, during a request, the peer drops the connection, never answers, or answers after the timeout,
+    then the request fails with Disconnected or Timeout no later than the timeout plus the format's min_gap on the
+    run's clock, and the transport closes its connection. Every later call on that transport fails at once with
+    Disconnected(NotConnected). The bound holds up to the runtime's scheduling latency, which the tests allow for.'''
+}
+
+Requirements.Transport_Requirement junk_reply {
+  title     = "a reply that is not a line fails the request, and the connection carries on"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  statement = '''If a reply is not a line in the format, then the request fails with Malformed, and the connection
+    stays open: the next request is sent, and its result depends only on the peer's reply.'''
+  invariant = "a malformed reply never closes the connection"
+}
+
+Requirements.Transport_Requirement reconnect {
+  title      = "after a fault, a new connection works"
+  shape      = Requirements.Shape.Liveness
+  ongoing    = "a fault closed a connection (line_transport.lost_link), and the fault has ended"
+  eventually = '''a new connection succeeds, even while the owner still holds the old transport; while the peer
+    refuses connections, connecting fails at once, and it succeeds once the peer accepts again'''
+}

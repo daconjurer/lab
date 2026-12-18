@@ -1,0 +1,26 @@
+# The tracing policy: what evidence each kind of requirement needs.
+levels:
+  - name: Transport requirements
+    kind: requirements
+    source: [req-transport.lobster]
+    # Its own tests verify it; the devices that refine it add to that, but are not required.
+    requires: [[Transport tests]]
+  - name: Protocol requirements
+    kind: requirements
+    source: [req-protocol.lobster]
+    # A protocol is verified through the devices that speak it, or justified by review.
+    requires: [[Device requirements]]
+  - name: Device requirements
+    kind: requirements
+    source: [req-device.lobster]
+    # Refines a shared requirement, or justifies standing alone; needs passing tests, or review.
+    trace-to: [Transport requirements, Protocol requirements]
+    requires: [[Device tests]]
+  - name: Transport tests
+    kind: activity
+    source: [tests-transport.lobster]
+    trace-to: [Transport requirements]
+  - name: Device tests
+    kind: activity
+    source: [tests-device.lobster]
+    trace-to: [Device requirements]

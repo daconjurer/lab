@@ -1,0 +1,20 @@
+package namur
+import Requirements
+
+Requirements.Protocol_Requirement unconfirmed_write {
+  title     = "a write is sent, not confirmed"
+  shape     = Requirements.Shape.Stated_Limit
+  statement = '''NAMUR writes (setpoints, start and stop) have no reply, so a client returns once a write is sent. If
+    the device never gets a write, or ignores it, the call still succeeds; if the link is lost, the write's call may
+    succeed and the next request fails. A guarantee that a write took effect has to come from reading the device back.'''
+}
+
+Requirements.Protocol_Requirement no_status {
+  title     = "on and off cannot be read"
+  shape     = Requirements.Shape.Stated_Limit
+  statement = '''The NAMUR command set has reads for values and setpoints, but none for whether a function such as
+    heating or stirring is on, so a start or a stop cannot be confirmed by reading it back.'''
+  category  = Requirements.Category.Maintainability
+  tier      = Requirements.Tier.Review
+  review    = "checked per device against its manual when the device's spec is written"
+}

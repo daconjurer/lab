@@ -1,0 +1,4 @@
+# Generated on every run.
+*.lobster
+cargo-test.txt
+report.html
