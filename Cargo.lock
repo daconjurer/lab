@@ -193,6 +193,11 @@ dependencies = [
 [[package]]
 name = "lab-gateway"
 version = "0.0.0"
+dependencies = [
+ "lab-capabilities",
+ "lab-quantities",
+ "tokio",
+]
 
 [[package]]
 name = "lab-quantities"
