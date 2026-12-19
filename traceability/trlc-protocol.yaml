@@ -1,0 +1,13 @@
+inputs:
+  - ../requirements/model.rsl
+  - ../requirements/transports/line.trlc
+  - ../requirements/protocols/namur.trlc
+  - ../requirements/devices/ika_rct_digital.trlc
+conversion-rules:
+  - package: Requirements
+    record-type: Protocol_Requirement
+    namespace: req
+    description-fields: title
+    tags:
+      - refines
+    justification-down-fields: review
