@@ -179,6 +179,7 @@ Each entry runs from a clean clone with the command under it.
 - A durable command journal in the gateway, so a crashed client can ask whether its command ran.
 - More devices: a Cavro-protocol syringe pump next, whose dispense is not safe to resend; then chillers, Modbus and HTTP instruments.
 - A platform service for many partners: API, workflow queue and monitoring, with the workers in the cells.
+- Agents that trigger recipes behind a person's approval, and a ROS 2 cobot: see [agents and robots](#planned-agents-and-robots).
 
 ## Quickstart
 
@@ -201,6 +202,23 @@ Planned: each one will be a documented command and a test in CI.
 | Second client during a run | A second client can read the cell's state but cannot send it commands while another client holds the lease; once the SiLA 2 servers land, a stock SiLA 2 client is refused the same way. |
 | Runner killed mid-run | Lease renewals stop, the lease expires, the gateway switches heating and stirring off, and `labrun resume` reports that the workflow needs attention instead of carrying on. |
 | Gateway killed mid-run | The hotplate's own watchdog switches heating and stirring off. |
+
+## Planned: agents and robots
+
+None of this is built yet.
+
+- **Agents write recipes and trigger them.** A person approves each run before it starts on real hardware.
+- **One way in.** Agents and people ask for runs through one central recipe service.
+  An agent never reaches a cell directly, so it cannot send a hardware command that has no meaning for the lab.
+- **One kind of recipe.** A recipe written by an agent and one written by a person have the same format and meet the same checks, cell lease, device limits and critical actions.
+  Who wrote it and who approved it are metadata.
+- **Tools.** MCP servers are the agents' way in, Inspect AI evaluates the agents, and Prefect runs the workflows.
+- **Robots.** A Zenoh bridge connects a ROS 2 cobot.
+
+Besides the recipe service, three things have to exist first.
+The cell API must know who its client is, so that "never directly" is enforced and not a convention.
+An approval must be tied to the exact recipe and run, so that an edited recipe or a second run needs a new one.
+The gateway must keep a command journal before it drives anything that moves, because a movement is not safe to resend.
 
 ## Design decisions
 
