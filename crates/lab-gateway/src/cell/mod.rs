@@ -95,6 +95,16 @@ pub enum Link {
     Unavailable,
 }
 
+impl fmt::Display for Link {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Connected => "connected",
+            Self::Recovering => "recovering",
+            Self::Unavailable => "unavailable",
+        })
+    }
+}
+
 /// The latest the gateway knows of a device: a copy, at most one poll old while connected; the device holds the truth.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceState {

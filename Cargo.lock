@@ -196,8 +196,12 @@ version = "0.0.0"
 dependencies = [
  "lab-capabilities",
  "lab-clock",
+ "lab-drivers",
  "lab-quantities",
+ "labsim",
+ "serde",
  "tokio",
+ "toml",
 ]
 
 [[package]]
