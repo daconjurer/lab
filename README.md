@@ -3,7 +3,7 @@
 **Most lab devices lack an interface with the guarantees automation at scale needs, so labs cannot plug them into the software platforms that power physical AI workflows reliably.**
 
 `lab` gives low-spec lab devices that interface: one controller per lab cell at a time, a safe state when that controller disappears, and a recording of every run.
-Each lab cell is served by one gateway, through a gRPC API for the whole cell and, beside it, SiLA 2, the open standard for lab automation, so any SiLA 2 client can drive those devices too.
+Each lab cell is served by one gateway, through a gRPC API for the whole cell and, beside it, SiLA 2, the open standard for lab automation, so a SiLA 2 client inside the cell can drive those devices too.
 
 <!-- GIF: Foxglove live view of a run, with a dropped connection and recovery. -->
 
@@ -32,31 +32,34 @@ Instruments that ship their own SiLA 2 server are reached the other way, as devi
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     platform["<b>Platform, LIMS, ELN</b>"]
-    other["<b>Any SiLA 2 client</b>"]
 
     subgraph orch["Orchestration"]
-        prefect["<b>Prefect</b><br/>or any workflow orchestrator"]
-        runner["<b>Recipe runner</b><br/>Python, cell API client"]
-        hist[("<b>Run history</b><br/>SQLite")]
+        wf["<b>Workflow</b><br/>parent flow, no access to cells"]
+        prefect["<b>Prefect server</b><br/>one work pool per kind of cell"]
     end
 
-    subgraph cell["Lab cell: one gateway"]
-        subgraph servers["Servers, one per protocol"]
+    subgraph cell["Lab cell A"]
+        worker["<b>Worker and recipe runner</b><br/>Python, one recipe at a time"]
+        hist[("<b>Run history</b><br/>SQLite")]
+        subgraph gateway["Gateway"]
             api["<b>Cell API</b><br/>gRPC, devices by ID"]
-            sila["<b>SiLA 2 servers</b><br/>sila_rust, one per device,<br/>later phase"]
+            sila["<b>SiLA 2 servers</b><br/>one per device, later phase"]
+            core["<b>Cell core</b><br/>lease, runs, safe state,<br/>device actors"]
         end
-        core["<b>Cell core</b><br/>lease, runs, safe state,<br/>device actors"]
         viz["<b>Live view</b><br/>Foxglove, MCAP"]
         dev["<b>IKA RCT digital</b><br/>labsim in the demo"]
     end
 
-    platform -. "workflows" .-> prefect
-    prefect --> runner
-    runner --> hist
-    runner -- "gRPC over TLS" --> api
-    other -- "SiLA 2 over TLS" --> sila
+    cellb["<b>Lab cell B</b><br/>same pool, with its own worker, gateway and devices"]
+
+    platform -. "workflows" .-> wf
+    wf -- "one run per recipe" --> prefect
+    prefect -- "recipes, pulled<br/>by the worker" --> worker
+    prefect -- "recipes, pulled<br/>by the worker" --> cellb
+    worker --> hist
+    worker -- "gRPC over TLS,<br/>inside the cell" --> api
     api --> core
     sila --> core
     core --> viz
@@ -64,15 +67,19 @@ flowchart LR
 
     classDef container fill:#438dd5,stroke:#3c7fc0,color:#fff
     classDef external fill:#8a8a8a,stroke:#6b6b6b,color:#fff
-    class prefect,runner,hist,api,sila,core,viz container
-    class platform,other,dev external
+    class wf,prefect,worker,hist,api,sila,core,viz,cellb container
+    class platform,dev external
     style orch fill:none,stroke:#888,stroke-dasharray:6 4
     style cell fill:none,stroke:#888,stroke-dasharray:6 4
-    style servers fill:none,stroke:#888
+    style gateway fill:none,stroke:#888
 ```
 
 Blue: in the slice's scope; the [status section](#status) says what runs today. Grey: outside it. Dotted: described, not built.
 The cell core uses no protocol; each server translates its own protocol onto it, and every server takes the same cell lease.
+
+To add a cell, add a gateway and a worker: cells of the same kind share a work pool, and each worker pulls one recipe at a time.
+The worker is what joins a cell to the distributed system, and it connects out to Prefect, so the lab accepts no inbound connection.
+The gateway keeps the lease and the safe state, so the cell still goes to its safe state if the worker dies.
 
 A run on a cell, with a fault on a critical action, a second client, and a runner that dies:
 
@@ -124,7 +131,7 @@ The crates are Rust and the runner is Python.
 | [`crates/lab-capabilities`](https://github.com/daconjurer/lab/tree/main/crates/lab-capabilities) | Working | Composable capability traits (`Heating`, `Stirring`, `CommsWatchdog`) with units, limits and a conformance suite per trait. A device implements the traits it supports. |
 | [`crates/lab-quantities`](https://github.com/daconjurer/lab/tree/main/crates/lab-quantities) | Working | One strong type per quantity (`Temperature`, `RotationalSpeed`, `Time`) and the limits it is checked against, so a temperature cannot be passed where a speed is expected. |
 | [`crates/lab-gateway`](https://github.com/daconjurer/lab/tree/main/crates/lab-gateway) | Started | The gateway for one lab cell. Its core owns one actor per device, the cell lease, runs and the safe state when a lease expires, and uses no protocol. Around it, one server per protocol, each behind its own Cargo feature: first a gRPC cell API on tonic that describes the cell and addresses devices by ID, then SiLA 2 servers on [`sila_rust`](https://gitlab.com/SiLA2/sila_rust), one per device. A live Foxglove view and one MCAP file per run. |
-| `runner/` | Planned | `labrun`, in Python: runs a workflow of recipes, steps and actions against a cell through a Python client generated from the cell API, with retries, critical actions, deviations and a run history in SQLite. Workflows run on a workflow orchestrator, in the slice a self-hosted Prefect server: a recipe is a subflow and a step a task. |
+| `runner/` | Planned | `labrun`, in Python: runs a workflow of recipes, steps and actions against a cell through a Python client generated from the cell API, with retries, critical actions, deviations and a run history in SQLite. It runs in a Prefect worker beside the gateway. Workflows run on a self-hosted Prefect server: a workflow is a parent flow, a recipe its own run on one cell, and a step a task. |
 
 ## Status
 
@@ -168,10 +175,10 @@ Each entry runs from a clean clone with the command under it.
 ### Later
 
 - SiLA 2 servers, one per device, on the same cell lease.
-- Mutual TLS and per-partner identities.
+- Mutual TLS inside the cell, so only the cell's own worker can control its gateway.
 - A durable command journal in the gateway, so a crashed client can ask whether its command ran.
 - More devices: a Cavro-protocol syringe pump next, whose dispense is not safe to resend; then chillers, Modbus and HTTP instruments.
-- A platform service for many partners: API, queue, workers and monitoring.
+- A platform service for many partners: API, workflow queue and monitoring, with the workers in the cells.
 
 ## Quickstart
 
@@ -205,6 +212,6 @@ Short records of the decisions behind the design will live in `docs/adr/` (not w
 - Cell runs and safe state: the cell lease in the gateway's core, taken through each server's own protocol, and what happens when its holder disappears
 - Workflows and critical actions: workflow, recipe, step and action; resend versus retry; deviations; when a workflow needs a scientist; and why Prefect never retries an action by itself
 - Onboarding a new lab partner
-- Securing the link to a partner lab: outbound connections from the lab, mutual TLS, secrets, what data leaves the lab, and keeping the plaintext device link off shared networks
+- Securing a partner lab: the worker's outbound connection to Prefect, mutual TLS on the gRPC link inside the cell, secrets, what data leaves the lab, and keeping the plaintext device link off shared networks
 
 How a platform service builds on this will be described in `docs/integration/platform.md`, and how LIMS and ELN apps fit in will be described in `docs/integration/lims-eln.md`.
