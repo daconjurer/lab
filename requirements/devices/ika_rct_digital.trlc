@@ -1,0 +1,63 @@
+package ika_rct_digital
+import Requirements
+import line_transport
+import namur
+
+Requirements.Device_Requirement reads {
+  title      = "reads return what the device holds"
+  shape      = Requirements.Shape.Operation_Contract
+  ears       = Requirements.Ears.Event_Driven
+  statement  = '''Given the device in a known state, when each read is sent (name, medium_temperature,
+    plate_temperature, speed, temperature_setpoint, speed_setpoint), then the client returns the value the device
+    holds, in the device's units.'''
+  standalone = "the RCT digital's own command set"
+}
+
+Requirements.Device_Requirement writes {
+  title      = "writes reach the device"
+  shape      = Requirements.Shape.Operation_Contract
+  ears       = Requirements.Ears.Event_Driven
+  statement  = '''When each write is sent (set_temperature_setpoint, set_speed_setpoint, start_heating, stop_heating,
+    start_stirring, stop_stirring, set_mode_a, arm_watchdog), then the device applies it as the spec says, and
+    arm_watchdog checks that the device's echo carries its time. An argument outside the spec's range is refused,
+    and nothing is sent.'''
+  standalone = "the RCT digital's own command set"
+}
+
+Requirements.Device_Requirement faults {
+  title     = "the transport's failures reach the caller unchanged"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  statement = '''If the transport fails a request, then the client fails the call with Transport, carrying the
+    transport's error unchanged, and keeps no state of its own, so a new connection works as the transport promises.'''
+  refines   = [line_transport.lost_link, line_transport.junk_reply, line_transport.reconnect]
+}
+
+Requirements.Device_Requirement unconfirmed_write {
+  title     = "the client's writes are sent, not confirmed"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  statement = "Every write but arm_watchdog returns once it is sent; arm_watchdog waits for the device's echo."
+  refines   = [namur.unconfirmed_write]
+}
+
+Requirements.Device_Requirement setpoint_held {
+  title     = "a target is set only if the device holds it"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Complex
+  statement = '''When a target temperature or speed is set through the capabilities, then the driver reads the
+    setpoint back before it starts heating or stirring, and returns Ok only if the device holds the target. If the
+    device does not hold it, then the call fails with CapabilityError::Device, and nothing is started.'''
+  refines   = [namur.unconfirmed_write]
+}
+
+Requirements.Device_Requirement start_unconfirmed {
+  title     = "starting and stopping cannot be confirmed"
+  shape     = Requirements.Shape.Stated_Limit
+  statement = '''The driver cannot confirm that a start or a stop of heating or stirring took effect; a caller that
+    needs to know reads the temperature or the speed over time.'''
+  category  = Requirements.Category.Maintainability
+  tier      = Requirements.Tier.Review
+  review    = "a stated limit of the protocol, reviewed with namur.no_status"
+  refines   = [namur.no_status]
+}
