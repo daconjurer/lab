@@ -242,12 +242,12 @@ impl RctDigitalDriver {
     }
 }
 
-// The limits are free functions so the unit tests below can check them without a connected device; the driver
-// itself goes through the trait methods, which return them unchanged.
+// The limits are free functions so they can be read without a connected device, as the gateway does to describe a
+// device before it first answers; the trait methods return them unchanged.
 
 /// The targets [`Heating`] accepts: the spec's `TEMPERATURE_SETPOINT` in whole °C, from standard ambient up, since the
 /// device cannot cool.
-fn temperature_limits() -> Limits<Temperature> {
+pub fn temperature_limits() -> Limits<Temperature> {
     let celsius = Temperature::from_whole_celsius;
     let lowest = celsius(*TEMPERATURE_SETPOINT.start());
     Limits {
@@ -262,7 +262,7 @@ fn temperature_limits() -> Limits<Temperature> {
 }
 
 /// The speeds [`Stirring`] accepts: the spec's `SPEED_SETPOINT`, in whole rpm.
-fn speed_limits() -> Limits<RotationalSpeed> {
+pub fn speed_limits() -> Limits<RotationalSpeed> {
     let rpm = RotationalSpeed::from_whole_rpm;
     Limits {
         min: rpm(*SPEED_SETPOINT.start()),
@@ -273,7 +273,7 @@ fn speed_limits() -> Limits<RotationalSpeed> {
 
 /// The timeouts [`CommsWatchdog`] accepts: the spec's `WATCHDOG`, in seconds; a fractional timeout is rounded down, so
 /// it has no step.
-fn timeout_limits() -> Limits<Time> {
+pub fn timeout_limits() -> Limits<Time> {
     let seconds = Time::from_whole_seconds;
     Limits {
         min: seconds(*WATCHDOG.start()),
