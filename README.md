@@ -8,7 +8,7 @@ Each lab cell is served by one gateway, through a gRPC API for the whole cell an
 <!-- GIF: Foxglove live view of a run, with a dropped connection and recovery. -->
 
 > Status: work in progress, started 2 December 2026.
-> The [status table](#status) says what runs today; everything listed as "working now" can be reproduced from a clean clone.
+> The [status section](#status) says what runs today; everything listed as "working now" can be reproduced from a clean clone.
 
 ## What is this project about?
 
@@ -71,7 +71,7 @@ flowchart LR
     style servers fill:none,stroke:#888
 ```
 
-Blue: built in the slice. Grey: outside it. Dotted: described, not built.
+Blue: in the slice's scope; the [status section](#status) says what runs today. Grey: outside it. Dotted: described, not built.
 The cell core uses no protocol; each server translates its own protocol onto it, and every server takes the same cell lease.
 
 A run on a cell, with a fault on a critical action, a second client, and a runner that dies:
@@ -111,25 +111,67 @@ sequenceDiagram
     R->>R: workflow needs_attention
 ```
 
-| Component | Language | What it does |
+The crates are Rust and the runner is Python.
+
+| Component | State | What it does |
 |---|---|---|
-| [`crates/labsim`](https://github.com/daconjurer/lab/tree/main/crates/labsim) | Rust | A lab simulator that hosts devices on their real protocols, with virtual time and fault injection: dropped connections, garbage replies, slow replies, no replies, offline periods. First device: the IKA RCT digital hotplate stirrer. |
-| [`crates/lab-clock`](https://github.com/daconjurer/lab/tree/main/crates/lab-clock) | Rust | The one clock of a run, passed to every component that waits, times out or timestamps: real in production, the simulator's virtual clock under simulation. |
-| [`crates/lab-transport`](https://github.com/daconjurer/lab/tree/main/crates/lab-transport) | Rust | Transports for drivers, one module each with one error type. First: line-based ASCII over TCP with timeouts, pacing and typed errors, as used by serial devices behind an RS-232-to-Ethernet converter; each device's line protocol is data. |
-| [`crates/lab-drivers`](https://github.com/daconjurer/lab/tree/main/crates/lab-drivers) | Rust | Device drivers, grouped by vendor with one module per driver: a protocol client with one method per command and no lab meaning, and the capability implementations built on it. Each driver uses its device's transport and sits behind its own Cargo feature, so a cell's binary carries only its drivers. First: IKA's RCT digital. |
-| [`crates/lab-capabilities`](https://github.com/daconjurer/lab/tree/main/crates/lab-capabilities) | Rust | Composable capability traits (`Heating`, `Stirring`, `CommsWatchdog`) with units, limits and a conformance suite per trait. A device implements the traits it supports. |
-| [`crates/lab-gateway`](https://github.com/daconjurer/lab/tree/main/crates/lab-gateway) | Rust | The gateway for one lab cell. Its core owns one actor per device, the cell lease, runs and the safe state when a lease expires, and uses no protocol. Around it, one server per protocol, each behind its own Cargo feature: first a gRPC cell API on tonic that describes the cell and addresses devices by ID, then SiLA 2 servers on [`sila_rust`](https://gitlab.com/SiLA2/sila_rust), one per device. A live Foxglove view and one MCAP file per run. |
-| [`runner/`](https://github.com/daconjurer/lab/tree/main/runner) | Python | `labrun`: runs a workflow of recipes, steps and actions against a cell through a Python client generated from the cell API, with retries, critical actions, deviations and a run history in SQLite. Workflows run on a workflow orchestrator, in the slice a self-hosted Prefect server: a recipe is a subflow and a step a task. |
+| [`crates/labsim`](https://github.com/daconjurer/lab/tree/main/crates/labsim) | Working | A lab simulator that hosts devices on their real protocols, with virtual time and fault injection: dropped connections, garbage replies, slow replies, no replies, offline periods. First device: the IKA RCT digital hotplate stirrer. |
+| [`crates/lab-clock`](https://github.com/daconjurer/lab/tree/main/crates/lab-clock) | Working | The one clock of a run, passed to every component that waits, times out or timestamps: real in production, the simulator's virtual clock under simulation. |
+| [`crates/lab-transport`](https://github.com/daconjurer/lab/tree/main/crates/lab-transport) | Working | Transports for drivers, one module each with one error type. First: line-based ASCII over TCP with timeouts, pacing and typed errors, as used by serial devices behind an RS-232-to-Ethernet converter; each device's line protocol is data. |
+| [`crates/lab-transport-specs`](https://github.com/daconjurer/lab/tree/main/crates/lab-transport-specs) | Working | What each kind of transport is, as data with no behaviour: the definitions a device's spec is written in. |
+| [`crates/lab-device-specs`](https://github.com/daconjurer/lab/tree/main/crates/lab-device-specs) | Working | What each device says, from its manual: its protocol as data and pure functions. The driver and the simulator both read it, so the two cannot drift. |
+| [`crates/lab-drivers`](https://github.com/daconjurer/lab/tree/main/crates/lab-drivers) | Working | Device drivers, grouped by vendor with one module per driver: a protocol client with one method per command and no lab meaning, and the capability implementations built on it. Each driver uses its device's transport and sits behind its own Cargo feature, so a cell's binary carries only its drivers. First: IKA's RCT digital. |
+| [`crates/lab-capabilities`](https://github.com/daconjurer/lab/tree/main/crates/lab-capabilities) | Working | Composable capability traits (`Heating`, `Stirring`, `CommsWatchdog`) with units, limits and a conformance suite per trait. A device implements the traits it supports. |
+| [`crates/lab-quantities`](https://github.com/daconjurer/lab/tree/main/crates/lab-quantities) | Working | One strong type per quantity (`Temperature`, `RotationalSpeed`, `Time`) and the limits it is checked against, so a temperature cannot be passed where a speed is expected. |
+| [`crates/lab-gateway`](https://github.com/daconjurer/lab/tree/main/crates/lab-gateway) | Started | The gateway for one lab cell. Its core owns one actor per device, the cell lease, runs and the safe state when a lease expires, and uses no protocol. Around it, one server per protocol, each behind its own Cargo feature: first a gRPC cell API on tonic that describes the cell and addresses devices by ID, then SiLA 2 servers on [`sila_rust`](https://gitlab.com/SiLA2/sila_rust), one per device. A live Foxglove view and one MCAP file per run. |
+| `runner/` | Planned | `labrun`, in Python: runs a workflow of recipes, steps and actions against a cell through a Python client generated from the cell API, with retries, critical actions, deviations and a run history in SQLite. Workflows run on a workflow orchestrator, in the slice a self-hosted Prefect server: a recipe is a subflow and a step a task. |
 
 ## Status
 
-| Working now | Next | Later |
-|---|---|---|
-| Nothing yet. | Simulator with fault injection, IKA driver and capability traits with conformance suites. | A platform service for many partners: API, queue, workers and monitoring, to be described in [`docs/integration/platform.md`](https://github.com/daconjurer/lab/blob/main/docs/integration/platform.md). |
-| | The gateway with its gRPC cell API over TLS, a live Foxglove view and MCAP recording. | A durable command journal in the gateway, so a crashed client can ask whether its command ran. |
-| | Cell runs with a lease, safe state on lease expiry, the recipe runner, and workflows on Prefect. | Mutual TLS and per-partner identities. |
-| | Failure demos as end-to-end tests in CI. | SiLA 2 servers, one per device, on the same cell lease. |
-| | | More devices: a Cavro-protocol syringe pump next, whose dispense is not safe to resend; then chillers, Modbus and HTTP instruments. |
+### Working now
+
+Each entry runs from a clean clone with the command under it.
+
+- **Lab simulator:** an IKA RCT digital hotplate stirrer on its real protocol, with virtual time and five kinds of fault.
+
+  ```sh
+  cargo run -p labsim --example ika_rct_digital
+  ```
+
+- **Line transport and RCT digital driver,** tested against the simulator, faults included.
+
+  ```sh
+  cargo test -p lab-transport -p lab-drivers
+  ```
+
+- **Capability traits:** `Heating`, `Stirring` and `CommsWatchdog`, each with a conformance suite that the driver passes.
+
+  ```sh
+  cargo test -p lab-drivers --test ika_rct_digital_conformance
+  ```
+
+- **SiLA 2 over TLS, as an experiment:** the official Python client against a Rust server in 13 cases, and the [certificate rules](https://github.com/daconjurer/lab/tree/main/spikes/sila-tls#certificate-rules) that came out of it.
+  It needs `uv`, `openssl` and `nc`.
+
+  ```sh
+  spikes/sila-tls/matrix.sh
+  ```
+
+### Next
+
+- The gateway, with its gRPC cell API over TLS, a live Foxglove view and MCAP recording; today only its crate and module layout exist.
+- A Docker Compose stack with the simulator and the gateway.
+- Cell runs with a lease, and a safe state when the lease expires.
+- The recipe runner, `labrun`, and workflows on Prefect.
+- Failure demos as end-to-end tests in CI.
+
+### Later
+
+- SiLA 2 servers, one per device, on the same cell lease.
+- Mutual TLS and per-partner identities.
+- A durable command journal in the gateway, so a crashed client can ask whether its command ran.
+- More devices: a Cavro-protocol syringe pump next, whose dispense is not safe to resend; then chillers, Modbus and HTTP instruments.
+- A platform service for many partners: API, queue, workers and monitoring.
 
 ## Quickstart
 
