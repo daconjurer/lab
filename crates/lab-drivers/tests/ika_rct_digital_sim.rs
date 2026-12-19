@@ -14,7 +14,8 @@ mod common;
 use std::io::ErrorKind;
 use std::time::Duration;
 
-use common::{EVENTUALLY, Run, SCHEDULING, TIMEOUT};
+use common::Run;
+use common::ika_rct_digital::start;
 use lab_capabilities::{CapabilityError, Heating};
 use lab_drivers::ika::rct_digital::{
     RctDigital, RctDigitalClient, RctDigitalError, TemperatureSensor,
@@ -30,7 +31,7 @@ const POISONED: RctDigitalError =
 
 /// Reads the medium temperature on `client`, and how long the call took on the run's clock.
 async fn timed_read(
-    run: &Run,
+    run: &Run<RctDigitalClient>,
     client: &mut RctDigitalClient,
 ) -> (Result<f64, RctDigitalError>, Duration) {
     let before = run.clock.now();
@@ -40,20 +41,26 @@ async fn timed_read(
 
 /// The call failed within the timeout: no later than the timeout (the RCT digital's `min_gap` is zero), allowing for
 /// the runtime's latency on the run's clock.
-fn within_timeout(elapsed: Duration) {
-    assert!(elapsed <= TIMEOUT + SCHEDULING, "failed after {elapsed:?}");
+fn within_timeout(run: &Run<RctDigitalClient>, elapsed: Duration) {
+    assert!(
+        elapsed <= run.timeout() + run.scheduling(),
+        "failed after {elapsed:?}"
+    );
 }
 
 /// A call timed out: it waited the whole timeout, and no more than [`within_timeout`] allows.
-fn timed_out(elapsed: Duration) {
-    assert!(elapsed >= TIMEOUT, "timed out early, after {elapsed:?}");
-    within_timeout(elapsed);
+fn timed_out(run: &Run<RctDigitalClient>, elapsed: Duration) {
+    assert!(
+        elapsed >= run.timeout(),
+        "timed out early, after {elapsed:?}"
+    );
+    within_timeout(run, elapsed);
 }
 
 /// A new connection eventually works once the fault is over, while the old client is still held: the transport closed
 /// its connection on the failure, so the device port, which serves one client at a time like a serial device server,
 /// frees itself once it sees the close (for a slow reply, after the reply is due), and connecting succeeds from then on.
-async fn reconnects(run: &Run, _old: &RctDigitalClient) {
+async fn reconnects(run: &Run<RctDigitalClient>, _old: &RctDigitalClient) {
     loop {
         if let Ok(mut fresh) = run.try_connect().await
             && fresh.name().await == Ok(NAME.to_owned())
@@ -61,7 +68,7 @@ async fn reconnects(run: &Run, _old: &RctDigitalClient) {
             return;
         }
         assert!(
-            run.clock.now().since_start() < EVENTUALLY,
+            run.clock.now().since_start() < run.eventually(),
             "never reconnected"
         );
         run.clock.sleep(Duration::from_millis(200)).await;
@@ -71,7 +78,7 @@ async fn reconnects(run: &Run, _old: &RctDigitalClient) {
 /// Verifies: ika_rct_digital.reads
 #[tokio::test]
 async fn reads_return_what_the_device_holds() {
-    let run = Run::start().await;
+    let run = start().await;
     let mut client = run.connect().await;
     client
         .set_temperature_setpoint(80)
@@ -102,7 +109,7 @@ async fn reads_return_what_the_device_holds() {
 /// Verifies: ika_rct_digital.writes
 #[tokio::test]
 async fn writes_reach_the_device() {
-    let run = Run::start().await;
+    let run = start().await;
     let mut client = run.connect().await;
     client
         .set_temperature_setpoint(80)
@@ -154,7 +161,7 @@ async fn writes_reach_the_device() {
 /// Verifies: ika_rct_digital.faults
 #[tokio::test]
 async fn a_dropped_connection_fails_the_call_and_a_new_one_works() {
-    let run = Run::start().await;
+    let run = start().await;
     let mut client = run.connect().await;
     run.fault(FaultKind::Drop, Span::Once);
     let (result, elapsed) = timed_read(&run, &mut client).await;
@@ -165,7 +172,7 @@ async fn a_dropped_connection_fails_the_call_and_a_new_one_works() {
         ),
         "{result:?}"
     );
-    within_timeout(elapsed);
+    within_timeout(&run, elapsed);
     assert_eq!(client.name().await, Err(POISONED));
     reconnects(&run, &client).await;
 }
@@ -173,7 +180,7 @@ async fn a_dropped_connection_fails_the_call_and_a_new_one_works() {
 /// Verifies: ika_rct_digital.faults
 #[tokio::test]
 async fn no_reply_times_out_and_a_new_connection_works() {
-    let run = Run::start().await;
+    let run = start().await;
     let mut client = run.connect().await;
     run.fault(FaultKind::NoReply, Span::Once);
     let (result, elapsed) = timed_read(&run, &mut client).await;
@@ -181,7 +188,7 @@ async fn no_reply_times_out_and_a_new_connection_works() {
         result,
         Err(RctDigitalError::Transport(TransportError::Timeout))
     );
-    timed_out(elapsed);
+    timed_out(&run, elapsed);
     assert_eq!(client.name().await, Err(POISONED));
     reconnects(&run, &client).await;
 }
@@ -189,15 +196,15 @@ async fn no_reply_times_out_and_a_new_connection_works() {
 /// Verifies: ika_rct_digital.faults
 #[tokio::test]
 async fn a_reply_after_the_timeout_times_out_and_a_new_connection_works() {
-    let run = Run::start().await;
+    let run = start().await;
     let mut client = run.connect().await;
-    run.fault(FaultKind::Slow(2 * TIMEOUT), Span::Once);
+    run.fault(FaultKind::Slow(2 * run.timeout()), Span::Once);
     let (result, elapsed) = timed_read(&run, &mut client).await;
     assert_eq!(
         result,
         Err(RctDigitalError::Transport(TransportError::Timeout))
     );
-    timed_out(elapsed);
+    timed_out(&run, elapsed);
     assert_eq!(client.name().await, Err(POISONED));
     reconnects(&run, &client).await;
 }
@@ -206,9 +213,9 @@ async fn a_reply_after_the_timeout_times_out_and_a_new_connection_works() {
 /// Verifies: ika_rct_digital.reads
 #[tokio::test]
 async fn a_reply_within_the_timeout_is_read() {
-    let run = Run::start().await;
+    let run = start().await;
     let mut client = run.connect().await;
-    run.fault(FaultKind::Slow(TIMEOUT / 2), Span::Once);
+    run.fault(FaultKind::Slow(run.timeout() / 2), Span::Once);
     let (result, _) = timed_read(&run, &mut client).await;
     let medium = result.expect("a reply within the timeout is read");
     assert_eq!(format!("{medium:.2}"), run.state("medium"));
@@ -217,7 +224,7 @@ async fn a_reply_within_the_timeout_is_read() {
 /// Verifies: ika_rct_digital.faults
 #[tokio::test]
 async fn a_junk_reply_is_malformed_and_the_connection_carries_on() {
-    let run = Run::start().await;
+    let run = start().await;
     let mut client = run.connect().await;
     run.fault(FaultKind::Garbage, Span::Once);
     let (result, elapsed) = timed_read(&run, &mut client).await;
@@ -228,14 +235,14 @@ async fn a_junk_reply_is_malformed_and_the_connection_carries_on() {
         ),
         "{result:?}"
     );
-    within_timeout(elapsed);
+    within_timeout(&run, elapsed);
     assert_eq!(client.name().await, Ok(NAME.to_owned()));
 }
 
 /// Verifies: ika_rct_digital.faults
 #[tokio::test]
 async fn an_offline_device_refuses_connections_until_it_is_back() {
-    let run = Run::start().await;
+    let run = start().await;
     let mut client = run.connect().await;
     run.fault(FaultKind::Offline, Span::For(Duration::from_secs(10)));
     assert!(matches!(
@@ -249,7 +256,7 @@ async fn an_offline_device_refuses_connections_until_it_is_back() {
                 ErrorKind::ConnectionRefused,
             ))) => break,
             other => assert!(
-                run.clock.now().since_start() < EVENTUALLY,
+                run.clock.now().since_start() < run.eventually(),
                 "still accepting: {other:?}"
             ),
         }
@@ -262,7 +269,10 @@ async fn an_offline_device_refuses_connections_until_it_is_back() {
         {
             break;
         }
-        assert!(run.clock.now().since_start() < EVENTUALLY, "still offline");
+        assert!(
+            run.clock.now().since_start() < run.eventually(),
+            "still offline"
+        );
         run.clock.sleep(Duration::from_millis(200)).await;
     }
 }
@@ -271,7 +281,7 @@ async fn an_offline_device_refuses_connections_until_it_is_back() {
 /// Verifies: ika_rct_digital.faults
 #[tokio::test]
 async fn arming_the_watchdog_fails_on_no_reply_and_on_a_junk_reply() {
-    let run = Run::start().await;
+    let run = start().await;
     let mut client = run.connect().await;
     run.fault(FaultKind::Garbage, Span::Once);
     assert!(matches!(
@@ -293,7 +303,7 @@ async fn arming_the_watchdog_fails_on_no_reply_and_on_a_junk_reply() {
 /// Verifies: ika_rct_digital.unconfirmed_write
 #[tokio::test]
 async fn a_write_the_device_never_gets_still_succeeds() {
-    let run = Run::start().await;
+    let run = start().await;
     let mut client = run.connect().await;
     let before = client
         .temperature_setpoint()
@@ -311,7 +321,7 @@ async fn a_write_the_device_never_gets_still_succeeds() {
 /// Verifies: ika_rct_digital.unconfirmed_write
 #[tokio::test]
 async fn a_write_on_a_dropped_connection_succeeds_and_the_next_request_fails() {
-    let run = Run::start().await;
+    let run = start().await;
     let mut client = run.connect().await;
     run.fault(FaultKind::Drop, Span::Once);
     assert_eq!(client.set_temperature_setpoint(80).await, Ok(()));
@@ -324,7 +334,7 @@ async fn a_write_on_a_dropped_connection_succeeds_and_the_next_request_fails() {
 /// Verifies: ika_rct_digital.setpoint_held
 #[tokio::test]
 async fn a_setpoint_the_device_did_not_take_fails_and_starts_nothing() {
-    let run = Run::start().await;
+    let run = start().await;
     let mut device = RctDigital::new(run.connect().await, TemperatureSensor::Medium);
     run.fault(FaultKind::NoReply, Span::Once);
     let target = Temperature::from_whole_celsius(80);

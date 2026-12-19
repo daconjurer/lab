@@ -1,4 +1,7 @@
-//! The setup the simulator tests share: one simulated RCT digital on a virtual clock, and a client on that clock.
+//! The setup the simulator tests share: one simulated device on a virtual clock, and a client on that clock.
+//!
+//! Generic over the device: a test file names its client, which names its simulator model through [`SimClient`],
+//! and gives its device's id and [`Timing`].
 
 #![allow(
     clippy::expect_used,
@@ -6,57 +9,102 @@
 )]
 #![allow(dead_code, reason = "each test file uses part of the shared setup")]
 
+use std::fmt::Debug;
+use std::marker::PhantomData;
+use std::net::SocketAddr;
 use std::time::Duration;
 
+use lab_capabilities::conformance::Harness;
 use lab_clock::Clock;
-use lab_drivers::ika::rct_digital::{RctDigitalClient, RctDigitalError};
-use labsim::ika::rct_digital::RctDigitalSim;
-use labsim::{Device, Fault, FaultKind, SimControl, Simulator, Span};
+use labsim::{Device, Fault, FaultKind, SimControl, SimDevice, Simulator, Span};
 
-/// The run's speed, the fastest a run may use, so the timings hold for any: the watchdog suite's 35 s of silence take
-/// under 2 s.
-pub const SPEED: f64 = 20.0;
-/// The client's timeout on the run's clock: 100 ms of real time at [`SPEED`].
-pub const TIMEOUT: Duration = Duration::from_secs(2);
-/// How late a timeout may fire on the run's clock: virtual time runs on while the runtime wakes the timer and the test
-/// reads the clock, so a few ms of real latency show as tens of ms here (31 to 55 ms over 30 runs on a laptop).
-/// 500 ms of virtual time is 25 ms of real time, about ten times that.
-pub const SCHEDULING: Duration = Duration::from_millis(500);
-/// The device's name in the simulator.
-pub const ID: &str = "rct-1";
-/// Generous bound, in virtual time, for things that must happen, so slow CI machines do not flake: 5 s of real time.
-pub const EVENTUALLY: Duration = Duration::from_secs(100);
+pub mod ika_rct_digital;
 
-/// A simulator hosting one RCT digital, and the clock it shares with every client; the simulator stops when dropped.
-pub struct Run {
-    /// The run's clock, virtual at [`SPEED`].
-    pub clock: Clock,
-    /// Kept for the test's length: dropping it stops the simulator.
-    pub sim: Simulator,
+/// A protocol client the simulator tests connect to its simulated device.
+pub trait SimClient: Sized {
+    /// The simulator's model of the device the client talks to.
+    type Model: SimDevice;
+    /// Why connecting failed.
+    type Error: Debug;
+
+    /// Connects to the device at `addr`, with `timeout` bounding every command on `clock`.
+    fn connect(
+        addr: SocketAddr,
+        timeout: Duration,
+        clock: Clock,
+    ) -> impl Future<Output = Result<Self, Self::Error>>;
 }
 
-impl Run {
-    pub async fn start() -> Self {
-        let clock = Clock::new(SPEED).expect("the test speed is valid");
-        let device = Device::new(ID, 0, RctDigitalSim::default());
+/// How a run paces time: the clock's speed, and the real-time budgets the tests' bounds come from.
+/// The bounds are read on the run's virtual clock, so they depend on the speed and are only given through it.
+#[derive(Clone, Copy, Debug)]
+pub struct Timing {
+    /// How many times faster than real time the run's clock goes.
+    pub speed: f64,
+    /// The client's timeout, in real time.
+    pub timeout: Duration,
+    /// How late a timeout may fire, in real time: virtual time runs on while the runtime wakes the timer and the test
+    /// reads the clock.
+    pub scheduling: Duration,
+    /// Generous bound, in real time, for things that must happen, so slow CI machines do not flake.
+    pub eventually: Duration,
+}
+
+/// A simulator hosting one device, and the clock it shares with every client; the simulator stops when dropped.
+pub struct Run<C> {
+    /// The run's clock, virtual at the timing's speed.
+    pub clock: Clock,
+    /// Kept for the test's length: dropping it stops the simulator.
+    sim: Simulator,
+    /// The device's name in the simulator.
+    id: String,
+    timing: Timing,
+    client: PhantomData<C>,
+}
+
+impl<C: SimClient> Run<C> {
+    /// Starts a simulator hosting `model` as `id`, on a clock at `timing`'s speed.
+    pub async fn start(model: C::Model, id: &str, timing: Timing) -> Self {
+        let clock = Clock::new(timing.speed).expect("the test speed is valid");
+        let device = Device::new(id, 0, model);
         let sim = Simulator::start(0, clock, vec![device])
             .await
             .expect("the simulator starts on free ports");
-        Self { clock, sim }
+        Self {
+            clock,
+            sim,
+            id: id.to_owned(),
+            timing,
+            client: PhantomData,
+        }
     }
 
-    pub fn control(&self) -> &SimControl {
-        self.sim.control()
+    /// The client's timeout, on the run's clock.
+    pub fn timeout(&self) -> Duration {
+        self.on_clock(self.timing.timeout)
+    }
+
+    /// How late a timeout may fire, on the run's clock.
+    pub fn scheduling(&self) -> Duration {
+        self.on_clock(self.timing.scheduling)
+    }
+
+    /// The bound for things that must happen, on the run's clock.
+    pub fn eventually(&self) -> Duration {
+        self.on_clock(self.timing.eventually)
     }
 
     /// A new connection to the device, which may fail, as while it is offline.
-    pub async fn try_connect(&self) -> Result<RctDigitalClient, RctDigitalError> {
-        let addr = self.sim.device_addr(ID).expect("the device is hosted");
-        RctDigitalClient::connect(addr, TIMEOUT, self.clock).await
+    pub async fn try_connect(&self) -> Result<C, C::Error> {
+        let addr = self
+            .sim
+            .device_addr(&self.id)
+            .expect("the device is hosted");
+        C::connect(addr, self.timeout(), self.clock).await
     }
 
     /// A new connection to the device, which must succeed.
-    pub async fn connect(&self) -> RctDigitalClient {
+    pub async fn connect(&self) -> C {
         self.try_connect()
             .await
             .expect("the simulated device accepts a connection")
@@ -65,7 +113,7 @@ impl Run {
     /// Injects a fault into the device.
     pub fn fault(&self, kind: FaultKind, span: Span) {
         self.control()
-            .inject_fault(ID, Fault { kind, span })
+            .inject_fault(&self.id, Fault { kind, span })
             .expect("the device is hosted");
     }
 
@@ -73,7 +121,7 @@ impl Run {
     pub fn state(&self, key: &str) -> String {
         let state = self
             .control()
-            .state(ID)
+            .state(&self.id)
             .expect("the device shows its state");
         state
             .into_iter()
@@ -83,6 +131,40 @@ impl Run {
 
     /// Every command the device received, in order.
     pub fn actions(&self) -> Vec<String> {
-        self.control().actions(ID).expect("the device is hosted")
+        self.control()
+            .actions(&self.id)
+            .expect("the device is hosted")
+    }
+
+    fn control(&self) -> &SimControl {
+        self.sim.control()
+    }
+
+    /// A real-time `duration` on the run's clock.
+    fn on_clock(&self, duration: Duration) -> Duration {
+        duration.mul_f64(self.timing.speed)
+    }
+}
+
+/// The conformance suites' harness, over the simulator's in-process control: a dropped connection, silence on the
+/// run's clock, and the watchdog's trip read from the simulated device's state.
+pub struct LabsimHarness<C> {
+    pub run: Run<C>,
+    /// The state entry, as key and value, the device shows once its watchdog tripped.
+    pub tripped: (&'static str, &'static str),
+}
+
+impl<C: SimClient> Harness for LabsimHarness<C> {
+    async fn break_connection(&mut self) {
+        self.run.fault(FaultKind::Drop, Span::Once);
+    }
+
+    async fn stay_silent(&mut self, duration: Duration) {
+        self.run.clock.sleep(duration).await;
+    }
+
+    async fn watchdog_tripped(&mut self) -> bool {
+        let (key, value) = self.tripped;
+        self.run.state(key) == value
     }
 }
