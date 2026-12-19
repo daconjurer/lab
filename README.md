@@ -138,7 +138,7 @@ sequenceDiagram
     R->>R: workflow needs_attention
 ```
 
-The crates are Rust; the workflows and the Prefect worker are Python.
+The cells, their devices and the simulator are in Rust:
 
 | Component | State | What it does |
 |---|---|---|
@@ -152,7 +152,12 @@ The crates are Rust; the workflows and the Prefect worker are Python.
 | [`crates/lab-quantities`](https://github.com/daconjurer/lab/tree/main/crates/lab-quantities) | Working | One strong type per quantity (`Temperature`, `RotationalSpeed`, `Time`) and the limits it is checked against, so a temperature cannot be passed where a speed is expected. |
 | [`crates/lab-gateway`](https://github.com/daconjurer/lab/tree/main/crates/lab-gateway) | Started | The gateway for one lab cell. Its core owns one actor per device, the cell lease, runs and the safe state when a lease expires, and uses no protocol. Around it, one server per protocol, each behind its own Cargo feature: first a gRPC cell API on tonic that describes the cell and addresses devices by ID, then SiLA 2 servers on [`sila_rust`](https://gitlab.com/SiLA2/sila_rust), one per device. A live Foxglove view and one MCAP file per run. |
 | `crates/lab-runner` | Planned | The recipe runner for one lab cell, beside its gateway. It runs recipes made of steps and actions through the cell API, with retries, critical actions, deviations and a run history in SQLite. Recipes arrive over its own gRPC API, where sending the same run twice runs it once. `labrun` is its command-line client. |
-| `flows/` | Planned | The workflows and the Prefect worker, in Python, on a self-hosted Prefect server. A workflow decides which recipe comes next; the worker hands each recipe to a cell that can run it and reports its steps back to Prefect. |
+
+The workflows that send recipes to the cells are in Python:
+
+| Component | State | What it does |
+|---|---|---|
+| `flows/` | Planned | The workflows and the Prefect worker, on a self-hosted Prefect server. A workflow decides which recipe comes next; the worker hands each recipe to a cell that can run it and reports its steps back to Prefect. |
 
 ## Status
 
