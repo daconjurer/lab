@@ -4,8 +4,9 @@
 //! - `actions <device>`: replies `ok <n>`, then the device's n logged commands, one per line.
 //! - `state <device>`: replies `ok <n>`, then n lines `<name> <value>`, what the device shows now that its protocol may
 //!   not report (for the RCT digital, whether heating and stirring are on and Er02 is showing).
-//! - `time`: replies `ok 1`, then the time on the run's clock, in seconds since its start with millisecond precision,
-//!   so a client outside the process can see virtual time pass.
+//! - `time`: replies `ok 2`, then `timestamp <secs>`, the run's clock as Unix time with millisecond precision, and
+//!   `speed <n>`, its virtual seconds per real second, so another process can anchor its own clock to the run's
+//!   (`lab_clock::Clock::anchored`).
 //!
 //! Errors reply `error <message>`. Without `once` or `for`, a fault hits the next command only.
 //! Durations are in seconds on the run's clock.
@@ -13,10 +14,9 @@
 
 use std::net::SocketAddr;
 use std::str::FromStr;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::BytesMut;
-use lab_clock::ClockTime;
 use lab_transport::line::LineCodec;
 use lab_transport_specs::line::LineFormat;
 use tokio::io::AsyncWriteExt;
@@ -52,7 +52,7 @@ enum ControlCommand {
     Actions { device: String },
     /// Read what a device shows now.
     State { device: String },
-    /// Read the time on the run's clock.
+    /// Read the run's clock: its timestamp and its speed.
     Time,
 }
 
@@ -116,13 +116,21 @@ fn run(sim: &SimControl, command: ControlCommand) -> Result<String, String> {
             }
             Ok(reply)
         }
-        ControlCommand::Time => Ok(format!("ok 1\n{}", seconds(sim.now()))),
+        ControlCommand::Time => Ok(format!(
+            "ok 2\ntimestamp {}\nspeed {}",
+            unix_seconds(sim.clock.timestamp())?,
+            sim.clock.speed()
+        )),
     }
 }
 
-/// A time on the run's clock as the `time` command replies it: seconds since the start, to the millisecond.
-fn seconds(time: ClockTime) -> String {
-    format!("{:.3}", time.since_start().as_secs_f64())
+/// A timestamp as the `time` command replies it: Unix time in seconds, to the millisecond; fails before 1970, which only
+/// a host with a wrong clock shows.
+fn unix_seconds(timestamp: SystemTime) -> Result<String, String> {
+    let since_epoch = timestamp
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "the system time is before 1970")?;
+    Ok(format!("{:.3}", since_epoch.as_secs_f64()))
 }
 
 impl FromStr for ControlCommand {
@@ -268,10 +276,10 @@ mod tests {
     }
 
     #[test]
-    fn time_is_in_seconds_to_the_millisecond() {
-        let at = |d| ClockTime::START + d;
-        assert_eq!(seconds(ClockTime::START), "0.000");
-        assert_eq!(seconds(at(Duration::from_micros(12_345_678))), "12.346");
-        assert_eq!(seconds(at(Duration::from_secs(3600))), "3600.000");
+    fn timestamps_are_unix_seconds_to_the_millisecond() {
+        let at = |millis| unix_seconds(UNIX_EPOCH + Duration::from_millis(millis));
+        assert_eq!(at(0), Ok("0.000".into()));
+        assert_eq!(at(1_797_638_400_123), Ok("1797638400.123".into()));
+        assert!(unix_seconds(UNIX_EPOCH - Duration::from_secs(1)).is_err());
     }
 }

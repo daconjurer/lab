@@ -37,10 +37,11 @@ class Rig:
     """The device port and the control port of a running labsim."""
 
     def __init__(self) -> None:
-        """Connects to both ports; real time is counted from here."""
+        """Connects to both ports; real and virtual time are counted from here."""
         self.device = socket.create_connection(DEVICE, timeout=1)
         self.control = socket.create_connection(CONTROL, timeout=1)
         self.real_start = time.monotonic()
+        self.virtual_start = self.timestamp()
 
     def send(self, command: str) -> str | None:
         """Sends a device command, ended by a blank, CR and LF; returns its reply, `None` for a command without one."""
@@ -66,13 +67,13 @@ class Rig:
             raise RuntimeError(msg)
         return [read_line(self.control) for _ in range(int(status.removeprefix("ok ")))]
 
-    def virtual_time(self) -> float:
-        """The time on the run's clock, in seconds."""
-        return float(self.ask("time")[0])
+    def timestamp(self) -> float:
+        """The run's clock as Unix time: `time` replies `timestamp <secs>`, then `speed <n>`."""
+        return float(self.ask("time")[0].removeprefix("timestamp "))
 
     def row(self, note: str = "") -> None:
         """Prints one reading: real and virtual time, plate, medium, speed, and what just happened."""
-        virtual = self.virtual_time()
+        virtual = self.timestamp() - self.virtual_start
         real = time.monotonic() - self.real_start
         plate, medium, speed = (self.read(c) for c in ("IN_PV_2", "IN_PV_1", "IN_PV_4"))
         print(f"{real:6.1f}  {virtual:9.1f}  {plate:>8}  {medium:>9}  {speed:>5}  {note}".rstrip())
