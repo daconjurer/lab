@@ -2,7 +2,9 @@
 //!
 //! Everything outside the core reaches a device through its [`DeviceHandle`].
 
+pub mod actor;
 mod handle;
+pub mod request;
 
 use std::error::Error;
 use std::fmt;
@@ -12,7 +14,7 @@ use std::time::SystemTime;
 use lab_capabilities::{HeatingState, StirringState};
 use lab_quantities::{Limits, RotationalSpeed, Temperature};
 
-pub use handle::DeviceHandle;
+pub use handle::{DeviceHandle, HeatingHandle, StirringHandle};
 
 /// The cell's name for a device, as `rct-1`: one or more ASCII letters, digits, `-` and `_`, so it can be part of a
 /// telemetry topic or an API call as it is.

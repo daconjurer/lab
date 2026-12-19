@@ -1,12 +1,16 @@
-//! [`DeviceHandle`], the one way to a device from outside the core.
+//! [`DeviceHandle`], the one way to a device from outside the core, and its capabilities as the traits drivers implement.
 
-use tokio::sync::watch;
+use lab_capabilities::{CapabilityError, Heating, Stirring};
+use lab_quantities::{Limits, RotationalSpeed, Temperature};
+use tokio::sync::{mpsc, oneshot, watch};
 
+use super::request::{HeatingRequest, Reply, Request, StirringRequest, unavailable};
 use super::{Capability, DeviceId, DeviceState};
 
 /// A device of the cell, whatever its driver: what it is, what it can do, and its latest state.
 ///
 /// Reading any of it is immediate and sends nothing to the device.
+/// [`heating`](Self::heating) and [`stirring`](Self::stirring) command it and read it directly, through its actor.
 /// Clones are handles to the same device.
 #[derive(Debug, Clone)]
 pub struct DeviceHandle {
@@ -14,22 +18,33 @@ pub struct DeviceHandle {
     kind: &'static str,
     capabilities: Vec<Capability>,
     state: watch::Receiver<DeviceState>,
+    requests: mpsc::Sender<Request>,
 }
 
 impl DeviceHandle {
     /// A handle to the device whose state is published on `state`; `kind` names its driver, as `ika_rct_digital`.
+    ///
+    /// It has no actor behind it, so commands and direct reads fail as [`Unavailable`](CapabilityError::Unavailable);
+    /// [`spawn`](super::actor::spawn) returns one that has.
     pub fn new(
         id: DeviceId,
         kind: &'static str,
         capabilities: Vec<Capability>,
         state: watch::Receiver<DeviceState>,
     ) -> Self {
+        let (requests, _) = mpsc::channel(1);
         Self {
             id,
             kind,
             capabilities,
             state,
+            requests,
         }
+    }
+
+    /// This handle, sending its requests on `requests`.
+    pub(super) fn with_requests(self, requests: mpsc::Sender<Request>) -> Self {
+        Self { requests, ..self }
     }
 
     /// The cell's name for the device.
@@ -50,6 +65,143 @@ impl DeviceHandle {
     /// The latest state published; once its publisher is gone, the last one.
     pub fn state(&self) -> DeviceState {
         self.state.borrow().clone()
+    }
+
+    /// The states as they are published, for whoever needs to see each change.
+    pub fn states(&self) -> watch::Receiver<DeviceState> {
+        self.state.clone()
+    }
+
+    /// The device's heating, if it has it.
+    pub fn heating(&self) -> Option<HeatingHandle> {
+        Some(HeatingHandle {
+            limits: self
+                .capabilities
+                .iter()
+                .find_map(|capability| match capability {
+                    Capability::Heating(limits) => Some(*limits),
+                    _ => None,
+                })?,
+            requests: self.requests.clone(),
+        })
+    }
+
+    /// The device's stirring, if it has it.
+    pub fn stirring(&self) -> Option<StirringHandle> {
+        Some(StirringHandle {
+            limits: self
+                .capabilities
+                .iter()
+                .find_map(|capability| match capability {
+                    Capability::Stirring(limits) => Some(*limits),
+                    _ => None,
+                })?,
+            requests: self.requests.clone(),
+        })
+    }
+}
+
+/// A device's [`Heating`], carried out by its actor, one request at a time.
+///
+/// While the device is [recovering](super::Link::Recovering) a request waits for it; once it is
+/// [unavailable](super::Link::Unavailable) a request fails at once.
+/// A caller that stops waiting before its request starts withdraws it; once started, it runs whole.
+#[derive(Debug, Clone)]
+pub struct HeatingHandle {
+    limits: Limits<Temperature>,
+    requests: mpsc::Sender<Request>,
+}
+
+/// A device's [`Stirring`], carried out by its actor as [`HeatingHandle`] describes.
+#[derive(Debug, Clone)]
+pub struct StirringHandle {
+    limits: Limits<RotationalSpeed>,
+    requests: mpsc::Sender<Request>,
+}
+
+/// Sends the request `request` builds around a new reply channel, and waits for its answer.
+async fn ask<T>(
+    requests: &mpsc::Sender<Request>,
+    request: impl FnOnce(Reply<T>) -> Request,
+) -> Result<T, CapabilityError> {
+    let (reply, answer) = oneshot::channel();
+    requests
+        .send(request(reply))
+        .await
+        .map_err(|_| unavailable())?;
+    // The actor drops a request unanswered only if it stopped, or panicked while carrying it out.
+    answer.await.unwrap_or_else(|_| {
+        Err(CapabilityError::Unavailable(
+            "the device's actor stopped during the request".into(),
+        ))
+    })
+}
+
+impl Heating for HeatingHandle {
+    fn temperature_limits(&self) -> Limits<Temperature> {
+        self.limits
+    }
+
+    async fn set_target_temperature(&mut self, target: Temperature) -> Result<(), CapabilityError> {
+        ask(&self.requests, |reply| {
+            Request::Heating(HeatingRequest::SetTarget(target, reply))
+        })
+        .await
+    }
+
+    async fn stop_heating(&mut self) -> Result<(), CapabilityError> {
+        ask(&self.requests, |reply| {
+            Request::Heating(HeatingRequest::Stop(reply))
+        })
+        .await
+    }
+
+    async fn target_temperature(&mut self) -> Result<Temperature, CapabilityError> {
+        ask(&self.requests, |reply| {
+            Request::Heating(HeatingRequest::Target(reply))
+        })
+        .await
+    }
+
+    async fn temperature(&mut self) -> Result<Temperature, CapabilityError> {
+        ask(&self.requests, |reply| {
+            Request::Heating(HeatingRequest::Temperature(reply))
+        })
+        .await
+    }
+}
+
+impl Stirring for StirringHandle {
+    fn speed_limits(&self) -> Limits<RotationalSpeed> {
+        self.limits
+    }
+
+    async fn set_target_speed(&mut self, target: RotationalSpeed) -> Result<(), CapabilityError> {
+        ask(&self.requests, |reply| {
+            Request::Stirring(StirringRequest::SetTarget(target, reply))
+        })
+        .await
+    }
+
+    async fn stop_stirring(&mut self) -> Result<(), CapabilityError> {
+        ask(&self.requests, |reply| {
+            Request::Stirring(StirringRequest::Stop(reply))
+        })
+        .await
+    }
+
+    async fn target_speed(&mut self) -> Result<RotationalSpeed, CapabilityError> {
+        ask(&self.requests, |reply| {
+            Request::Stirring(StirringRequest::Target(reply))
+        })
+        .await
+    }
+
+    async fn speed(&mut self) -> Result<RotationalSpeed, CapabilityError> {
+        ask(&self.requests, |reply| {
+            Request::Stirring(StirringRequest::Speed(reply))
+        })
+        .await
     }
 }
 
