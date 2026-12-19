@@ -3,6 +3,8 @@
 A test's doc comment names what it verifies, as `/// Verifies: ika_rct_digital.reads, ika_rct_digital.writes`.
 A test that passed traces to those requirements; one that failed or did not run is reported with no traces, so it
 covers nothing: LOBSTER itself stores a test's status but does not use it for coverage.
+Only integration tests, in a crate's `tests/`, are evidence: a `Verifies:` tag on a unit test in `src/` is refused,
+since requirements are verified where the crate is used, not inside it.
 
 A function names what it implements in a plain comment, kept out of its docs, as
 `// Implements: ika_rct_digital.setpoint_held`.
@@ -125,9 +127,13 @@ def main() -> None:
             run = results(Path(output))
             for target in targets:
                 crate, out = target.split("=", 1)
+                tests = tagged(Path(crate), VERIFIES, by_crate)
+                for source, line, _ in tests.values():
+                    if source.relative_to(crate).parts[0] != "tests":
+                        sys.exit(f"{source}:{line}: a Verifies tag outside tests/, where only integration tests go")
                 items = [
                     activity(traced, source, line, ids, run.get(traced.rsplit("::", 1)[-1], "not run"))
-                    for traced, (source, line, ids) in tagged(Path(crate), VERIFIES, by_crate).items()
+                    for traced, (source, line, ids) in tests.items()
                 ]
                 write(out, "lobster-act-trace", items)
                 failed = sum(item["status"] != "ok" for item in items)
