@@ -6,8 +6,10 @@ requires-python = ">=3.12"
 [dependency-groups]
 dev = [
     "basedpyright>=1.40.2",
+    "bmw-lobster>=1.1.2",
     "pytest>=9.2.0",
     "ruff>=0.17.7",
+    "trlc>=4.0.0",
 ]
 
 [tool.ruff]
@@ -29,6 +31,8 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Examples are standalone scripts that print what they do.
 "**/examples/*.py" = ["INP001", "T201"]
+# The traceability scripts are standalone tools that print what they wrote.
+"traceability/*.py" = ["INP001", "T201"]
 
 [tool.basedpyright]
 typeCheckingMode = "strict"

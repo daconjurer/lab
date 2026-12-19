@@ -299,33 +299,6 @@ mod tests {
         );
     }
 
-    /// Verifies: line_transport.lost_link
-    #[tokio::test(start_paused = true)]
-    async fn a_timeout_closes_the_connection() {
-        let (mut transport, mut device) = transport(FORMAT);
-        assert_eq!(
-            transport.request("IN_PV_1", &[]).await,
-            Err(TransportError::Timeout)
-        );
-        let mut command = [0; 10];
-        device
-            .read_exact(&mut command)
-            .await
-            .expect("the command arrived before the timeout");
-        // The device's end reads end of stream: the connection is closed, not just abandoned.
-        let mut rest = [0; 16];
-        assert_eq!(
-            device.read(&mut rest).await.expect("the device end reads"),
-            0
-        );
-        for _ in 0..2 {
-            assert_eq!(
-                transport.request("IN_PV_1", &[]).await,
-                Err(TransportError::Disconnected(io::ErrorKind::NotConnected))
-            );
-        }
-    }
-
     #[tokio::test(start_paused = true)]
     async fn commands_are_paced_by_the_min_gap_on_the_clock() {
         let gap = Duration::from_millis(250);

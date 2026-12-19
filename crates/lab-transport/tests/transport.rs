@@ -16,6 +16,8 @@ use lab_transport::line::LineTransport;
 use lab_transport_specs::line::LineFormat;
 use labsim::echo::{self, Echo};
 use labsim::{Device, Fault, FaultKind, Simulator, Span};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::net::TcpListener;
 
 /// The fastest speed a run may use, so these timings hold for any.
 const SPEED: f64 = 20.0;
@@ -142,6 +144,52 @@ async fn no_reply_times_out_and_closes_the_connection() {
         ["IN_PV_1"],
         "a closed transport sends nothing"
     );
+}
+
+/// Verifies: line_transport.lost_link
+#[tokio::test]
+async fn a_timeout_closes_the_socket() {
+    // A fake device that takes the command and never replies, then reads until the client's end closes; on the real
+    // clock, as the simulator cannot show its end of the socket.
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a free port on localhost");
+    let addr = listener.local_addr().expect("the listener has an address");
+    let device = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.expect("the client connects");
+        let mut socket = BufReader::new(socket);
+        let mut command = String::new();
+        socket
+            .read_line(&mut command)
+            .await
+            .expect("the command arrives");
+        let mut rest = Vec::new();
+        socket
+            .read_to_end(&mut rest)
+            .await
+            .expect("the device reads until the client closes");
+        (command, rest)
+    });
+    let timeout = Duration::from_millis(100);
+    let mut transport = LineTransport::connect_tcp(addr, echo::FORMAT, timeout, Clock::real())
+        .await
+        .expect("the fake device accepts");
+    assert_eq!(
+        transport.request("IN_PV_1", &[]).await,
+        Err(TransportError::Timeout)
+    );
+    // The device's end reads end of stream while the transport is still held: closed, not just abandoned.
+    let (command, rest) = Clock::real()
+        .timeout(Duration::from_secs(5), device)
+        .await
+        .expect("the device sees the close while the transport is held")
+        .expect("the device task finishes");
+    assert_eq!(command.trim_end(), "IN_PV_1");
+    assert!(
+        rest.is_empty(),
+        "nothing is sent after the timeout: {rest:?}"
+    );
+    drop(transport);
 }
 
 /// Verifies: line_transport.lost_link
