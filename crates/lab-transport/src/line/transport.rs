@@ -26,11 +26,13 @@ const DRAIN_LIMIT: usize = 16 * 1024;
 /// [`LineTransport::send`], is never read as the answer to the next request.
 ///
 /// After [`TransportError::Timeout`] or [`TransportError::Disconnected`] the stream's state is unknown, so the transport
-/// is poisoned: every later call fails with `Disconnected` without touching the stream, and the owner reconnects.
+/// closes it at once: the device server frees its port even if the owner keeps this transport, and every later call
+/// fails with `Disconnected(NotConnected)`.
+/// Those two errors are the owner's signal to connect again; [`TransportError::Malformed`] leaves the connection usable.
 #[derive(Debug)]
 pub struct LineTransport<S = TcpStream> {
-    /// The connection to the device.
-    stream: S,
+    /// The connection to the device; `None` once closed after a timeout or a disconnect.
+    stream: Option<S>,
     /// The device's line protocol, which builds each command and sets `min_gap`.
     format: LineFormat,
     /// Frames commands and replies in `format`; replaced before each command, so a half-read long line is forgotten.
@@ -43,8 +45,6 @@ pub struct LineTransport<S = TcpStream> {
     clock: Clock,
     /// When the last exchange ended, for `min_gap`.
     last_exchange: Option<ClockTime>,
-    /// Set after a timeout or a disconnect: every later call fails without touching the stream.
-    poisoned: bool,
 }
 
 impl LineTransport<TcpStream> {
@@ -70,14 +70,13 @@ impl LineTransport<TcpStream> {
 impl<S: AsyncRead + AsyncWrite + Unpin> LineTransport<S> {
     fn new(stream: S, format: LineFormat, timeout: Duration, clock: Clock) -> Self {
         Self {
-            stream,
+            stream: Some(stream),
             format,
             codec: LineCodec::client(format),
             read: BytesMut::new(),
             timeout,
             clock,
             last_exchange: None,
-            poisoned: false,
         }
     }
 
@@ -120,10 +119,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> LineTransport<S> {
         self.settle(result)
     }
 
-    /// Fails at once if poisoned, waits out `min_gap`, then discards what is waiting.
+    /// Fails at once if closed, waits out `min_gap`, then discards what is waiting.
     async fn prepare(&mut self) -> Result<(), TransportError> {
-        if self.poisoned {
-            return Err(TransportError::Disconnected(io::ErrorKind::NotConnected));
+        if self.stream.is_none() {
+            return Err(closed());
         }
         if let Some(last) = self.last_exchange
             && !self.format.min_gap.is_zero()
@@ -138,12 +137,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> LineTransport<S> {
         self.read.clear();
         // Forget a too-long line half read: what follows belongs to the next reply.
         self.codec = LineCodec::client(self.format);
+        let stream = self.stream.as_mut().ok_or_else(closed)?;
         let mut cx = Context::from_waker(Waker::noop());
         let mut chunk = [0; 1024];
         let mut drained = 0;
         loop {
             let mut buf = ReadBuf::new(&mut chunk);
-            match Pin::new(&mut self.stream).poll_read(&mut cx, &mut buf) {
+            match Pin::new(&mut *stream).poll_read(&mut cx, &mut buf) {
                 Poll::Pending => return Ok(()),
                 Poll::Ready(Ok(())) if buf.filled().is_empty() => {
                     return Err(TransportError::Disconnected(io::ErrorKind::UnexpectedEof));
@@ -162,8 +162,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> LineTransport<S> {
     async fn write(&mut self, line: String) -> Result<(), TransportError> {
         let mut bytes = BytesMut::new();
         self.codec.encode(line, &mut bytes)?;
-        self.stream.write_all(&bytes).await.map_err(disconnected)?;
-        self.stream.flush().await.map_err(disconnected)
+        let stream = self.stream.as_mut().ok_or_else(closed)?;
+        stream.write_all(&bytes).await.map_err(disconnected)?;
+        stream.flush().await.map_err(disconnected)
     }
 
     async fn read_line(&mut self) -> Result<String, TransportError> {
@@ -171,7 +172,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> LineTransport<S> {
             if let Some(line) = self.codec.decode(&mut self.read)? {
                 return Ok(line);
             }
-            match self.stream.read_buf(&mut self.read).await {
+            let stream = self.stream.as_mut().ok_or_else(closed)?;
+            match stream.read_buf(&mut self.read).await {
                 Ok(0) => return Err(TransportError::Disconnected(io::ErrorKind::UnexpectedEof)),
                 Ok(_) => {}
                 Err(e) => return Err(disconnected(e)),
@@ -179,17 +181,23 @@ impl<S: AsyncRead + AsyncWrite + Unpin> LineTransport<S> {
         }
     }
 
-    /// Ends an exchange: poisons the transport if the stream's state is now unknown, and starts the `min_gap`.
+    /// Ends an exchange: closes the stream if its state is now unknown, and starts the `min_gap`.
     fn settle<T>(&mut self, result: Result<T, TransportError>) -> Result<T, TransportError> {
         if matches!(
             result,
             Err(TransportError::Timeout | TransportError::Disconnected(_))
         ) {
-            self.poisoned = true;
+            // Dropping the stream closes the connection, which frees the device server's port.
+            self.stream = None;
         }
         self.last_exchange = Some(self.clock.now());
         result
     }
+}
+
+/// What every call on a closed transport fails with.
+fn closed() -> TransportError {
+    TransportError::Disconnected(io::ErrorKind::NotConnected)
 }
 
 fn disconnected(e: io::Error) -> TransportError {
@@ -291,29 +299,31 @@ mod tests {
         );
     }
 
+    /// Verifies: line_transport.lost_link
     #[tokio::test(start_paused = true)]
-    async fn a_timeout_poisons_the_transport() {
+    async fn a_timeout_closes_the_connection() {
         let (mut transport, mut device) = transport(FORMAT);
         assert_eq!(
             transport.request("IN_PV_1", &[]).await,
             Err(TransportError::Timeout)
         );
-        assert_eq!(written(&mut device), b"IN_PV_1 \r\n");
+        let mut command = [0; 10];
         device
-            .write_all(b"25.3 \r\n")
+            .read_exact(&mut command)
             .await
-            .expect("the late reply is written");
+            .expect("the command arrived before the timeout");
+        // The device's end reads end of stream: the connection is closed, not just abandoned.
+        let mut rest = [0; 16];
+        assert_eq!(
+            device.read(&mut rest).await.expect("the device end reads"),
+            0
+        );
         for _ in 0..2 {
             assert_eq!(
                 transport.request("IN_PV_1", &[]).await,
                 Err(TransportError::Disconnected(io::ErrorKind::NotConnected))
             );
         }
-        assert_eq!(
-            written(&mut device),
-            b"",
-            "a poisoned transport sends nothing"
-        );
     }
 
     #[tokio::test(start_paused = true)]

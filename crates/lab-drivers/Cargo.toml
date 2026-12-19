@@ -38,5 +38,9 @@ required-features = ["ika-rct-digital"]
 name = "ika_rct_digital_conformance"
 required-features = ["ika-rct-digital"]
 
+[[test]]
+name = "ika_rct_digital_sim"
+required-features = ["ika-rct-digital"]
+
 [lints]
 workspace = true

@@ -10,6 +10,9 @@
 //! (°C, rpm, seconds); [`RctDigital`] implements the lab capabilities on it ([`Heating`], [`Stirring`],
 //! [`CommsWatchdog`]), and is the one place where those values become quantities, with limits derived from the
 //! spec's ranges.
+//!
+//! What the device does for the lab, and the tests that verify it, are recorded in
+//! `requirements/devices/ika-rct-digital.md`.
 
 use std::fmt;
 use std::ops::RangeInclusive;
@@ -215,8 +218,11 @@ pub enum TemperatureSensor {
 ///
 /// It neither connects nor reconnects: whoever owns the device builds a new one on every connection, after what the
 /// capabilities do not cover, such as [`RctDigitalClient::set_mode_a`].
-/// Setting a target sends the setpoint, then the start command; if the second fails, the call fails with
-/// [`CapabilityError::Unavailable`] and the setpoint may have changed.
+/// Setting a target sends the setpoint, reads it back, and only then sends the start command: NAMUR writes have no
+/// reply, so the read-back is what shows the device took it.
+/// A setpoint the device does not hold fails the call with [`CapabilityError::Device`], and nothing is started; a
+/// start command that fails after it fails the call with [`CapabilityError::Unavailable`], with the setpoint changed.
+/// Starting and stopping cannot be confirmed, since NAMUR cannot report whether heating or stirring is on.
 /// Stopping keeps the setpoint on the device.
 #[derive(Debug)]
 pub struct RctDigital {
@@ -280,6 +286,18 @@ fn whole(value: f64) -> u16 {
     value.round() as u16
 }
 
+/// Whether the device holds the setpoint just `sent`, as read back: a setpoint is a whole number in the device's
+/// units, so the reading is rounded before it is compared.
+fn held(sent: u16, read: f64) -> Result<(), CapabilityError> {
+    if read.round() == f64::from(sent) {
+        Ok(())
+    } else {
+        Err(CapabilityError::Device(format!(
+            "the device holds a setpoint of {read} after {sent} was sent"
+        )))
+    }
+}
+
 /// A reading from the device as a quantity; a number the quantity refuses, such as a speed below zero, is the device
 /// saying something impossible.
 fn reading<Q>(
@@ -290,7 +308,7 @@ fn reading<Q>(
 }
 
 impl From<RctDigitalError> for CapabilityError {
-    /// A broken or timed-out connection is [`Unavailable`](Self::Unavailable): the transport is poisoned, and a new
+    /// A broken or timed-out connection is [`Unavailable`](Self::Unavailable): the transport has closed its connection, and a new
     /// connection is the owner's to make.
     /// A reply that makes no sense is [`Device`](Self::Device), and so is an argument the spec refuses, which the
     /// limits should have caught first: a bug between the limits and the spec, not the caller's mistake.
@@ -312,10 +330,9 @@ impl Heating for RctDigital {
     }
 
     async fn set_target_temperature(&mut self, target: Temperature) -> Result<(), CapabilityError> {
-        let target = self.temperature_limits().check(target)?;
-        self.client
-            .set_temperature_setpoint(whole(target.as_celsius()))
-            .await?;
+        let celsius = whole(self.temperature_limits().check(target)?.as_celsius());
+        self.client.set_temperature_setpoint(celsius).await?;
+        held(celsius, self.client.temperature_setpoint().await?)?;
         Ok(self.client.start_heating().await?)
     }
 
@@ -345,10 +362,9 @@ impl Stirring for RctDigital {
     }
 
     async fn set_target_speed(&mut self, target: RotationalSpeed) -> Result<(), CapabilityError> {
-        let target = self.speed_limits().check(target)?;
-        self.client
-            .set_speed_setpoint(whole(target.as_rpm()))
-            .await?;
+        let rpm = whole(self.speed_limits().check(target)?.as_rpm());
+        self.client.set_speed_setpoint(rpm).await?;
+        held(rpm, self.client.speed_setpoint().await?)?;
         Ok(self.client.start_stirring().await?)
     }
 
