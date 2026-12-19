@@ -47,7 +47,7 @@ python-format check="":
 python-types:
     uv run basedpyright
 
-# Type-checks and builds the docs site, from the README.
+# Type-checks and builds the docs site, from the README and docs/.
 [working-directory: 'site']
 site:
     pnpm check

@@ -1,10 +1,36 @@
 ---
-// The README is the only copy of the text: render it as the page.
-import { Content, getHeadings } from "../../../README.md";
+// The Markdown files are the only copy of the text: render each one as a page, with a tab.
+import * as readme from "../../../README.md";
+import * as agents from "../../../docs/agents.md";
+import * as architecture from "../../../docs/architecture.md";
+import * as dev from "../../../docs/dev.md";
+import * as status from "../../../docs/status.md";
 
-const title = getHeadings()[0]?.text ?? "lab";
+export function getStaticPaths() {
+  const pages = [
+    { page: undefined, tab: "Overview", file: "README.md", doc: readme },
+    { page: "architecture", tab: "Architecture", file: "docs/architecture.md", doc: architecture },
+    { page: "status", tab: "Status", file: "docs/status.md", doc: status },
+    { page: "agents", tab: "Agents", file: "docs/agents.md", doc: agents },
+    { page: "dev", tab: "Dev", file: "docs/dev.md", doc: dev },
+  ];
+  const tabs = pages.map(({ page, tab }) => ({ page, tab }));
+  return pages.map(({ page, file, doc }) => ({ params: { page }, props: { file, doc, tabs } }));
+}
+
+const { file, doc, tabs } = Astro.props;
+const { page } = Astro.params;
 // GitHub Pages serves the site under /lab, so local paths start from the base, with one trailing slash.
 const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const href = (name?: string) => (name ? `${base}${name}/` : base);
+
+const heading = doc.getHeadings()[0]?.text ?? "lab";
+const title = page ? `${heading} - lab` : heading;
+// The files link to each other by relative path, for GitHub; here those links go to the pages.
+const html = (await doc.compiledContent()).replace(
+  /href="(?:\.\.\/|docs\/)?([\w-]+)\.md(#[^"]*)?"/g,
+  (_, name: string, anchor = "") => `href="${href(name === "README" ? undefined : name)}${anchor}"`,
+);
 ---
 
 <!doctype html>
@@ -27,15 +53,24 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
   </head>
   <body>
     <header>
+      <nav aria-label="Pages">
+        {
+          tabs.map(({ page: name, tab }) => (
+            <a href={href(name)} aria-current={name === page ? "page" : undefined}>
+              {tab}
+            </a>
+          ))
+        }
+      </nav>
       <a href="https://github.com/daconjurer/lab">GitHub</a>
       <button type="button" id="theme" aria-label="Toggle dark theme">
         <span aria-hidden="true"></span>
       </button>
     </header>
     <main>
-      <Content />
+      <Fragment set:html={html} />
     </main>
-    <footer>Rendered from the repository's README.md.</footer>
+    <footer>Rendered from the repository's {file}.</footer>
   </body>
 </html>
 
@@ -146,13 +181,43 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
 
   header {
     display: flex;
-    justify-content: flex-end;
     align-items: center;
     gap: 1.25rem;
     width: min(var(--wide), 100% - 3rem);
     margin: 0 auto;
     padding-top: 1.25rem;
     font: 0.8125rem var(--mono);
+  }
+
+  /* Tabs; on narrow screens they wrap below the other controls. */
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.25rem;
+    margin-right: auto;
+  }
+
+  nav a {
+    padding: 0.25rem 0;
+    border-bottom: 2px solid transparent;
+  }
+
+  nav a[aria-current] {
+    border-bottom-color: var(--accent);
+    color: var(--fg);
+  }
+
+  @media (max-width: 44rem) {
+    header {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    nav {
+      order: 1;
+      column-gap: 0.75rem;
+      width: 100%;
+    }
   }
 
   header a {
