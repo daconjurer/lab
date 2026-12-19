@@ -233,11 +233,6 @@ impl SimControl {
         Ok((state.state)(self.clock.now()))
     }
 
-    /// The time now on the run's clock.
-    pub fn now(&self) -> ClockTime {
-        self.clock.now()
-    }
-
     fn device(&self, id: &str) -> Result<&DeviceState, String> {
         self.devices
             .get(id)

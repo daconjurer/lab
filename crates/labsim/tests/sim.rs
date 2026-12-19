@@ -7,7 +7,7 @@
 
 use std::io::ErrorKind;
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lab_clock::{Clock, ClockTime};
 use lab_transport::line::LineCodec;
@@ -411,18 +411,41 @@ async fn state_steps_the_model_to_now_without_a_command() {
     assert!(after - before >= 2.0, "{before} then {after}");
 }
 
+/// The run's clock as the control port's `time` command gives it: its timestamp and its speed.
+async fn read_time(sim: &Simulator) -> (SystemTime, f64) {
+    let reply = control(sim, "time").await;
+    reply
+        .strip_prefix("ok 2\ntimestamp ")
+        .and_then(|rest| rest.trim_end().split_once("\nspeed "))
+        .and_then(|(timestamp, speed)| {
+            let since_epoch = Duration::try_from_secs_f64(timestamp.parse().ok()?).ok()?;
+            Some((UNIX_EPOCH + since_epoch, speed.parse().ok()?))
+        })
+        .unwrap_or_else(|| panic!("{reply:?} is not `ok 2`, a timestamp and a speed"))
+}
+
 #[tokio::test]
-async fn control_port_tells_the_time_on_the_run_s_clock() {
+async fn a_clock_anchored_to_the_control_port_keeps_the_run_s_time() {
     let sim = start(20.0).await;
-    let time = |reply: String| -> f64 {
-        reply
-            .strip_prefix("ok 1\n")
-            .and_then(|secs| secs.trim().parse().ok())
-            .unwrap_or_else(|| panic!("{reply:?} is not `ok 1` and a time"))
-    };
-    let before = time(control(&sim, "time").await);
+    let stopwatch = Clock::new(20.0).expect("speed 20 is valid");
+    let (timestamp, speed) = read_time(&sim).await;
+    let clock = Clock::anchored(timestamp, speed).expect("the run's speed is valid");
+    // The anchor is late by no more than the reading took; replies are rounded to the millisecond.
+    let late = stopwatch.now().since_start();
+    let rounding = Duration::from_millis(1);
+    assert_eq!(speed, 20.0);
+
     real().sleep(Duration::from_millis(100)).await;
-    let after = time(control(&sim, "time").await);
+    let before = clock.timestamp();
+    let (run, _) = read_time(&sim).await;
+    let after = clock.timestamp();
     // 0.1 s of real time is 2 s on the run's clock at speed 20.
-    assert!(after - before >= 2.0, "{before} then {after}");
+    assert!(
+        run >= timestamp + Duration::from_secs(2) - rounding,
+        "{timestamp:?} then {run:?}"
+    );
+    assert!(
+        before <= run + rounding && run <= after + late + rounding,
+        "the run's clock shows {run:?}, the anchored one {before:?} to {after:?}, late by at most {late:?}"
+    );
 }
