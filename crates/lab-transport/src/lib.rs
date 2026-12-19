@@ -18,10 +18,11 @@ use std::{fmt, io};
 /// Why a transport call failed, whatever the transport.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransportError {
-    /// The connection or the reply did not come within the timeout; the transport is poisoned.
+    /// The connection or the reply did not come within the timeout; the transport has closed its connection, and a new
+    /// one is needed.
     Timeout,
-    /// The connection could not be made, was closed or broke, or the transport was already poisoned
-    /// (`NotConnected`); a new connection is needed.
+    /// The connection could not be made, was closed or broke, or the transport had already closed it after an earlier
+    /// failure (`NotConnected`); a new connection is needed.
     Disconnected(io::ErrorKind),
     /// A reply the transport cannot frame, such as a line that is not ASCII or too long; the transport stays usable.
     Malformed(String),

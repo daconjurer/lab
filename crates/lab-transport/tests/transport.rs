@@ -123,8 +123,9 @@ async fn commands_are_paced_on_the_shared_clock() {
     assert!(run.clock.now() - before >= gap);
 }
 
+/// Verifies: line_transport.lost_link
 #[tokio::test]
-async fn no_reply_times_out_and_poisons_the_transport() {
+async fn no_reply_times_out_and_closes_the_connection() {
     let run = start().await;
     let mut transport = run.connect().await;
     run.fault(FaultKind::NoReply, Span::Once);
@@ -139,10 +140,11 @@ async fn no_reply_times_out_and_poisons_the_transport() {
     assert_eq!(
         run.actions(),
         ["IN_PV_1"],
-        "a poisoned transport sends nothing"
+        "a closed transport sends nothing"
     );
 }
 
+/// Verifies: line_transport.lost_link
 #[tokio::test]
 async fn a_slow_reply_times_out() {
     let run = start().await;
@@ -154,6 +156,7 @@ async fn a_slow_reply_times_out() {
     );
 }
 
+/// Verifies: line_transport.junk_reply
 #[tokio::test]
 async fn garbage_is_malformed_and_the_transport_carries_on() {
     let run = start().await;
@@ -169,6 +172,7 @@ async fn garbage_is_malformed_and_the_transport_carries_on() {
     );
 }
 
+/// Verifies: line_transport.junk_reply
 #[tokio::test]
 async fn an_over_long_reply_is_malformed() {
     let run = start().await;
@@ -191,8 +195,9 @@ async fn an_over_long_reply_is_malformed() {
     );
 }
 
+/// Verifies: line_transport.lost_link, line_transport.reconnect
 #[tokio::test]
-async fn drop_disconnects_and_poisons_the_transport() {
+async fn drop_disconnects_and_closes_the_connection() {
     let run = start().await;
     let mut transport = run.connect().await;
     run.fault(FaultKind::Drop, Span::Once);
@@ -208,6 +213,7 @@ async fn drop_disconnects_and_poisons_the_transport() {
     assert_eq!(fresh.request("IN_PV_1", &[]).await, Ok("IN_PV_1".into()));
 }
 
+/// Verifies: line_transport.lost_link, line_transport.reconnect
 #[tokio::test]
 async fn offline_refuses_connections_until_the_fault_ends() {
     let run = start().await;
