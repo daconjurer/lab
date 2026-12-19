@@ -14,7 +14,7 @@ Each lab cell is served by one gateway, through a gRPC API for the whole cell an
 
 This project is an application of the experience I have in software engineering for automated laboratories, using my background in control systems and robotics.
 
-I have integrated low- and high-spec lab devices, from basic TCP protocols to proprietary HTTP-based ones, and generated higher-level purpose-built protocols on top of them to connect them to the lab.
+I have integrated low- and high-spec lab devices, from basic TCP protocols to proprietary HTTP-based ones, and generated higher-level purpose-built protocol layers to connect them to the lab.
 `lab` is that experience rebuilt in the open, from public device manuals.
 
 ## Why
@@ -52,6 +52,8 @@ flowchart TB
             end
             viz["<b>Live view</b><br/>Foxglove, MCAP"]
             dev["<b>IKA RCT digital</b><br/>labsim in the demo"]
+            polar["<b>Polar Bear Plus</b><br/>reaction platform"]
+            buchi["<b>Büchi R-300</b><br/>rotary evaporator"]
             robot["<b>Robot arm</b><br/>ROS 2 cobot"]
         end
         cellb["<b>Lab cell B</b><br/>its own runner, gateway and devices"]
@@ -68,6 +70,8 @@ flowchart TB
     sila --> core
     core --> viz
     core -- "NAMUR over TCP" --> dev
+    core -. "Modbus TCP" .-> polar
+    core -. "HTTPS" .-> buchi
     core -. "Zenoh" .-> robot
 
     classDef container fill:#438dd5,stroke:#3c7fc0,color:#fff
@@ -75,15 +79,20 @@ flowchart TB
     classDef later fill:none,stroke:#438dd5,stroke-width:2px,stroke-dasharray:6 4
     class wf,prefect,worker,runner,hist,api,core,viz,cellb container
     class platform,dev external
-    class sila,robot later
+    class sila,polar,buchi,robot later
     style orch fill:none,stroke:#888
     style facility fill:none,stroke:#888
     style cell fill:none,stroke:#888
     style gateway fill:none,stroke:#888
 ```
 
-Blue: in the slice's scope; the [status section](#status) says what runs today. Grey: outside it. Dashed outline: planned, see [Later](#later). Dotted line: described, not built.
-The cell core uses no protocol; each server translates its own protocol onto it, and every server takes the same cell lease.
+| In the diagram | Meaning |
+|---|---|
+| Blue | In the slice's scope; the [status section](#status) says what runs today. |
+| Grey | Outside the slice. |
+| Dashed outline | Planned, see [Later](#later). |
+| Dotted line | Described, not built. |
+| Cell core | Uses no protocol: each server translates its own protocol onto it, and every server takes the same cell lease. |
 
 To add a cell, add a gateway and a recipe runner; the facility's worker sends it recipes from the same queue.
 The worker connects out to Prefect, so the lab accepts no connection from outside.
@@ -190,7 +199,7 @@ Each entry runs from a clean clone with the command under it.
 - Mutual TLS between the facility's worker and each cell's runner, so only that worker can send it recipes.
 - A durable command journal in the gateway, so a crashed client can ask whether its command ran.
 - A robot arm in a cell: a ROS 2 cobot, driven by the gateway over Zenoh.
-- More devices: a Cavro-protocol syringe pump next, whose dispense is not safe to resend; then chillers, Modbus and HTTP instruments.
+- More devices: a Cavro-protocol syringe pump next, whose dispense is not safe to resend; then chillers, the Polar Bear Plus reaction platform over Modbus TCP and the Büchi R-300 rotary evaporator over HTTPS.
 - A platform service for many partners: API, workflow queue and monitoring, with the workers in the labs.
 
 ## Quickstart
