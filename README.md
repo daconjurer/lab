@@ -79,7 +79,8 @@ The cell core uses no protocol; each server translates its own protocol onto it,
 
 To add a cell, add a gateway and a worker: cells of the same kind share a work pool, and each worker pulls one recipe at a time.
 The worker is what joins a cell to the distributed system, and it connects out to Prefect, so the lab accepts no inbound connection.
-The gateway keeps the lease and the safe state, so the cell still goes to its safe state if the worker dies.
+The worker knows recipes and the gateway knows devices.
+They are separate processes so that the gateway can still make the cell safe when the worker crashes.
 
 A run on a cell, with a fault on a critical action, a second client, and a runner that dies:
 
