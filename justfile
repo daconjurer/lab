@@ -78,11 +78,11 @@ trace online="": (requirements "1")
     if [ "$tests" -ne 0 ] && [ "$tests" -ne 100 ]; then
         exit "$tests"
     fi
-    for level in transport assumption device; do
+    for level in transport assumption device gateway; do
         uv run lobster-trlc --config "trlc-$level.yaml" --out "req-$level.lobster"
     done
-    uv run lab-rust-trace tests ../target/nextest/default/junit.xml ../crates/lab-transport=tests-transport.lobster ../crates/lab-drivers=tests-device.lobster
-    uv run lab-rust-trace code ../crates/lab-drivers=code-device.lobster
+    uv run lab-rust-trace tests ../target/nextest/default/junit.xml ../crates/lab-transport=tests-transport.lobster ../crates/lab-drivers=tests-device.lobster ../crates/lab-gateway=tests-gateway.lobster
+    uv run lab-rust-trace code ../crates/lab-drivers=code-device.lobster ../crates/lab-gateway=code-gateway.lobster
     uv run lobster-report --lobster-config lobster.yaml --out report.lobster
     html=report.lobster
     if [ -n "{{ online }}" ]; then

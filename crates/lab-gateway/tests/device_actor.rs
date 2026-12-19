@@ -8,13 +8,20 @@
     reason = "test helpers outside #[test] functions panic on failure, as tests do"
 )]
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
-use lab_capabilities::{Heating, HeatingState};
+use lab_capabilities::{CapabilityError, Heating, HeatingState};
+use lab_clock::{Clock, ClockTime};
+use lab_gateway::cell::actor::{
+    DeviceTask, Driver, POLL_PERIOD, RECOVERY_WINDOW, WATCHDOG_REFRESH, WATCHDOG_TIMEOUT, spawn,
+};
+use lab_gateway::cell::request::{Handled, Request};
+use lab_gateway::cell::{
+    Capability, CapabilityState, DeviceHandle, DeviceState, HeatingHandle, Link,
+};
 use lab_quantities::{Limits, Temperature};
-
-use super::*;
-use crate::cell::HeatingHandle;
+use tokio::task::JoinSet;
 
 /// How long each call to the fake device takes.
 const CALL: Duration = Duration::from_millis(100);
@@ -248,6 +255,7 @@ fn seconds(value: f64) -> Duration {
     Duration::from_secs_f64(value)
 }
 
+/// Verifies: device_actor.connect
 #[tokio::test(start_paused = true)]
 async fn connecting_arms_the_watchdog_and_publishes_the_readings() {
     let run = Run::start(None);
@@ -274,6 +282,7 @@ async fn requests_reach_the_device_and_are_answered() {
     heating.stop_heating().await.expect("heating stops");
 }
 
+/// Verifies: device_actor.short_fault
 #[tokio::test(start_paused = true)]
 async fn a_read_in_flight_is_asked_again_after_a_short_fault() {
     let run = Run::connected().await;
@@ -285,6 +294,7 @@ async fn a_read_in_flight_is_asked_again_after_a_short_fault() {
     assert_eq!(run.times("temperature").len(), 2);
 }
 
+/// Verifies: device_actor.short_fault
 #[tokio::test(start_paused = true)]
 async fn a_read_that_loses_the_device_twice_fails() {
     let run = Run::connected().await;
@@ -294,6 +304,7 @@ async fn a_read_that_loses_the_device_twice_fails() {
     assert_eq!(run.times("temperature").len(), 2);
 }
 
+/// Verifies: device_actor.command_not_resent
 #[tokio::test(start_paused = true)]
 async fn a_command_in_flight_fails_at_once_and_is_never_sent_again() {
     let run = Run::connected().await;
@@ -306,6 +317,7 @@ async fn a_command_in_flight_fails_at_once_and_is_never_sent_again() {
     assert_eq!(run.times("set").len(), 1);
 }
 
+/// Verifies: device_actor.short_fault, device_actor.state
 #[tokio::test(start_paused = true)]
 async fn while_recovering_the_readings_stay_and_commands_wait() {
     let run = Run::connected().await;
@@ -322,6 +334,7 @@ async fn while_recovering_the_readings_stay_and_commands_wait() {
     assert_eq!(run.times("set").len(), 1);
 }
 
+/// Verifies: device_actor.refusal, device_actor.state
 #[tokio::test(start_paused = true)]
 async fn waiting_requests_are_refused_when_the_window_ends_even_during_an_attempt() {
     let run = Run::connected().await;
@@ -341,6 +354,7 @@ async fn waiting_requests_are_refused_when_the_window_ends_even_during_an_attemp
     assert_eq!(run.times("set"), [], "the command never reached the device");
 }
 
+/// Verifies: device_actor.refusal
 #[tokio::test(start_paused = true)]
 async fn while_unavailable_requests_fail_at_once() {
     let run = Run::start(Some(seconds(30.0)));
@@ -352,6 +366,7 @@ async fn while_unavailable_requests_fail_at_once() {
     assert_near(run.clock.now() - asked, Duration::ZERO);
 }
 
+/// Verifies: device_actor.reconnect
 #[tokio::test(start_paused = true)]
 async fn attempts_to_connect_back_off_and_show_time_passing_until_the_device_returns() {
     let run = Run::start(Some(Duration::ZERO));
@@ -372,6 +387,7 @@ async fn attempts_to_connect_back_off_and_show_time_passing_until_the_device_ret
     assert_reads(run.heating().temperature().await, 21.0);
 }
 
+/// Verifies: device_actor.garbled_replies
 #[tokio::test(start_paused = true)]
 async fn one_garbled_poll_is_ridden_out_and_three_in_a_row_drop_the_connection() {
     let run = Run::connected().await;
@@ -388,6 +404,7 @@ async fn one_garbled_poll_is_ridden_out_and_three_in_a_row_drop_the_connection()
     assert_eq!(run.times("connect").len(), 2);
 }
 
+/// Verifies: device_actor.watchdog
 #[tokio::test(start_paused = true)]
 async fn a_garbled_watchdog_echo_is_armed_again_soon() {
     let run = Run::connected().await;
@@ -399,11 +416,12 @@ async fn a_garbled_watchdog_echo_is_armed_again_soon() {
     assert_eq!(run.times("connect").len(), 1);
 }
 
+/// Verifies: device_actor.watchdog, device_actor.state
 #[tokio::test(start_paused = true)]
 async fn a_flood_of_requests_holds_up_neither_the_watchdog_nor_the_polls() {
     let run = Run::connected().await;
     let mut clients = JoinSet::new();
-    for _ in 0..2 * MAILBOX {
+    for _ in 0..16 {
         let mut heating = run.heating();
         clients.spawn(async move { while heating.temperature().await.is_ok() {} });
     }
@@ -420,6 +438,7 @@ async fn a_flood_of_requests_holds_up_neither_the_watchdog_nor_the_polls() {
     assert!(run.times("temperature").len() > 100, "the flood was served");
 }
 
+/// Verifies: device_actor.withdrawn_request
 #[tokio::test(start_paused = true)]
 async fn a_request_withdrawn_before_it_starts_never_reaches_the_device() {
     let run = Run::connected().await;
@@ -440,6 +459,7 @@ async fn a_request_withdrawn_before_it_starts_never_reaches_the_device() {
     assert_eq!(run.times("set"), []);
 }
 
+/// Verifies: device_actor.whole_requests
 #[tokio::test(start_paused = true)]
 async fn a_request_that_started_runs_whole_without_its_caller() {
     let run = Run::connected().await;
@@ -455,6 +475,7 @@ async fn a_request_that_started_runs_whole_without_its_caller() {
     assert_reads(heating.target_temperature().await, 60.0);
 }
 
+/// Verifies: device_actor.panic
 #[tokio::test(start_paused = true)]
 async fn after_a_panic_the_same_handle_works_again() {
     let run = Run::connected().await;

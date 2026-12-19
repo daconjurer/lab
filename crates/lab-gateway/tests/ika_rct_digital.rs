@@ -163,6 +163,7 @@ async fn stirring_through_the_handle_conforms() {
     conformance::stirring(&mut stirring, &mut run).await;
 }
 
+/// Verifies: device_actor.connect
 #[tokio::test]
 async fn connecting_sets_the_device_up_and_reads_it_back() {
     let run = Run::start().await;
@@ -182,6 +183,7 @@ async fn connecting_sets_the_device_up_and_reads_it_back() {
     assert!(heating_state(&state).is_some() && stirring_state(&state).is_some());
 }
 
+/// Verifies: device_actor.whole_requests
 #[tokio::test]
 async fn a_command_is_never_interleaved_with_another_callers_or_a_poll() {
     let run = Run::start().await;
@@ -234,11 +236,13 @@ async fn rides_out(fault: FaultKind) {
     assert_eq!(run.connections(), 2, "the fault was not met");
 }
 
+/// Verifies: device_actor.short_fault
 #[tokio::test]
 async fn a_dropped_connection_is_ridden_out() {
     rides_out(FaultKind::Drop).await;
 }
 
+/// Verifies: device_actor.short_fault
 #[tokio::test]
 async fn a_lost_reply_is_ridden_out() {
     rides_out(FaultKind::NoReply).await;
@@ -282,16 +286,19 @@ async fn survives(fault: FaultKind) {
     assert_eq!(run.shows("heating"), "on");
 }
 
+/// Verifies: device_actor.refusal, device_actor.reconnect
 #[tokio::test]
 async fn an_offline_device_becomes_unavailable_and_comes_back() {
     survives(FaultKind::Offline).await;
 }
 
+/// Verifies: device_actor.refusal, device_actor.reconnect
 #[tokio::test]
 async fn a_silent_device_becomes_unavailable_and_comes_back() {
     survives(FaultKind::NoReply).await;
 }
 
+/// Verifies: device_actor.garbled_replies
 #[tokio::test]
 async fn garbage_once_keeps_the_connection_and_garbage_for_long_drops_it() {
     let run = Run::start().await;
@@ -306,6 +313,7 @@ async fn garbage_once_keeps_the_connection_and_garbage_for_long_drops_it() {
     assert!(run.connections() > 1);
 }
 
+/// Verifies: device_actor.watchdog
 #[tokio::test]
 async fn without_its_actor_a_heating_device_goes_to_its_safe_state() {
     let mut run = Run::start().await;

@@ -1,0 +1,11 @@
+inputs:
+  - ../requirements/model.rsl
+  - ../requirements/gateway/device_actor.trlc
+conversion-rules:
+  - package: Requirements
+    record-type: Gateway_Requirement
+    namespace: req
+    description-fields: title
+    tags:
+      - refines
+    justification-down-fields: review

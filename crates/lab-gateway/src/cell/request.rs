@@ -133,6 +133,7 @@ pub(super) fn unavailable() -> CapabilityError {
     CapabilityError::Unavailable("the gateway is not connected to the device".into())
 }
 
+// Implements: device_actor.command_not_resent
 fn answer_command(result: Result<(), CapabilityError>, reply: Reply<()>) -> Handled {
     let lost = matches!(result, Err(CapabilityError::Unavailable(_)));
     let _ = reply.send(result);

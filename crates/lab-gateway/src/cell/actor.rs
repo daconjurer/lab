@@ -34,7 +34,8 @@ pub const WATCHDOG_TIMEOUT: Duration = Duration::from_secs(30);
 /// attempt to connect comes 5 s after it, which is 20 s of silence.
 pub const WATCHDOG_REFRESH: Duration = Duration::from_secs(5);
 
-/// How long requests wait for a device that stopped answering; so also the latest a command can start after that.
+/// How long requests wait for a lost device to come back, from when the actor found it lost; the longest a command can
+/// be held before it is refused.
 pub const RECOVERY_WINDOW: Duration = Duration::from_secs(5);
 
 /// Polls in a row that may fail on replies that make no sense before the connection is given up.
@@ -101,6 +102,7 @@ pub fn spawn<D: Driver>(
 }
 
 /// Runs the actor, and starts it again if it panics; the handles stay valid, since the mailbox outlives it.
+// Implements: device_actor.panic
 async fn supervise<D: Driver>(
     id: DeviceId,
     config: D::Config,
@@ -139,6 +141,7 @@ async fn supervise<D: Driver>(
 
 /// The wait before the `attempt`th attempt to connect since the device last worked: none at startup (0), then growing.
 /// Never zero after a failure: a serial device server frees its port only once it sees the old connection closed.
+// Implements: device_actor.reconnect
 fn backoff(attempt: u32) -> Duration {
     match attempt {
         0 => Duration::ZERO,
@@ -194,6 +197,7 @@ impl<D: Driver> DeviceActor<'_, D> {
 
     /// Connects, however many attempts it takes, and publishes the first readings.
     /// Meanwhile requests wait until `recover_until`, and are refused from then on.
+    // Implements: device_actor.reconnect, device_actor.refusal, device_actor.state
     async fn reconnect(
         &mut self,
         mut recover_until: Option<ClockTime>,
@@ -245,6 +249,7 @@ impl<D: Driver> DeviceActor<'_, D> {
     }
 
     /// Serves requests, polls and keeps the watchdog armed until the device is lost; returns the read it was lost on.
+    // Implements: device_actor.whole_requests, device_actor.withdrawn_request, device_actor.watchdog, device_actor.garbled_replies, device_actor.short_fault
     async fn serve(&mut self, mut driver: D, unanswered: Option<Request>) -> Option<Request> {
         if let Some(request) = unanswered
             && let Handled::Lost(request) = driver.handle(request).await
@@ -321,6 +326,7 @@ impl<D: Driver> DeviceActor<'_, D> {
 
 /// Connects and sets the device up, arms its watchdog and reads its state back: an open connection alone does not show
 /// that the device answers, and it may have been switched off, or gone to its safe state, since it was last read.
+// Implements: device_actor.connect
 async fn connect<D: Driver>(
     config: &D::Config,
     clock: Clock,
@@ -343,6 +349,3 @@ async fn sleep_until(clock: Clock, deadline: Option<ClockTime>) {
 fn is_lost<T>(result: &Result<T, CapabilityError>) -> bool {
     matches!(result, Err(CapabilityError::Unavailable(_)))
 }
-
-#[cfg(test)]
-mod tests;

@@ -1,6 +1,6 @@
-# Device layer requirements
+# Device layer and gateway requirements
 
-What the lab's device layers promise, written so that every promise can be traced to the tests that verify it.
+What the lab's device layers and the gateway above them promise, written so that every promise can be traced to the tests that verify it.
 
 Coverage is measured per device: a device's file states what the device does for the lab, and each of its requirements names the tests that verify it.
 What every device on a transport shares is recorded once, centrally, and a device's requirements link to it under **Refines** instead of restating it.
@@ -12,6 +12,7 @@ Each requirement holds one promise that can fail on its own, so that the tests t
 | `devices/` | One file per device: its commands, what its driver guarantees on its own, and its protocol's limits as they apply to it. The coverage unit. | [`ika-rct-digital.md`](devices/ika-rct-digital.md) |
 | `protocols/` | What the drivers assume about a protocol, for every device that speaks it. | [`namur.md`](protocols/namur.md) |
 | `transports/` | How a transport behaves under faults, for every device on it. | [`line.md`](transports/line.md) |
+| `gateway/` | What the gateway promises whoever commands a device through it, whatever the device. | [`device-actor.md`](gateway/device-actor.md) |
 
 The capability traits' contracts are not here: their conformance suites in `lab-capabilities` verify them, and their doc comments state them.
 

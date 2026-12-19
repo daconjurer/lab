@@ -1,0 +1,109 @@
+package device_actor
+import Requirements
+
+Requirements.Document document {
+  title = "Device actor"
+  intro = '''What the gateway promises whoever commands a device through it, whatever the device: the device actor in `lab-gateway`, module `cell::actor`, which owns a device's driver, and the `DeviceHandle` that reaches it.
+    These promises sit above any one device, so they refine nothing.
+
+    Tests:
+
+    - `crates/lab-gateway/tests/device_actor.rs`: the actor and its handle over a scripted driver, on a virtual clock.
+    - `crates/lab-gateway/tests/ika_rct_digital.rs`: the gateway running a simulated RCT digital.'''
+}
+
+Requirements.Gateway_Requirement whole_requests {
+  title     = "a request reaches the device whole, one at a time"
+  shape     = Requirements.Shape.State_Invariant
+  ears      = Requirements.Ears.Ubiquitous
+  statement = "The actor carries out the requests of every caller one at a time, each to its end even if its caller stops waiting, so the commands of one request are never interleaved with another's, nor with a poll's."
+}
+
+Requirements.Gateway_Requirement withdrawn_request {
+  title     = "a request given up before it starts never reaches the device"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  statement = "If a caller stops waiting before its request starts, then the actor drops the request and sends nothing for it, so a command cannot land after its caller has moved on."
+}
+
+Requirements.Gateway_Requirement connect {
+  title     = "a device is connected only once it answers, set up and watched"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Event_Driven
+  statement = "When a connection opens, then the actor sends the device's setup, arms its comms watchdog and reads its state back, in that order, and only then publishes the device as connected, with those readings, and serves requests."
+}
+
+Requirements.Gateway_Requirement state {
+  title     = "the published state never passes an old reading for a current one"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.State_Driven
+  statement = '''While the device is connected, the actor reads its state 1 s after the last reading, delayed by at most the request under way and the watchdog's arming, and publishes it with its time.
+    While the device is recovering, the last readings stay with the time they were taken.'''
+  invariant = "an unavailable device is published without readings"
+}
+
+Requirements.Gateway_Requirement watchdog {
+  title     = "the device's watchdog stays armed while the actor runs, and trips when it stops"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.State_Driven
+  category  = Requirements.Category.Fault_Tolerance
+  tier      = Requirements.Tier.Invariant
+  statement = '''While the device is connected, the actor arms its comms watchdog for 30 s every 5 s, delayed by at most the request or the reading under way, however many requests wait, and again after 1 s if the device's answer made no sense.
+    If the actor stops, then a device with a watchdog goes to its own safe state within 30 s of the last arming.'''
+}
+
+Requirements.Gateway_Requirement short_fault {
+  title     = "a short fault is ridden out"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Complex
+  category  = Requirements.Category.Fault_Tolerance
+  tier      = Requirements.Tier.Invariant
+  statement = '''While the device is recovering, which lasts at most 5 s from when the actor found it lost, requests wait.
+    If the actor reconnects in that time, then it serves them, and asks the read it was interrupted in again, once; a read that loses the device a second time fails with CapabilityError::Unavailable.'''
+}
+
+Requirements.Gateway_Requirement command_not_resent {
+  title     = "an interrupted command fails and is never sent again"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  category  = Requirements.Category.Fault_Tolerance
+  tier      = Requirements.Tier.Invariant
+  statement = "If the device stops answering during a command, then the command fails at once with CapabilityError::Unavailable, its outcome unknown, and the actor never sends it again: sending it again is the caller's decision, to make and to record."
+}
+
+Requirements.Gateway_Requirement refusal {
+  title     = "without the device, requests are refused rather than kept"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  category  = Requirements.Category.Fault_Tolerance
+  tier      = Requirements.Tier.Invariant
+  statement = "If the actor has not reconnected 5 s after it found the device lost, even in the middle of an attempt, then it publishes the device as unavailable and refuses every waiting request with CapabilityError::Unavailable, and every later one at once, until the device is back."
+  invariant = "no request waits more than 5 s for a lost device to come back"
+}
+
+Requirements.Gateway_Requirement garbled_replies {
+  title     = "replies that make no sense cost the connection only when they persist"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  category  = Requirements.Category.Fault_Tolerance
+  tier      = Requirements.Tier.Invariant
+  statement = "If a reading of the state fails because a reply makes no sense, then the actor keeps the connection; if three in a row do, then it drops the connection and recovers the device as if it had stopped answering."
+}
+
+Requirements.Gateway_Requirement reconnect {
+  title      = "a device that comes back is connected again"
+  shape      = Requirements.Shape.Liveness
+  category   = Requirements.Category.Fault_Tolerance
+  tier       = Requirements.Tier.Invariant
+  ongoing    = "the device is recovering or unavailable, and the actor keeps trying to connect, waiting 0.5, 1, 2, 4 and then 5 s between attempts"
+  eventually = "once the device answers again, the actor connects to it and serves requests, with nothing to restart; an outage of up to 10 s does not trip the device's watchdog, so it comes back as it was left"
+}
+
+Requirements.Gateway_Requirement panic {
+  title     = "a panic costs one request, not the device"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  category  = Requirements.Category.Fault_Tolerance
+  tier      = Requirements.Tier.Invariant
+  statement = "If the actor panics during a request, then that request fails with CapabilityError::Unavailable, the device is published as unavailable, and a new actor connects to it and serves the same handles."
+}
