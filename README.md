@@ -150,7 +150,7 @@ Each entry runs from a clean clone with the command under it.
   cargo test -p lab-drivers --test ika_rct_digital_conformance
   ```
 
-- **SiLA 2 over TLS, as an experiment:** the official Python client against a Rust server in 13 cases, and the [certificate rules](https://github.com/daconjurer/lab/tree/main/spikes/sila-tls#certificate-rules) that came out of it.
+- **SiLA 2 over TLS, as an experiment:** the official Python client against a Rust server in 13 cases, and the [certificate rules](https://github.com/daconjurer/lab/blob/main/spikes/sila-tls/README.md#certificate-rules) that came out of it.
   It needs `uv`, `openssl` and `nc`.
 
   ```sh
@@ -182,7 +182,7 @@ docker compose up -d                      # simulator and gateway
 labrun run examples/heat-stir-hold.toml   # heat to 80 °C (critical), stir at 400 rpm, hold
 ```
 
-Open Foxglove, connect to `ws://localhost:8765` and load [`foxglove/layout.json`](https://github.com/daconjurer/lab/blob/main/foxglove/layout.json) to watch the run live.
+Open Foxglove, connect to `ws://localhost:8765` and load `foxglove/layout.json` to watch the run live.
 
 ## Failure demos
 
@@ -197,7 +197,7 @@ Planned: each one will be a documented command and a test in CI.
 
 ## Design decisions
 
-Short records of the decisions behind the design will live in [`docs/adr/`](https://github.com/daconjurer/lab/tree/main/docs/adr) (not written yet):
+Short records of the decisions behind the design will live in `docs/adr/` (not written yet):
 
 - Why a gRPC cell API first, what SiLA 2 adds beside it, and one SiLA 2 server per device in front of a protocol-neutral cell
 - Composable capabilities: transport, protocol client and capability traits, with conformance suites
@@ -207,4 +207,4 @@ Short records of the decisions behind the design will live in [`docs/adr/`](http
 - Onboarding a new lab partner
 - Securing the link to a partner lab: outbound connections from the lab, mutual TLS, secrets, what data leaves the lab, and keeping the plaintext device link off shared networks
 
-How a platform service builds on this will be described in [`docs/integration/platform.md`](https://github.com/daconjurer/lab/blob/main/docs/integration/platform.md), and how LIMS and ELN apps fit in will be described in [`docs/integration/lims-eln.md`](https://github.com/daconjurer/lab/blob/main/docs/integration/lims-eln.md).
+How a platform service builds on this will be described in `docs/integration/platform.md`, and how LIMS and ELN apps fit in will be described in `docs/integration/lims-eln.md`.
