@@ -36,7 +36,7 @@ This is how the project breaks that problem down, from end to end:
 - **Workflows:** recipes sent to one cell or to many, with the next one chosen from the results.
 - **Records:** what happened in every run, and its provenance: who asked for it, which recipe and devices it used, and what went differently from the plan.
 - **People and agents:** both can ask for runs, and the infrastructure puts them under the same checks.
-  Humans in the loop gate what an agent asks for, and both can collaborate to judge what the results mean.
+  What an agent can do on its own is a judgement call for a trained specialist, and people and agents can collaborate to judge what the results mean.
 
 The thinking behind this is in [Ideas](docs/ideas.md).
 

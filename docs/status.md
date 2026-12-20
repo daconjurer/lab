@@ -59,7 +59,7 @@ Each entry runs from a clean clone with the command under it.
 - A robot arm in a cell: a ROS 2 cobot, driven by the gateway over Zenoh.
 - More devices: a syringe pump next, then chillers, the Polar Bear Plus reaction platform and the Büchi R-300 rotary evaporator.
 - A platform service for many labs: API, workflow queue and monitoring, with a dispatcher in each lab.
-- Agents that trigger recipes behind a person's approval: see [agents and robots](agents.md).
+- Agents that can trigger recipes, with a person's approval where a trained specialist judges it is needed: see [agents and robots](agents.md).
 
 ## Planned quickstart
 

@@ -28,6 +28,6 @@ These are the ideas I am trying out:
 ## Where it could lead
 
 If these ideas hold up, a workflow could send recipes to one cell or to many, and choose the next one from the results.
-An AI agent could write some of those recipes, under the same checks as a person and with a person approving each run.
+An AI agent could write some of those recipes, under the same checks as a person and with a trained specialist judging which runs need approval.
 
 They are one way to approach the problem, shaped by the labs and devices I have worked with, and other labs will have good reasons to do it differently.
