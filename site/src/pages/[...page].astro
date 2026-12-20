@@ -114,6 +114,18 @@ const html = (await doc.compiledContent()).replace(
         startOnLoad: false,
         theme: "base",
         fontFamily: getComputedStyle(document.body).fontFamily,
+        // Compact layouts, so the text stays readable when a diagram is scaled to the column.
+        // Dagre, because the default ELK layout ignores the spacing options.
+        layout: "dagre",
+        flowchart: {
+          minNodeWidth: 0,
+          wrappingWidth: 110,
+          nodeSpacing: 12,
+          rankSpacing: 64,
+          padding: 8,
+          subGraphTitleMargin: { top: 4, bottom: 16 },
+        },
+        sequence: { wrap: true, width: 220, actorMargin: 50 },
         themeVariables: {
           darkMode: isDark(),
           background: bg,
@@ -156,7 +168,6 @@ const html = (await doc.compiledContent()).replace(
     --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     --content: 44rem;
-    --wide: 64rem;
   }
 
   :root[data-theme="light"] {
@@ -183,7 +194,7 @@ const html = (await doc.compiledContent()).replace(
     display: flex;
     align-items: center;
     gap: 1.25rem;
-    width: min(var(--wide), 100% - 3rem);
+    width: min(var(--content), 100% - 3rem);
     margin: 0 auto;
     padding-top: 1.25rem;
     font: 0.8125rem var(--mono);
@@ -253,30 +264,13 @@ const html = (await doc.compiledContent()).replace(
     background: linear-gradient(to right, currentColor 50%, transparent 50%);
   }
 
-  /* Prose in a reading column; tables, code and diagrams may use a wider one. */
+  /* One column: text, tables, code and diagrams all have the same width. */
   main {
     display: grid;
-    grid-template-columns:
-      [wide-start] minmax(1.5rem, 1fr)
-      [content-start] min(var(--content), 100% - 3rem)
-      [content-end] minmax(1.5rem, 1fr)
-      [wide-end];
+    grid-template-columns: minmax(0, 1fr);
+    width: min(var(--content), 100% - 3rem);
+    margin: 0 auto;
     padding-bottom: 4rem;
-  }
-
-  main > * {
-    grid-column: content;
-    min-width: 0;
-  }
-
-  main > table,
-  main > pre,
-  main > .diagram {
-    grid-column: wide;
-    justify-self: center;
-    /* Never narrower than the prose, so short ones line up with it. */
-    min-width: min(var(--content), 100% - 3rem);
-    max-width: min(var(--wide), 100% - 3rem);
   }
 
   h1 {
@@ -377,8 +371,7 @@ const html = (await doc.compiledContent()).replace(
   }
 
   table {
-    display: block;
-    overflow-x: auto;
+    width: 100%;
     margin: 0.5rem 0 1.75rem;
     border-collapse: collapse;
     font-size: 0.9375rem;
@@ -403,9 +396,16 @@ const html = (await doc.compiledContent()).replace(
     white-space: nowrap;
   }
 
-  /* On narrow screens, scroll the table rather than crush the prose column. */
-  td:last-child {
-    min-width: 16rem;
+  /* On narrow screens, scroll the table rather than crush its text. */
+  @media (max-width: 44rem) {
+    table {
+      display: block;
+      overflow-x: auto;
+    }
+
+    td:last-child {
+      min-width: 16rem;
+    }
   }
 
   footer {
