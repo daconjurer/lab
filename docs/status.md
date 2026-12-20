@@ -36,7 +36,8 @@ Each entry runs from a clean clone with the command under it.
 - The gateway, with its devices listed in a `cell.toml` file, its gRPC cell API over TLS, a live Foxglove view and MCAP recording; today only its crate and module layout exist.
 - A Docker Compose stack with the simulator and the gateway.
 - Cell runs with a lease, and a safe state when the lease expires.
-- The recipe runner, `labrun`, and workflows on Prefect.
+- The recipe runner and `labrun`, its command-line client.
+- Workflows on Prefect and the facility dispatcher, which together do part of the work of an MES: queueing recipes, handing them to the cells and keeping the run history.
 - A second simulated cell, to share recipes between two.
 - Failure demos as end-to-end tests in CI.
 - Pages on how a platform service builds on this, and how it connects to a lab's existing LIMS and ELN.
@@ -46,8 +47,8 @@ Each entry runs from a clean clone with the command under it.
   - Why MCAP and Foxglove
   - The cell lease and the safe state
   - Workflows, retries and critical actions
-  - Onboarding a new lab partner
-  - Securing a partner lab
+  - Bringing a new lab on board
+  - Connecting a lab securely
 
 ## Later
 
@@ -57,7 +58,7 @@ Each entry runs from a clean clone with the command under it.
 - A durable command journal in the gateway, so a crashed client can ask whether its command ran.
 - A robot arm in a cell: a ROS 2 cobot, driven by the gateway over Zenoh.
 - More devices: a syringe pump next, then chillers, the Polar Bear Plus reaction platform and the Büchi R-300 rotary evaporator.
-- A platform service for many partners: API, workflow queue and monitoring, with a dispatcher in each lab.
+- A platform service for many labs: API, workflow queue and monitoring, with a dispatcher in each lab.
 - Agents that trigger recipes behind a person's approval: see [agents and robots](agents.md).
 
 ## Planned quickstart
