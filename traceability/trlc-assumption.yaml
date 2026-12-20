@@ -5,9 +5,7 @@ inputs:
   - ../requirements/devices/ika_rct_digital.trlc
 conversion-rules:
   - package: Requirements
-    record-type: Protocol_Requirement
+    record-type: Assumption
     namespace: req
     description-fields: title
-    tags:
-      - refines
     justification-down-fields: review

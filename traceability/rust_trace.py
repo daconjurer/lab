@@ -7,7 +7,7 @@ Only integration tests, in a crate's `tests/`, are evidence: a `Verifies:` tag o
 since requirements are verified where the crate is used, not inside it.
 
 A function names what it implements in a plain comment, kept out of its docs, as
-`// Implements: ika_rct_digital.setpoint_held`.
+`// Implements: ika_rct_digital.temperature_held`.
 Only tagged functions are reported.
 
 Usage, run from the repository root:
@@ -55,7 +55,7 @@ def tagged(crate: Path, tag: re.Pattern[str], name: Callable[[Path, Path, str], 
 
 
 def by_crate(crate: Path, _source: Path, function: str) -> str:
-    """A test by its crate and function name, as `lab-drivers::setpoint_held`."""
+    """A test by its crate and function name, as `lab-drivers::a_reply_within_the_timeout_is_read`."""
     return f"{crate.name}::{function}"
 
 

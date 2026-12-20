@@ -1,6 +1,6 @@
 """Counts the requirements in a LOBSTER report by the kind of evidence that covers them.
 
-LOBSTER shows a tested requirement that stands alone and one covered only by review both as JUSTIFIED.
+LOBSTER shows a tested requirement that stands alone, one covered only by review, and an assumption all as JUSTIFIED.
 The counts are printed, and written into the report, whose HTML page shows them at the top.
 
 Usage: `coverage_kinds.py <report.lobster>`
@@ -12,7 +12,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-KINDS = ("Tested", "Tested, standing alone", "Review only", "Not covered")
+KINDS = ("Tested", "Tested, standing alone", "Review only", "Assumptions", "Not covered")
 
 
 def kinds(report: dict[str, Any]) -> dict[str, int]:
@@ -28,6 +28,8 @@ def kinds(report: dict[str, Any]) -> dict[str, int]:
         item = items[tag][1]
         if item["tracing_status"] not in ("OK", "JUSTIFIED"):
             return "Not covered"
+        if item.get("kind") == "Assumption":
+            return "Assumptions"
         if not tested(tag):
             return "Review only"
         return "Tested, standing alone" if item["just_up"] else "Tested"

@@ -148,6 +148,8 @@ pub trait Heating {
     /// Fails, sending nothing, with [`OutOfRange`](CapabilityError::OutOfRange) for a target outside
     /// [`temperature_limits`](Self::temperature_limits), or [`Resolution`](CapabilityError::Resolution) for one off
     /// their step.
+    /// If the device does not take the new target, the call fails, and heating that was on may carry on at the old one:
+    /// whether to stop it is the caller's to decide.
     fn set_target_temperature(
         &mut self,
         target: Temperature,
@@ -174,6 +176,8 @@ pub trait Stirring {
     /// Sets the target speed and starts stirring at it; stirring already on moves to the new speed.
     /// Fails, sending nothing, with [`OutOfRange`](CapabilityError::OutOfRange) for a speed outside
     /// [`speed_limits`](Self::speed_limits), or [`Resolution`](CapabilityError::Resolution) for one off their step.
+    /// If the device does not take the new target, the call fails, and stirring that was on may carry on at the old
+    /// speed: whether to stop it is the caller's to decide.
     fn set_target_speed(
         &mut self,
         target: RotationalSpeed,

@@ -78,7 +78,7 @@ trace online="": (requirements "1")
     if [ "$tests" -ne 0 ] && [ "$tests" -ne 100 ]; then
         exit "$tests"
     fi
-    for level in transport protocol device; do
+    for level in transport assumption device; do
         uv run lobster-trlc --config "trlc-$level.yaml" --out "req-$level.lobster"
     done
     uv run python rust_trace.py tests ../target/nextest/default/junit.xml ../crates/lab-transport=tests-transport.lobster ../crates/lab-drivers=tests-device.lobster

@@ -5,16 +5,15 @@ levels:
     source: [req-transport.lobster]
     # Its own tests verify it; the devices that refine it add to that, but are not required.
     requires: [[Transport tests]]
-  - name: Protocol requirements
+  - name: Assumptions
     kind: requirements
-    source: [req-protocol.lobster]
-    # A protocol is verified through the devices that speak it, or justified by review.
-    requires: [[Device requirements]]
+    source: [req-assumption.lobster]
+    # Taken as given, and justified by review; the device requirements that rely on one trace to it.
   - name: Device requirements
     kind: requirements
     source: [req-device.lobster]
-    # Refines a shared requirement, or justifies standing alone; needs passing tests, or review.
-    trace-to: [Transport requirements, Protocol requirements]
+    # Refines a shared requirement, relies on an assumption, or justifies standing alone; needs passing tests.
+    trace-to: [Transport requirements, Assumptions]
     requires: [[Device tests]]
   - name: Transport tests
     kind: activity

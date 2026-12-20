@@ -2,25 +2,21 @@
 
 # NAMUR
 
-What NAMUR, the line protocol of IKA's and other lab devices, implies for every device that speaks it.
+What the drivers assume about NAMUR, the line protocol of IKA's and other lab devices.
 A device whose dialect differs says so in its own file.
 
-<a id="namur.unconfirmed_write"></a>
-## namur.unconfirmed_write: a write is sent, not confirmed
+<a id="namur.no_write_reply"></a>
+## namur.no_write_reply: a write has no reply
 
-- **Shape:** Stated limit.
-- **EARS pattern:** none.
-- **Requirement:** NAMUR writes (setpoints, start and stop) have no reply, so a client returns once a write is sent.
-  If the device never gets a write, or ignores it, then the call still succeeds; if the link is lost, then the write's call may succeed and the next request fails.
-  A guarantee that a write took effect has to come from reading the device back, where the device can report it.
-- **Verified by:** the requirements that refine it: [`ika_rct_digital.unconfirmed_write`](../devices/ika-rct-digital.md#ika_rct_digital.unconfirmed_write), [`ika_rct_digital.setpoint_held`](../devices/ika-rct-digital.md#ika_rct_digital.setpoint_held).
+- **Kind:** assumption about the device or its protocol.
+- **Assumption:** NAMUR writes (setpoints, start and stop) have no reply.
+  A device that never gets a write, or ignores it, says nothing, and a write sent just before the link is lost looks sent.
+- **Relied on by:** [`ika_rct_digital.unconfirmed_write`](../devices/ika-rct-digital.md#ika_rct_digital.unconfirmed_write), [`ika_rct_digital.temperature_held`](../devices/ika-rct-digital.md#ika_rct_digital.temperature_held), [`ika_rct_digital.speed_held`](../devices/ika-rct-digital.md#ika_rct_digital.speed_held).
+- **Verified by:** review: checked per device against its manual when the device's spec is written.
 
 <a id="namur.no_status"></a>
 ## namur.no_status: on and off cannot be read
 
-- **Shape:** Stated limit.
-- **EARS pattern:** none.
-- **Category:** Maintainability.
-- **Verification tier:** Review.
-- **Requirement:** The NAMUR command set has reads for values and setpoints, but none for whether a function such as heating or stirring is on, so a start or a stop cannot be confirmed by reading it back.
+- **Kind:** assumption about the device or its protocol.
+- **Assumption:** The NAMUR command set has reads for values and setpoints, but none for whether a function such as heating or stirring is on.
 - **Verified by:** review: checked per device against its manual when the device's spec is written.

@@ -12,7 +12,7 @@ Requirements.Document document {
 
     - `crates/lab-drivers/tests/ika_rct_digital_sim.rs`: the client and the driver against the simulated RCT digital, every command and every fault kind.
     - `crates/lab-drivers/tests/ika_rct_digital.rs`: every command's exact wire bytes against a scripted device.
-    - `crates/lab-drivers/tests/ika_rct_digital_conformance.rs`: the capability traits' contracts, which are not restated here.'''
+    - `crates/lab-drivers/tests/ika_rct_digital_conformance.rs`: the capability traits' contracts, which are not restated here, and the watchdog's safety requirement.'''
 }
 
 Requirements.Device_Requirement reads {
@@ -27,17 +27,40 @@ Requirements.Device_Requirement writes {
   title      = "writes reach the device"
   shape      = Requirements.Shape.Operation_Contract
   ears       = Requirements.Ears.Event_Driven
-  statement  = '''When each write is sent (`set_temperature_setpoint`, `set_speed_setpoint`, `start_heating`, `stop_heating`, `start_stirring`, `stop_stirring`, `set_mode_a`, `arm_watchdog`), then the device applies it as the spec says, and `arm_watchdog` checks that the device's echo carries its time.
-    An argument outside the spec's range is refused, and nothing is sent.'''
+  statement  = "When each write is sent (`set_temperature_setpoint`, `set_speed_setpoint`, `start_heating`, `stop_heating`, `start_stirring`, `stop_stirring`, `set_mode_a`, `arm_watchdog`), then the device applies it as the spec says."
   standalone = "the RCT digital's own command set"
+}
+
+Requirements.Device_Requirement out_of_range {
+  title      = "an argument outside the spec's range is refused"
+  shape      = Requirements.Shape.Operation_Contract
+  ears       = Requirements.Ears.Unwanted_Behaviour
+  statement  = "If a write's argument is outside the spec's range, then the client refuses it with `OutOfRange`, and nothing is sent."
+  standalone = "the RCT digital's own command set"
+}
+
+Requirements.Device_Requirement watchdog_echo {
+  title      = "arming the watchdog checks the device's echo"
+  shape      = Requirements.Shape.Operation_Contract
+  ears       = Requirements.Ears.Unwanted_Behaviour
+  statement  = "If the device's echo of `arm_watchdog` does not carry the time sent, then the call fails with `Malformed`."
+  standalone = "the RCT digital echoes its watchdog command, unlike its other writes"
 }
 
 Requirements.Device_Requirement faults {
   title     = "the transport's failures reach the caller unchanged"
   shape     = Requirements.Shape.Operation_Contract
   ears      = Requirements.Ears.Unwanted_Behaviour
-  statement = "If the transport fails a request, then the client fails the call with `Transport`, carrying the transport's error unchanged, and keeps no state of its own, so a new connection works as the transport promises."
-  refines   = [line_transport.lost_link, line_transport.junk_reply, line_transport.reconnect]
+  statement = "If the transport fails a request, then the client fails the call with `Transport`, carrying the transport's error unchanged."
+  refines   = [line_transport.fails_in_time, line_transport.refuses_after_close, line_transport.junk_reply]
+}
+
+Requirements.Device_Requirement new_connection {
+  title     = "after a fault, a new client works"
+  shape     = Requirements.Shape.Liveness
+  ongoing   = "a fault failed a call, and the fault has ended."
+  eventually = "a new client connects and works, even while the owner still holds the old one: the client keeps no state of its own."
+  refines   = [line_transport.closes_on_failure, line_transport.reconnect]
 }
 
 Requirements.Device_Requirement unconfirmed_write {
@@ -45,26 +68,57 @@ Requirements.Device_Requirement unconfirmed_write {
   shape     = Requirements.Shape.Operation_Contract
   ears      = Requirements.Ears.Unwanted_Behaviour
   statement = "Every write but `arm_watchdog` returns once it is sent; `arm_watchdog` waits for the device's echo."
-  refines   = [namur.unconfirmed_write]
+  relies_on = [namur.no_write_reply]
 }
 
-// Refines by reading back what NAMUR does not confirm.
-// The path where the device takes the target is also covered by the conformance suites.
-Requirements.Device_Requirement setpoint_held {
-  title     = "a target is set only if the device holds it"
+Requirements.Device_Requirement temperature_held {
+  title     = "a target temperature is set only if the device holds it"
   shape     = Requirements.Shape.Operation_Contract
   ears      = Requirements.Ears.Complex
-  statement = '''When a target temperature or speed is set through the capabilities, then the driver reads the setpoint back before it starts heating or stirring, and returns Ok only if the device holds the target.
-    If the device does not hold it, then the call fails with `CapabilityError::Device`, and heating or stirring is not started.'''
-  refines   = [namur.unconfirmed_write]
+  statement = '''When a target temperature is set through the capabilities, then the driver reads the setpoint back before it starts heating, and returns Ok only if the device holds the target.
+    If the device does not hold it, then the call fails with `CapabilityError::Device`, and the driver sends nothing more: heating that was off stays off, and heating that was on carries on at the target the device holds.'''
+  relies_on = [namur.no_write_reply]
 }
 
-Requirements.Device_Requirement start_unconfirmed {
-  title     = "starting and stopping cannot be confirmed"
-  shape     = Requirements.Shape.Stated_Limit
-  statement = "The driver cannot confirm that a start or a stop of heating or stirring took effect; a caller that needs to know reads the temperature or the speed over time."
-  category  = Requirements.Category.Maintainability
-  tier      = Requirements.Tier.Review
-  review    = "a stated limit of the protocol, reviewed with `namur.no_status`"
-  refines   = [namur.no_status]
+Requirements.Device_Requirement speed_held {
+  title     = "a target speed is set only if the device holds it"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Complex
+  statement = '''When a target speed is set through the capabilities, then the driver reads the setpoint back before it starts stirring, and returns Ok only if the device holds the target.
+    If the device does not hold it, then the call fails with `CapabilityError::Device`, and the driver sends nothing more: stirring that was off stays off, and stirring that was on carries on at the speed the device holds.'''
+  relies_on = [namur.no_write_reply]
+}
+
+// The tier is Invariant because the timeout is a fixed bound on the run's clock.
+Requirements.Device_Requirement watchdog_trips {
+  title     = "the device stops when the host goes silent"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Complex
+  category  = Requirements.Category.Safety
+  tier      = Requirements.Tier.Invariant
+  statement = '''While the watchdog is armed, if the host sends nothing for longer than the armed timeout, then the device stops heating and stirring.
+    While the host re-arms it within the timeout, it does not trip.
+    A timeout outside the spec's range is refused, and nothing is sent.'''
+  relies_on = [watchdog_stops]
+}
+
+Requirements.Assumption watchdog_stops {
+  title     = "the device's watchdog stops heating and stirring"
+  kind      = Requirements.Assumption_Kind.Environment
+  statement = "Armed with `OUT_WD1@m`, the device switches heating and stirring off and shows error 2 when no command arrives for `m` seconds."
+  review    = "checked against the operating instructions, section Interfaces and outputs; the simulator models it"
+}
+
+Requirements.Assumption start_unconfirmed {
+  title     = "a caller reads back whether heating or stirring started"
+  kind      = Requirements.Assumption_Kind.Use
+  statement = "The driver cannot confirm that a start or a stop of heating or stirring took effect (`namur.no_status`), so a caller that needs to know reads the temperature or the speed over time."
+  review    = "checked where the gateway starts heating or stirring"
+}
+
+Requirements.Assumption failed_change {
+  title     = "a caller acts on a failed setpoint change"
+  kind      = Requirements.Assumption_Kind.Use
+  statement = "A caller whose setpoint change fails stops heating or stirring, or applies its safe state, if running on at the target the device still holds is unsafe."
+  review    = "checked where the gateway applies a run's safe state"
 }

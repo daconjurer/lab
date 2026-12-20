@@ -23,6 +23,8 @@ use tokio::net::TcpListener;
 const SPEED: f64 = 20.0;
 /// The client's timeout, in virtual time: 100 ms of real time.
 const TIMEOUT: Duration = Duration::from_secs(2);
+/// How late a timeout may fire, in virtual time: 25 ms of real time, as the driver tests allow.
+const SCHEDULING: Duration = Duration::from_millis(500);
 /// Generous bound, in virtual time, for things that must happen, so slow CI machines do not flake: 5 s of real time.
 const EVENTUALLY: Duration = Duration::from_secs(100);
 
@@ -125,7 +127,7 @@ async fn commands_are_paced_on_the_shared_clock() {
     assert!(run.clock.now() - before >= gap);
 }
 
-/// Verifies: line_transport.lost_link
+/// Verifies: line_transport.refuses_after_close
 #[tokio::test]
 async fn no_reply_times_out_and_closes_the_connection() {
     let run = start().await;
@@ -146,7 +148,7 @@ async fn no_reply_times_out_and_closes_the_connection() {
     );
 }
 
-/// Verifies: line_transport.lost_link
+/// Verifies: line_transport.closes_on_failure
 #[tokio::test]
 async fn a_timeout_closes_the_socket() {
     // A fake device that takes the command and never replies, then reads until the client's end closes; on the real
@@ -192,7 +194,37 @@ async fn a_timeout_closes_the_socket() {
     drop(transport);
 }
 
-/// Verifies: line_transport.lost_link
+/// Each way a link is lost fails the request within the timeout plus the format's `min_gap`; one that times out waits
+/// the whole timeout first.
+/// Verifies: line_transport.fails_in_time
+#[tokio::test]
+async fn a_lost_link_fails_the_request_within_the_timeout() {
+    for (kind, times_out) in [
+        (FaultKind::NoReply, true),
+        (FaultKind::Slow(2 * TIMEOUT), true),
+        (FaultKind::Drop, false),
+    ] {
+        let run = start().await;
+        let mut transport = run.connect().await;
+        run.fault(kind, Span::Once);
+        let before = run.clock.now();
+        let result = transport.request("IN_PV_1", &[]).await;
+        let elapsed = run.clock.now() - before;
+        assert!(result.is_err(), "{kind:?} gave {result:?}");
+        assert!(
+            elapsed <= TIMEOUT + echo::FORMAT.min_gap + SCHEDULING,
+            "{kind:?} failed after {elapsed:?}"
+        );
+        if times_out {
+            assert!(
+                elapsed >= TIMEOUT,
+                "{kind:?} timed out early, after {elapsed:?}"
+            );
+        }
+    }
+}
+
+/// Verifies: line_transport.fails_in_time
 #[tokio::test]
 async fn a_slow_reply_times_out() {
     let run = start().await;
@@ -243,7 +275,7 @@ async fn an_over_long_reply_is_malformed() {
     );
 }
 
-/// Verifies: line_transport.lost_link, line_transport.reconnect
+/// Verifies: line_transport.fails_in_time, line_transport.refuses_after_close, line_transport.reconnect
 #[tokio::test]
 async fn drop_disconnects_and_closes_the_connection() {
     let run = start().await;
@@ -261,7 +293,7 @@ async fn drop_disconnects_and_closes_the_connection() {
     assert_eq!(fresh.request("IN_PV_1", &[]).await, Ok("IN_PV_1".into()));
 }
 
-/// Verifies: line_transport.lost_link, line_transport.reconnect
+/// Verifies: line_transport.fails_in_time, line_transport.reconnect
 #[tokio::test]
 async fn offline_refuses_connections_until_the_fault_ends() {
     let run = start().await;
