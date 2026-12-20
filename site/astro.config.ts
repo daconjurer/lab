@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "astro/config";
 
-const readme = fileURLToPath(new URL("../README.md", import.meta.url));
+const sources = ["../README.md", "../docs"].map((path) => fileURLToPath(new URL(path, import.meta.url)));
 
 export default defineConfig({
   // GitHub Pages serves the project under its repository name.
@@ -16,15 +16,15 @@ export default defineConfig({
       defaultColor: false,
     },
   },
-  // The page imports README.md from the repo root, outside this project.
+  // The page imports README.md and docs/ from the repo root, outside this project.
   vite: {
     server: { fs: { allow: [".."] } },
-    // Vite only watches this project, so reload the page when the README changes.
+    // Vite only watches this project, so reload the page when they change.
     plugins: [
       {
-        name: "watch-readme",
+        name: "watch-docs",
         configureServer(server) {
-          server.watcher.add(readme);
+          server.watcher.add(sources);
         },
       },
     ],

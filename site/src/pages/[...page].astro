@@ -1,10 +1,50 @@
 ---
-// The README is the only copy of the text: render it as the page.
-import { Content, getHeadings } from "../../../README.md";
+// The Markdown files are the only copy of the text: render each one as a page, with a tab.
+import * as readme from "../../../README.md";
+import * as agents from "../../../docs/agents.md";
+import * as architecture from "../../../docs/architecture.md";
+import * as dev from "../../../docs/dev.md";
+import * as ideas from "../../../docs/ideas.md";
+import * as status from "../../../docs/status.md";
 
-const title = getHeadings()[0]?.text ?? "lab";
+export function getStaticPaths() {
+  // Every file in docs/architecture/ is a page under the Architecture tab.
+  const subpages = Object.entries(import.meta.glob<typeof architecture>("../../../docs/architecture/*.md", { eager: true }));
+  const pages = [
+    { page: undefined, tab: "Home", file: "README.md", doc: readme },
+    { page: "architecture", tab: "Architecture", file: "docs/architecture.md", doc: architecture },
+    { page: "status", tab: "Status", file: "docs/status.md", doc: status },
+    { page: "agents", tab: "Agents", file: "docs/agents.md", doc: agents },
+    { page: "dev", tab: "Dev", file: "docs/dev.md", doc: dev },
+    // Linked from Home, with no tab of its own.
+    { page: "ideas", file: "docs/ideas.md", doc: ideas },
+  ];
+  const tabs = pages.flatMap(({ page, tab }) => (tab ? [{ page, tab }] : []));
+  const untabbed = subpages.map(([path, doc]) => {
+    const file = path.replace(/^(\.\.\/)+/, "");
+    return { page: file.replace(/^docs\/|\.md$/g, ""), file, doc };
+  });
+  return [...pages, ...untabbed].map(({ page, file, doc }) => ({ params: { page }, props: { file, doc, tabs } }));
+}
+
+const { file, doc, tabs } = Astro.props;
+const { page } = Astro.params;
+// A page without a tab highlights the one it sits under, or Home.
+const current = tabs.find((t) => t.page && `${page}/`.startsWith(`${t.page}/`)) ?? tabs[0];
 // GitHub Pages serves the site under /lab, so local paths start from the base, with one trailing slash.
 const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const href = (name?: string) => (name ? `${base}${name}/` : base);
+
+const heading = doc.getHeadings()[0]?.text ?? "lab";
+const title = page ? `${heading} - lab` : heading;
+// The files link to each other by relative path, for GitHub; here those links go to the pages.
+const html = (await doc.compiledContent()).replace(
+  /href="(?![\w+.-]+:|[/#])([^"#]+)\.md(#[^"]*)?"/g,
+  (_, path: string, anchor = "") => {
+    const target = new URL(path, `file:///${file}`).pathname.replace(/^\/(docs\/)?/, "");
+    return `href="${href(target === "README" ? undefined : target)}${anchor}"`;
+  },
+);
 ---
 
 <!doctype html>
@@ -27,15 +67,24 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
   </head>
   <body>
     <header>
+      <nav aria-label="Pages">
+        {
+          tabs.map((t) => (
+            <a href={href(t.page)} aria-current={t !== current ? undefined : t.page === page ? "page" : "true"}>
+              {t.tab}
+            </a>
+          ))
+        }
+      </nav>
       <a href="https://github.com/daconjurer/lab">GitHub</a>
       <button type="button" id="theme" aria-label="Toggle dark theme">
         <span aria-hidden="true"></span>
       </button>
     </header>
     <main>
-      <Content />
+      <Fragment set:html={html} />
     </main>
-    <footer>Rendered from the repository's README.md.</footer>
+    <footer>Rendered from the repository's {file}.</footer>
   </body>
 </html>
 
@@ -79,6 +128,18 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
         startOnLoad: false,
         theme: "base",
         fontFamily: getComputedStyle(document.body).fontFamily,
+        // Compact layouts, so the text stays readable when a diagram is scaled to the column.
+        // Dagre, because the default ELK layout ignores the spacing options.
+        layout: "dagre",
+        flowchart: {
+          minNodeWidth: 0,
+          wrappingWidth: 110,
+          nodeSpacing: 12,
+          rankSpacing: 64,
+          padding: 8,
+          subGraphTitleMargin: { top: 4, bottom: 16 },
+        },
+        sequence: { wrap: true, width: 220, actorMargin: 50, boxMargin: 26 },
         themeVariables: {
           darkMode: isDark(),
           background: bg,
@@ -121,7 +182,6 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
     --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     --content: 44rem;
-    --wide: 64rem;
   }
 
   :root[data-theme="light"] {
@@ -146,13 +206,43 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
 
   header {
     display: flex;
-    justify-content: flex-end;
     align-items: center;
     gap: 1.25rem;
-    width: min(var(--wide), 100% - 3rem);
+    width: min(var(--content), 100% - 3rem);
     margin: 0 auto;
     padding-top: 1.25rem;
     font: 0.8125rem var(--mono);
+  }
+
+  /* Tabs; on narrow screens they wrap below the other controls. */
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.25rem;
+    margin-right: auto;
+  }
+
+  nav a {
+    padding: 0.25rem 0;
+    border-bottom: 2px solid transparent;
+  }
+
+  nav a[aria-current] {
+    border-bottom-color: var(--accent);
+    color: var(--fg);
+  }
+
+  @media (max-width: 44rem) {
+    header {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    nav {
+      order: 1;
+      column-gap: 0.75rem;
+      width: 100%;
+    }
   }
 
   header a {
@@ -188,30 +278,13 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
     background: linear-gradient(to right, currentColor 50%, transparent 50%);
   }
 
-  /* Prose in a reading column; tables, code and diagrams may use a wider one. */
+  /* One column: text, tables, code and diagrams all have the same width. */
   main {
     display: grid;
-    grid-template-columns:
-      [wide-start] minmax(1.5rem, 1fr)
-      [content-start] min(var(--content), 100% - 3rem)
-      [content-end] minmax(1.5rem, 1fr)
-      [wide-end];
+    grid-template-columns: minmax(0, 1fr);
+    width: min(var(--content), 100% - 3rem);
+    margin: 0 auto;
     padding-bottom: 4rem;
-  }
-
-  main > * {
-    grid-column: content;
-    min-width: 0;
-  }
-
-  main > table,
-  main > pre,
-  main > .diagram {
-    grid-column: wide;
-    justify-self: center;
-    /* Never narrower than the prose, so short ones line up with it. */
-    min-width: min(var(--content), 100% - 3rem);
-    max-width: min(var(--wide), 100% - 3rem);
   }
 
   h1 {
@@ -295,6 +368,20 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
     background-color: var(--surface) !important;
   }
 
+  /* Step numbers in sequence diagrams: mermaid ties the circle to the arrow
+     colour and scopes its styles by id, hence !important. */
+  figure svg [id$="-sequencenumber"] circle {
+    r: 9px;
+    fill: #cfe6ff !important;
+    stroke: #438dd5;
+  }
+
+  figure svg .sequenceNumber {
+    fill: #0b2a4a !important;
+    font-size: 13px !important;
+    font-weight: 700;
+  }
+
   /* Hide mermaid source until the script swaps in the diagram. */
   :root[data-js] pre:has(> code.language-mermaid) {
     visibility: hidden;
@@ -312,8 +399,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
   }
 
   table {
-    display: block;
-    overflow-x: auto;
+    width: 100%;
     margin: 0.5rem 0 1.75rem;
     border-collapse: collapse;
     font-size: 0.9375rem;
@@ -338,9 +424,16 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
     white-space: nowrap;
   }
 
-  /* On narrow screens, scroll the table rather than crush the prose column. */
-  td:last-child {
-    min-width: 16rem;
+  /* On narrow screens, scroll the table rather than crush its text. */
+  @media (max-width: 44rem) {
+    table {
+      display: block;
+      overflow-x: auto;
+    }
+
+    td:last-child {
+      min-width: 16rem;
+    }
   }
 
   footer {

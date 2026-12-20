@@ -1,0 +1,73 @@
+# Status
+
+What runs today, what comes next, and what is planned for later.
+
+## Working now
+
+Each entry runs from a clean clone with the command under it.
+
+- **Lab simulator:** an IKA RCT digital hotplate stirrer on its real protocol, with virtual time and five kinds of fault.
+
+  ```sh
+  cargo run -p labsim --example ika_rct_digital
+  ```
+
+- **Line transport and RCT digital driver,** tested against the simulator, faults included.
+
+  ```sh
+  cargo test -p lab-transport -p lab-drivers
+  ```
+
+- **Capability traits:** `Heating`, `Stirring` and `CommsWatchdog`, each with a conformance suite that the driver passes.
+
+  ```sh
+  cargo test -p lab-drivers --test ika_rct_digital_conformance
+  ```
+
+- **SiLA 2 over TLS, as an experiment:** the official Python client against a Rust server in 13 cases, and the [certificate rules](https://github.com/daconjurer/lab/blob/main/spikes/sila-tls/README.md#certificate-rules) that came out of it.
+  It needs `uv`, `openssl` and `nc`.
+
+  ```sh
+  spikes/sila-tls/matrix.sh
+  ```
+
+## Next
+
+- The gateway, with its devices listed in a `cell.toml` file, its gRPC cell API over TLS, a live Foxglove view and MCAP recording; today only its crate and module layout exist.
+- A Docker Compose stack with the simulator and the gateway.
+- Cell runs with a lease, and a safe state when the lease expires.
+- The recipe runner and `labrun`, its command-line client.
+- Workflows on Prefect and the facility dispatcher, which together do part of the work of an MES: queueing recipes, handing them to the cells and keeping the run history.
+- A second simulated cell, to share recipes between two.
+- Failure demos as end-to-end tests in CI.
+- Pages on how a platform service builds on this, and how it connects to a lab's existing LIMS and ELN.
+- Short records of the decisions behind the design:
+  - Why a gRPC cell API first, and SiLA 2 beside it
+  - Composable device capabilities
+  - Why MCAP and Foxglove
+  - The cell lease and the safe state
+  - Workflows, retries and critical actions
+  - Bringing a new lab on board
+  - Connecting a lab securely
+
+## Later
+
+- SiLA 2 servers, one per device, on the same cell lease.
+- Mutual TLS between the facility dispatcher and each cell's runner, so only the dispatcher can send it recipes.
+- A failure policy per recipe: carry on, or stop safely.
+- A durable command journal in the gateway, so a crashed client can ask whether its command ran.
+- A robot arm in a cell: a ROS 2 cobot, driven by the gateway over Zenoh.
+- More devices: a syringe pump next, then chillers, the Polar Bear Plus reaction platform and the Büchi R-300 rotary evaporator.
+- A platform service for many labs: API, workflow queue and monitoring, with a dispatcher in each lab.
+- Agents that can trigger recipes, with a person's approval where a trained specialist judges it is needed: see [agents and robots](agents.md).
+
+## Planned quickstart
+
+Available once the gateway and runner land.
+
+```sh
+docker compose up -d                      # simulator and gateway
+labrun run examples/heat-stir-hold.toml   # heat to 80 °C (critical), stir at 400 rpm, hold
+```
+
+Open Foxglove, connect to `ws://localhost:8765` and load `foxglove/layout.json` to watch the run live.
