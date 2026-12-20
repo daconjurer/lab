@@ -7,6 +7,14 @@ Instruments that ship their own SiLA 2 server are reached the other way, as devi
 
 ## How recipes reach the cells
 
+| In the diagram | Meaning |
+|---|---|
+| Blue | In the slice's scope; the [status page](status.md) says what runs today. |
+| Grey | Outside the slice. |
+| Dashed outline | Planned, see [Later](status.md#later). |
+| Dotted line | Described, not built. |
+| Cell core | Uses no protocol: each server translates its own protocol onto it, and every server takes the same cell lease. |
+
 ```mermaid
 flowchart TB
     platform["<b>Platform, LIMS, ELN</b>"]
@@ -61,14 +69,6 @@ flowchart TB
     style cell fill:none,stroke:#888
     style gateway fill:none,stroke:#888
 ```
-
-| In the diagram | Meaning |
-|---|---|
-| Blue | In the slice's scope; the [status page](status.md) says what runs today. |
-| Grey | Outside the slice. |
-| Dashed outline | Planned, see [Later](status.md#later). |
-| Dotted line | Described, not built. |
-| Cell core | Uses no protocol: each server translates its own protocol onto it, and every server takes the same cell lease. |
 
 To add a cell, add a gateway and a recipe runner; the facility's worker sends it recipes from the same queue.
 The worker connects out to Prefect, so the lab accepts no connection from outside.
