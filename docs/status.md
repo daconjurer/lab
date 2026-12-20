@@ -1,6 +1,6 @@
 # Status
 
-Work in progress, started 2 December 2026.
+What runs today, what comes next, and what is planned for later.
 
 ## Working now
 
@@ -41,22 +41,23 @@ Each entry runs from a clean clone with the command under it.
 - Failure demos as end-to-end tests in CI.
 - Pages on how a platform service builds on this, and how it connects to a lab's existing LIMS and ELN.
 - Short records of the decisions behind the design:
-  - Why a gRPC cell API first, what SiLA 2 adds beside it, and one SiLA 2 server per device in front of a protocol-neutral cell
-  - Composable capabilities: transport, protocol client and capability traits, with conformance suites
+  - Why a gRPC cell API first, and SiLA 2 beside it
+  - Composable device capabilities
   - Why MCAP and Foxglove
-  - Cell runs and safe state: the cell lease in the gateway's core, taken through each server's own protocol, and what happens when its holder disappears
-  - Workflows and critical actions: workflow, recipe, step and action; resend versus retry; deviations; when a workflow needs a scientist; and why Prefect never retries an action by itself
+  - The cell lease and the safe state
+  - Workflows, retries and critical actions
   - Onboarding a new lab partner
-  - Securing a partner lab: the worker's outbound connection to Prefect, mutual TLS between the worker and each cell, secrets, what data leaves the lab, and keeping the plaintext device link off shared networks
+  - Securing a partner lab
 
 ## Later
 
 - SiLA 2 servers, one per device, on the same cell lease.
-- Mutual TLS between the facility's worker and each cell's runner, so only that worker can send it recipes.
+- Mutual TLS between the facility dispatcher and each cell's runner, so only the dispatcher can send it recipes.
+- A failure policy per recipe: carry on, or stop safely.
 - A durable command journal in the gateway, so a crashed client can ask whether its command ran.
 - A robot arm in a cell: a ROS 2 cobot, driven by the gateway over Zenoh.
-- More devices: a Cavro-protocol syringe pump next, whose dispense is not safe to resend; then chillers, the Polar Bear Plus reaction platform over Modbus TCP and the Büchi R-300 rotary evaporator over HTTPS.
-- A platform service for many partners: API, workflow queue and monitoring, with the workers in the labs.
+- More devices: a syringe pump next, then chillers, the Polar Bear Plus reaction platform and the Büchi R-300 rotary evaporator.
+- A platform service for many partners: API, workflow queue and monitoring, with a dispatcher in each lab.
 - Agents that trigger recipes behind a person's approval: see [agents and robots](agents.md).
 
 ## Planned quickstart
