@@ -37,6 +37,18 @@ async fn stirring_conforms() {
     conformance::stirring(&mut device, &mut harness).await;
 }
 
+#[tokio::test]
+async fn heating_state_conforms() {
+    let (mut device, mut harness) = setup().await;
+    conformance::heating_state(&mut device, &mut harness).await;
+}
+
+#[tokio::test]
+async fn stirring_state_conforms() {
+    let (mut device, mut harness) = setup().await;
+    conformance::stirring_state(&mut device, &mut harness).await;
+}
+
 /// Verifies: ika_rct_digital.watchdog_trips
 #[tokio::test]
 async fn watchdog_conforms() {

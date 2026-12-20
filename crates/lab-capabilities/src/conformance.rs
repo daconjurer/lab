@@ -1,5 +1,5 @@
-//! Conformance suites: one generic test per capability, which every implementation must pass, so different vendors'
-//! devices behave the same behind the same trait.
+//! Conformance suites: one generic test per capability and one per state, which every implementation must pass, so
+//! different vendors' devices behave the same behind the same trait.
 //!
 //! A suite drives a device only through its traits, plus a [`Harness`] the test provides for what the traits cannot
 //! do or see: break the connection, let time pass, and tell whether the watchdog tripped.
@@ -15,7 +15,9 @@ use std::time::Duration;
 
 use lab_quantities::{RotationalSpeed, Temperature, Time};
 
-use crate::{CapabilityError, CommsWatchdog, Heating, Stirring};
+use crate::{
+    CapabilityError, CommsWatchdog, Heating, HeatingState, Stateful, Stirring, StirringState,
+};
 
 /// What a suite needs that the traits do not offer; the test provides it for the device under test.
 pub trait Harness {
@@ -36,8 +38,8 @@ fn middle(min: f64, max: f64, step: Option<f64>) -> f64 {
 }
 
 /// Checks a [`Heating`] implementation: the lowest target is not below standard ambient, targets within limits are
-/// set and read back, targets outside them or off their step are refused without reaching the device, the state reports
-/// the target, stopping keeps it, and a lost connection is [`CapabilityError::Unavailable`].
+/// set and read back, targets outside them or off their step are refused without reaching the device, stopping keeps the
+/// target, and a lost connection is [`CapabilityError::Unavailable`].
 pub async fn heating<D: Heating>(device: &mut D, harness: &mut impl Harness) {
     let limits = device.temperature_limits();
     assert!(limits.min <= limits.max, "limits {limits} are empty");
@@ -96,12 +98,6 @@ pub async fn heating<D: Heating>(device: &mut D, harness: &mut impl Harness) {
     }
 
     device.temperature().await.expect("the temperature reads");
-    // Only the target is compared: the measured value moves between two reads.
-    let state = device.read_state().await.expect("the state reads");
-    assert_eq!(
-        state.target, middle,
-        "the state reports a target other than the one set"
-    );
     device.stop_heating().await.expect("heating stops");
     let read = device
         .target_temperature()
@@ -115,6 +111,34 @@ pub async fn heating<D: Heating>(device: &mut D, harness: &mut impl Harness) {
         matches!(result, Err(CapabilityError::Unavailable(_))),
         "a lost connection gave {result:?}"
     );
+}
+
+/// Checks the [`HeatingState`] of a device that is also [`Heating`]: it reports the target that was set, and a lost
+/// connection is [`CapabilityError::Unavailable`].
+pub async fn heating_state<D: Heating + Stateful<HeatingState>>(
+    device: &mut D,
+    harness: &mut impl Harness,
+) {
+    // The middle, since a device may start at its lowest target.
+    let limits = device.temperature_limits();
+    let target = Temperature::from_celsius(middle(
+        limits.min.as_celsius(),
+        limits.max.as_celsius(),
+        limits.step.map(|step| step.as_celsius()),
+    ))
+    .expect("the middle of the limits is a temperature");
+    device
+        .set_target_temperature(target)
+        .await
+        .expect("the target is set");
+    // Only the target is compared: the measured value moves between two reads.
+    let state = device.read_state().await.expect("the state reads");
+    assert_eq!(
+        state.target, target,
+        "the state reports a target other than the one set"
+    );
+
+    harness.break_connection().await;
     let result = device.read_state().await;
     assert!(
         matches!(result, Err(CapabilityError::Unavailable(_))),
@@ -123,8 +147,8 @@ pub async fn heating<D: Heating>(device: &mut D, harness: &mut impl Harness) {
 }
 
 /// Checks a [`Stirring`] implementation: speeds within limits are set and read back, speeds outside them or off their
-/// step are refused without reaching the device, the state reports the target, stopping keeps it, and a lost connection
-/// is [`CapabilityError::Unavailable`].
+/// step are refused without reaching the device, stopping keeps the target, and a lost connection is
+/// [`CapabilityError::Unavailable`].
 pub async fn stirring<D: Stirring>(device: &mut D, harness: &mut impl Harness) {
     let limits = device.speed_limits();
     assert!(limits.min <= limits.max, "limits {limits} are empty");
@@ -164,12 +188,6 @@ pub async fn stirring<D: Stirring>(device: &mut D, harness: &mut impl Harness) {
     }
 
     device.speed().await.expect("the speed reads");
-    // Only the target is compared: the measured value moves between two reads.
-    let state = device.read_state().await.expect("the state reads");
-    assert_eq!(
-        state.target, middle,
-        "the state reports a target other than the one set"
-    );
     device.stop_stirring().await.expect("stirring stops");
     let read = device.target_speed().await.expect("the target reads back");
     assert_eq!(read, middle, "stopping changed the target");
@@ -180,6 +198,34 @@ pub async fn stirring<D: Stirring>(device: &mut D, harness: &mut impl Harness) {
         matches!(result, Err(CapabilityError::Unavailable(_))),
         "a lost connection gave {result:?}"
     );
+}
+
+/// Checks the [`StirringState`] of a device that is also [`Stirring`]: it reports the target that was set, and a lost
+/// connection is [`CapabilityError::Unavailable`].
+pub async fn stirring_state<D: Stirring + Stateful<StirringState>>(
+    device: &mut D,
+    harness: &mut impl Harness,
+) {
+    // The middle, since a device may start at its lowest target.
+    let limits = device.speed_limits();
+    let target = RotationalSpeed::from_rpm(middle(
+        limits.min.as_rpm(),
+        limits.max.as_rpm(),
+        limits.step.map(|step| step.as_rpm()),
+    ))
+    .expect("the middle of the limits is a speed");
+    device
+        .set_target_speed(target)
+        .await
+        .expect("the target is set");
+    // Only the target is compared: the measured value moves between two reads.
+    let state = device.read_state().await.expect("the state reads");
+    assert_eq!(
+        state.target, target,
+        "the state reports a target other than the one set"
+    );
+
+    harness.break_connection().await;
     let result = device.read_state().await;
     assert!(
         matches!(result, Err(CapabilityError::Unavailable(_))),
@@ -237,7 +283,6 @@ mod tests {
     use lab_quantities::{Limits, Quantity};
 
     use super::*;
-    use crate::{HeatingState, Stateful, StirringState};
 
     /// A fake device's state, shared by the device and its harness.
     struct State {
@@ -519,6 +564,10 @@ mod tests {
         let (mut device, mut harness) = fake();
         now(stirring(&mut device, &mut harness));
         let (mut device, mut harness) = fake();
+        now(heating_state(&mut device, &mut harness));
+        let (mut device, mut harness) = fake();
+        now(stirring_state(&mut device, &mut harness));
+        let (mut device, mut harness) = fake();
         now(watchdog(&mut device, &mut harness));
     }
 
@@ -572,18 +621,18 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "the state reports a target other than the one set")]
-    fn the_heating_suite_catches_a_device_that_misreports_its_state() {
+    fn the_heating_state_suite_catches_a_device_that_misreports_its_state() {
         let (mut device, mut harness) = fake();
         lock(&device.0).misreports_state = true;
-        now(heating(&mut device, &mut harness));
+        now(heating_state(&mut device, &mut harness));
     }
 
     #[test]
     #[should_panic(expected = "the state reports a target other than the one set")]
-    fn the_stirring_suite_catches_a_device_that_misreports_its_state() {
+    fn the_stirring_state_suite_catches_a_device_that_misreports_its_state() {
         let (mut device, mut harness) = fake();
         lock(&device.0).misreports_state = true;
-        now(stirring(&mut device, &mut harness));
+        now(stirring_state(&mut device, &mut harness));
     }
 
     #[test]

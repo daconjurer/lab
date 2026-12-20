@@ -138,6 +138,7 @@ pub trait CommsWatchdog {
 ///
 /// Anything that can be read implements it, once per state it has: a hotplate stirrer for [`HeatingState`] and for
 /// [`StirringState`], and a device that only measures for its own state, with no capability beside it.
+/// No capability requires it: code that needs both asks for both, as in `D: Heating + Stateful<HeatingState>`.
 pub trait Stateful<S> {
     /// Reads the state from the device now; a state that takes several reads fails with the first that fails.
     fn read_state(&mut self) -> impl Future<Output = Result<S, CapabilityError>> + Send;
@@ -171,7 +172,7 @@ pub struct StirringState {
 /// a rate the device does not control.
 /// A target below the room is not: it could only mean "do not heat", which [`stop_heating`](Self::stop_heating) says,
 /// so the lowest target is never below [`Temperature::STANDARD_AMBIENT`], and code that needs cooling finds out at once.
-pub trait Heating: Stateful<HeatingState> {
+pub trait Heating {
     /// The targets the device accepts, from [`Temperature::STANDARD_AMBIENT`] up.
     fn temperature_limits(&self) -> Limits<Temperature>;
 
@@ -200,7 +201,7 @@ pub trait Heating: Stateful<HeatingState> {
 }
 
 /// Turns a stirrer at a target speed.
-pub trait Stirring: Stateful<StirringState> {
+pub trait Stirring {
     /// The target speeds the device accepts.
     fn speed_limits(&self) -> Limits<RotationalSpeed>;
 
