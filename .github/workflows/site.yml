@@ -83,7 +83,12 @@ jobs:
         with:
           name: traceability-report
           path: ${{ runner.temp }}/report
-      - run: mkdir dist/traceability && cp "$RUNNER_TEMP/report/report.html" dist/traceability/index.html
+      # LOBSTER's page has no icon and only its own name as the title, so the published copy gets the site's.
+      - run: |
+          mkdir dist/traceability
+          sed -e 's|</head>|<link rel="icon" href="/lab/favicon.svg" type="image/svg+xml"></head>|' \
+            -e 's|<title>L.O.B.S.T.E.R.</title>|<title>Traceability report - lab</title>|' \
+            "$RUNNER_TEMP/report/report.html" > dist/traceability/index.html
       # Pages serves the build under /lab, so check it laid out the same way, with links to the
       # published site mapped onto the build and links to files on main mapped onto the checkout;
       # links to other sites are not fetched.
