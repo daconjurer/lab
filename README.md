@@ -1,29 +1,44 @@
 # lab
 
-**Most lab devices lack an interface with the guarantees automation at scale needs, so labs cannot plug them into the software platforms that power physical AI workflows reliably.**
+**`lab` is a project to explore a vision of laboratory automation at scale as the baseline for physical AI workflows.**
 
-`lab` gives low-spec lab devices that interface: one controller per lab cell at a time, a safe state when that controller disappears, and a recording of every run.
-Each lab cell is served by one gateway, through a gRPC API for the whole cell and, beside it, SiLA 2, the open standard for lab automation, so a SiLA 2 client inside the cell can drive those devices too.
+AI can assist the design of complex workflows, from planning an experiment to choosing the next one based on its outcome.
+In between there is still a real lab, though: a variety of devices and robots that do the physical work, humans that bridge gaps and gate important decisions, and complex analysis machines and software that verify the outcomes.
+Many feedback loops run at different levels all at once, fed by this data.
 
-<!-- GIF: Foxglove live view of a run, with a dropped connection and recovery. -->
+## The idea behind the project
 
-> Status: work in progress, started 2 December 2026.
-> The [status page](docs/status.md) says what runs today; everything listed there as "working now" can be reproduced from a clean clone.
+This project is about building the interfaces and runtime guarantees that allow groups of engineering, science, AI and operations experts to work on complex problems together.
+It is an application of the experience I have in software engineering for automated laboratories, using my background in control systems and robotics.
 
-## What is this project about?
+I have integrated low- and high-spec lab devices, from basic TCP protocols to proprietary HTTP-based ones, and generated higher-level purpose-built layers to connect them to the lab.
+I have since led software engineers, and worked alongside them and other experts, to build these infrastructure and application layers.
 
-This project is an application of the experience I have in software engineering for automated laboratories, using my background in control systems and robotics.
+`lab` is that experience rebuilt in the open, putting distributed systems design first and using public device manuals for the hardware part.
 
-I have integrated low- and high-spec lab devices, from basic TCP protocols to proprietary HTTP-based ones, and generated higher-level purpose-built protocol layers to connect them to the lab.
-`lab` is that experience rebuilt in the open, from public device manuals.
+> The project is a work in progress.
+> Much of it is still to be built, and some of it will probably change along the way.
+> The [status page](docs/status.md) says what runs today.
 
 ## Why
 
-Labs run instruments from many vendors.
-Expensive instruments increasingly ship with standard interfaces such as SiLA 2, but the long tail of cheaper, older or bespoke devices does not: chillers, hotplates, stirrers and pumps that speak a few ASCII commands over a serial line, usually reached over the network through an RS-232-to-Ethernet converter.
-Those devices sit at the centre of chemistry workflows, and every integration with them is a one-off: no discovery, no consistent timestamps, no replay, no single owner while a reaction runs, and no safe state when the software controlling them crashes.
+Automating one experiment at one bench is often within reach.
+Even replicating it is achievable.
+Running many of them across automation cells and labs is harder because, much like in software, end-to-end guarantees depend on context: knowing who is using what, noticing in time when something goes wrong and remembering what was done.
 
-The guarantees that matter in a reaction belong to the lab cell, not to one device: a hotplate and a pump work on the same flask, so they need one owner at a time and one safe state.
+If software takes on more of that context tracking and management, people can spend their time on the decisions that need them.
+This is how the project breaks that problem down, from end to end:
+
+- **People and devices:** people prepare the cell, load materials and step in when something needs hands or automation falls short.
+  Drivers give instruments from many vendors one way to work, and expect things to go wrong.
+- **Cells:** devices that work on the same experiment, with one owner at a time and a context-aware safe state to fall back to.
+- **Recipes:** experiments as data, so they can be checked, repeated and moved between cells.
+- **Workflows:** recipes sent to one cell or to many, with the next one chosen from the results.
+- **Records:** what happened in every run, and its provenance: who asked for it, which recipe and devices it used, and what went differently from the plan.
+- **People and agents:** both can ask for runs, and the infrastructure puts them under the same checks.
+  Humans in the loop gate what an agent asks for, and both can collaborate to judge what the results mean.
+
+The thinking behind this is in [Ideas](docs/ideas.md).
 
 ## Try it
 
@@ -38,4 +53,5 @@ cargo run -p labsim --example ika_rct_digital
 - [Architecture](docs/architecture.md): how recipes reach the cells, what happens when something fails, the components, and the design decisions.
 - [Status](docs/status.md): what works now, with the command that shows it, and what comes next.
 - [Agents and robots](docs/agents.md): how AI agents will trigger recipes, and what they need first.
+- [Ideas](docs/ideas.md): reflections on automating labs, and the questions behind this project.
 - [Development](docs/dev.md): the checks, the requirements trace and the docs site.

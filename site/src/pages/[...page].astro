@@ -4,18 +4,26 @@ import * as readme from "../../../README.md";
 import * as agents from "../../../docs/agents.md";
 import * as architecture from "../../../docs/architecture.md";
 import * as dev from "../../../docs/dev.md";
+import * as ideas from "../../../docs/ideas.md";
 import * as status from "../../../docs/status.md";
 
 export function getStaticPaths() {
+  // Every file in docs/ideas/ is a page under the Ideas tab.
+  const ideaPages = Object.entries(import.meta.glob<typeof ideas>("../../../docs/ideas/*.md", { eager: true }));
   const pages = [
-    { page: undefined, tab: "Overview", file: "README.md", doc: readme },
+    { page: undefined, tab: "Home", file: "README.md", doc: readme },
     { page: "architecture", tab: "Architecture", file: "docs/architecture.md", doc: architecture },
     { page: "status", tab: "Status", file: "docs/status.md", doc: status },
     { page: "agents", tab: "Agents", file: "docs/agents.md", doc: agents },
+    { page: "ideas", tab: "Ideas", file: "docs/ideas.md", doc: ideas },
     { page: "dev", tab: "Dev", file: "docs/dev.md", doc: dev },
   ];
   const tabs = pages.map(({ page, tab }) => ({ page, tab }));
-  return pages.map(({ page, file, doc }) => ({ params: { page }, props: { file, doc, tabs } }));
+  const untabbed = ideaPages.map(([path, doc]) => {
+    const file = path.replace(/^(\.\.\/)+/, "");
+    return { page: file.replace(/^docs\/|\.md$/g, ""), file, doc };
+  });
+  return [...pages, ...untabbed].map(({ page, file, doc }) => ({ params: { page }, props: { file, doc, tabs } }));
 }
 
 const { file, doc, tabs } = Astro.props;
@@ -28,8 +36,11 @@ const heading = doc.getHeadings()[0]?.text ?? "lab";
 const title = page ? `${heading} - lab` : heading;
 // The files link to each other by relative path, for GitHub; here those links go to the pages.
 const html = (await doc.compiledContent()).replace(
-  /href="(?:\.\.\/|docs\/)?([\w-]+)\.md(#[^"]*)?"/g,
-  (_, name: string, anchor = "") => `href="${href(name === "README" ? undefined : name)}${anchor}"`,
+  /href="(?![\w+.-]+:|[/#])([^"#]+)\.md(#[^"]*)?"/g,
+  (_, path: string, anchor = "") => {
+    const target = new URL(path, `file:///${file}`).pathname.replace(/^\/(docs\/)?/, "");
+    return `href="${href(target === "README" ? undefined : target)}${anchor}"`;
+  },
 );
 ---
 
@@ -56,7 +67,7 @@ const html = (await doc.compiledContent()).replace(
       <nav aria-label="Pages">
         {
           tabs.map(({ page: name, tab }) => (
-            <a href={href(name)} aria-current={name === page ? "page" : undefined}>
+            <a href={href(name)} aria-current={name === page ? "page" : name && page?.startsWith(`${name}/`) ? "true" : undefined}>
               {tab}
             </a>
           ))
