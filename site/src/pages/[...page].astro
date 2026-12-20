@@ -8,8 +8,8 @@ import * as ideas from "../../../docs/ideas.md";
 import * as status from "../../../docs/status.md";
 
 export function getStaticPaths() {
-  // Every file in these folders is a page under the tab of the same name.
-  const subpages = Object.entries(import.meta.glob<typeof ideas>("../../../docs/{architecture,ideas}/*.md", { eager: true }));
+  // Every file in docs/architecture/ is a page under the Architecture tab.
+  const subpages = Object.entries(import.meta.glob<typeof architecture>("../../../docs/architecture/*.md", { eager: true }));
   const pages = [
     { page: undefined, tab: "Home", file: "README.md", doc: readme },
     { page: "architecture", tab: "Architecture", file: "docs/architecture.md", doc: architecture },

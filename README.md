@@ -53,5 +53,5 @@ cargo run -p labsim --example ika_rct_digital
 - [Architecture](docs/architecture.md): how recipes reach the cells, what happens when something fails, and the components, built one slice at a time.
 - [Status](docs/status.md): what works now, with the command that shows it, and what comes next.
 - [Agents and robots](docs/agents.md): how AI agents will trigger recipes, and what they need first.
-- [Ideas](docs/ideas.md): reflections on automating labs, and the questions behind this project.
+- [Ideas](docs/ideas.md): what takes the place of the person at the bench, and the questions behind this project.
 - [Development](docs/dev.md): the checks, the requirements trace and the docs site.

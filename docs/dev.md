@@ -24,7 +24,7 @@ The report is `traceability/report.html`; CI keeps it as the `traceability-repor
 ## Docs site
 
 The README and the files in `docs/` are also the project's docs site, built with Astro from `site/`: one page and one tab per file.
-A new page needs an entry in `site/src/pages/[...page].astro`, except in `docs/architecture/` and `docs/ideas/`: a file there becomes a page under that tab, and needs a link from `docs/architecture.md` or `docs/ideas.md`.
+A new page needs an entry in `site/src/pages/[...page].astro`, except in `docs/architecture/`: a file there becomes a page under the Architecture tab, and needs a link from `docs/architecture.md`.
 Link from one file to another with a relative path, such as `docs/status.md`, so the link works on GitHub; the site turns it into a link to the page.
 To preview it locally, run `cd site && pnpm install && pnpm dev` and open <http://localhost:4321>.
 `just site` checks and builds it, after `pnpm install`.
