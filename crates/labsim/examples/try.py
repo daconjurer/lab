@@ -10,7 +10,7 @@ Start the simulator with the sample config first:
 
     cargo run -p labsim -- --config crates/labsim/examples/labsim.toml
 
-then run `python3 crates/labsim/examples/try.py`.
+then run `uv run crates/labsim/examples/try.py`.
 """
 
 import socket

@@ -11,7 +11,7 @@
 //!
 //! ```text
 //! cargo run -p labsim -- --config crates/labsim/examples/labsim.toml
-//! python3 crates/labsim/examples/try.py
+//! uv run crates/labsim/examples/try.py
 //! ```
 
 #![warn(missing_docs)]
