@@ -38,7 +38,7 @@ This is how the project breaks that problem down, from end to end:
 - **People and agents:** both can ask for runs, and the infrastructure puts them under the same checks.
   What an agent can do on its own is a judgement call for a trained specialist, and people and agents can collaborate to judge what the results mean.
 
-The thinking behind this is in [Ideas](docs/ideas.md).
+The thinking behind this is in [What takes the place of the person at the bench?](docs/ideas.md)
 
 ## Try it
 

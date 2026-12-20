@@ -15,10 +15,11 @@ export function getStaticPaths() {
     { page: "architecture", tab: "Architecture", file: "docs/architecture.md", doc: architecture },
     { page: "status", tab: "Status", file: "docs/status.md", doc: status },
     { page: "agents", tab: "Agents", file: "docs/agents.md", doc: agents },
-    { page: "ideas", tab: "Ideas", file: "docs/ideas.md", doc: ideas },
     { page: "dev", tab: "Dev", file: "docs/dev.md", doc: dev },
+    // Linked from Home, with no tab of its own.
+    { page: "ideas", file: "docs/ideas.md", doc: ideas },
   ];
-  const tabs = pages.map(({ page, tab }) => ({ page, tab }));
+  const tabs = pages.flatMap(({ page, tab }) => (tab ? [{ page, tab }] : []));
   const untabbed = subpages.map(([path, doc]) => {
     const file = path.replace(/^(\.\.\/)+/, "");
     return { page: file.replace(/^docs\/|\.md$/g, ""), file, doc };
@@ -28,6 +29,8 @@ export function getStaticPaths() {
 
 const { file, doc, tabs } = Astro.props;
 const { page } = Astro.params;
+// A page without a tab highlights the one it sits under, or Home.
+const current = tabs.find((t) => t.page && `${page}/`.startsWith(`${t.page}/`)) ?? tabs[0];
 // GitHub Pages serves the site under /lab, so local paths start from the base, with one trailing slash.
 const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
 const href = (name?: string) => (name ? `${base}${name}/` : base);
@@ -66,9 +69,9 @@ const html = (await doc.compiledContent()).replace(
     <header>
       <nav aria-label="Pages">
         {
-          tabs.map(({ page: name, tab }) => (
-            <a href={href(name)} aria-current={name === page ? "page" : name && page?.startsWith(`${name}/`) ? "true" : undefined}>
-              {tab}
+          tabs.map((t) => (
+            <a href={href(t.page)} aria-current={t !== current ? undefined : t.page === page ? "page" : "true"}>
+              {t.tab}
             </a>
           ))
         }
