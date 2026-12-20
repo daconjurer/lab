@@ -10,9 +10,9 @@ A function names what it implements in a plain comment, kept out of its docs, as
 `// Implements: ika_rct_digital.temperature_held`.
 Only tagged functions are reported.
 
-Usage, run from the repository root:
-- `rust_trace.py tests <nextest-junit.xml> <crate-dir>=<out.lobster> ...`
-- `rust_trace.py code <crate-dir>=<out.lobster> ...`
+Usage:
+- `lab-rust-trace tests <nextest-junit.xml> <crate-dir>=<out.lobster> ...`
+- `lab-rust-trace code <crate-dir>=<out.lobster> ...`
 """
 
 import json
@@ -120,7 +120,7 @@ def implementation(name: str, source: Path, line: int, ids: list[str]) -> dict[s
 
 def write(out: str, schema: str, items: list[dict[str, object]]) -> None:
     """Writes one LOBSTER file."""
-    document = {"data": items, "generator": "lab rust_trace.py", "schema": schema, "version": 3}
+    document = {"data": items, "generator": "lab-rust-trace", "schema": schema, "version": 3}
     Path(out).write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
 
 

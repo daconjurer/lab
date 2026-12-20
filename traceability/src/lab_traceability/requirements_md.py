@@ -3,9 +3,9 @@
 The records are the only source: "Refines" links come from their references, and "Verified by" from the `Verifies:`
 tags on the Rust tests.
 
-Usage:
-- `requirements_md.py` writes the files.
-- `requirements_md.py --check` fails if any file is out of date, and changes nothing.
+Usage, run from the repository root:
+- `lab-requirements` writes the files.
+- `lab-requirements --check` fails if any file is out of date, and changes nothing.
 """
 
 # TRLC ships no types, so its objects are Any here.
@@ -18,11 +18,13 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, cast
 
-from rust_trace import VERIFIES, by_crate, tagged
 from trlc.errors import Message_Handler
 from trlc.trlc import Source_Manager
 
-ROOT = Path(__file__).resolve().parent.parent
+from lab_traceability.rust_trace import VERIFIES, by_crate, tagged
+
+# The repository root: commands run from it.
+ROOT = Path.cwd()
 REQUIREMENTS = ROOT / "requirements"
 
 LABELS = {

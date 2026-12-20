@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-from coverage_kinds import kinds
-from rust_trace import results
+from lab_traceability.coverage_kinds import kinds
+from lab_traceability.rust_trace import results
 
 JUNIT = """<?xml version="1.0" encoding="UTF-8"?>
 <testsuites name="nextest-run">

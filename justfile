@@ -55,7 +55,7 @@ python-test:
 
 # Generates the Markdown in requirements/ from the TRLC records; pass check=1 to report and fail instead (CI mode).
 requirements check="":
-    uv run python traceability/requirements_md.py {{ if check != "" { "--check" } else { "" } }}
+    uv run lab-requirements {{ if check != "" { "--check" } else { "" } }}
 
 # Type-checks and builds the docs site, from the README, docs/ and requirements/.
 [working-directory: 'site']
@@ -81,8 +81,8 @@ trace online="": (requirements "1")
     for level in transport assumption device; do
         uv run lobster-trlc --config "trlc-$level.yaml" --out "req-$level.lobster"
     done
-    uv run python rust_trace.py tests ../target/nextest/default/junit.xml ../crates/lab-transport=tests-transport.lobster ../crates/lab-drivers=tests-device.lobster
-    uv run python rust_trace.py code ../crates/lab-drivers=code-device.lobster
+    uv run lab-rust-trace tests ../target/nextest/default/junit.xml ../crates/lab-transport=tests-transport.lobster ../crates/lab-drivers=tests-device.lobster
+    uv run lab-rust-trace code ../crates/lab-drivers=code-device.lobster
     uv run lobster-report --lobster-config lobster.yaml --out report.lobster
     html=report.lobster
     if [ -n "{{ online }}" ]; then
@@ -91,7 +91,7 @@ trace online="": (requirements "1")
         # It logs an error for every file outside a submodule, which is all of them.
         uv run lobster-online-report --config online.yaml --out "$html" 2> >(grep -v "is not inside a submodule" >&2)
     fi
-    uv run python coverage_kinds.py "$html"
+    uv run lab-coverage-kinds "$html"
     uv run lobster-html-report "$html" --out report.html
     uv run lobster-ci-report report.lobster
     exit "$tests"

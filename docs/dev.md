@@ -45,5 +45,9 @@ To preview it locally, run `cd site && pnpm install && pnpm dev` and open <http:
 
 ## Python checks
 
-The Python tooling lives in the root `pyproject.toml`, managed with [uv](https://docs.astral.sh/uv/): ruff for linting and formatting, basedpyright in strict mode, and pytest.
-Throwaway code in `spikes/` stays outside it, and `traceability/` holds the requirements tracing scripts.
+The Python tooling is one [uv](https://docs.astral.sh/uv/) workspace, with one lock, `uv.lock`: the root `pyproject.toml` holds ruff for linting and formatting, basedpyright in strict mode, pytest, and their config.
+Each tool is a package of its own in the workspace: `traceability/` is `lab-traceability`, the requirements tracing commands the justfile runs.
+`uv sync` installs them all.
+
+Code that is deployed, such as the planned Prefect worker, is a uv project of its own with its own lock, outside the workspace, so its runtime versions do not follow the tools'.
+So is each spike in `spikes/`, which the root checks also leave out.

@@ -3,7 +3,7 @@
 LOBSTER shows a tested requirement that stands alone, one covered only by review, and an assumption all as JUSTIFIED.
 The counts are printed, and written into the report, whose HTML page shows them at the top.
 
-Usage: `coverage_kinds.py <report.lobster>`
+Usage: `lab-coverage-kinds <report.lobster>`
 """
 
 import json
