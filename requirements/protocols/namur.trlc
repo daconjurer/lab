@@ -1,19 +1,24 @@
 package namur
 import Requirements
 
+Requirements.Document document {
+  title = "NAMUR"
+  intro = '''What NAMUR, the line protocol of IKA's and other lab devices, implies for every device that speaks it.
+    A device whose dialect differs says so in its own file.'''
+}
+
 Requirements.Protocol_Requirement unconfirmed_write {
   title     = "a write is sent, not confirmed"
   shape     = Requirements.Shape.Stated_Limit
-  statement = '''NAMUR writes (setpoints, start and stop) have no reply, so a client returns once a write is sent. If
-    the device never gets a write, or ignores it, the call still succeeds; if the link is lost, the write's call may
-    succeed and the next request fails. A guarantee that a write took effect has to come from reading the device back.'''
+  statement = '''NAMUR writes (setpoints, start and stop) have no reply, so a client returns once a write is sent.
+    If the device never gets a write, or ignores it, then the call still succeeds; if the link is lost, then the write's call may succeed and the next request fails.
+    A guarantee that a write took effect has to come from reading the device back, where the device can report it.'''
 }
 
 Requirements.Protocol_Requirement no_status {
   title     = "on and off cannot be read"
   shape     = Requirements.Shape.Stated_Limit
-  statement = '''The NAMUR command set has reads for values and setpoints, but none for whether a function such as
-    heating or stirring is on, so a start or a stop cannot be confirmed by reading it back.'''
+  statement = "The NAMUR command set has reads for values and setpoints, but none for whether a function such as heating or stirring is on, so a start or a stop cannot be confirmed by reading it back."
   category  = Requirements.Category.Maintainability
   tier      = Requirements.Tier.Review
   review    = "checked per device against its manual when the device's spec is written"

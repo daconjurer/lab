@@ -33,9 +33,13 @@ ignore = [
 "**/examples/*.py" = ["INP001", "T201"]
 # The traceability scripts are standalone tools that print what they wrote.
 "traceability/*.py" = ["INP001", "T201"]
+# Tests assert, and need no package.
+"tests/*.py" = ["INP001", "S101"]
 
 [tool.basedpyright]
 typeCheckingMode = "strict"
+# The traceability scripts import each other, and the tests import them.
+extraPaths = ["traceability"]
 # Strict mode leaves one rule (reportMissingModuleSource) at warning, which exits 0 without this.
 failOnWarnings = true
 # A `pyright: ignore` that suppresses nothing is an error, as RUF100 does for `noqa`.
@@ -45,6 +49,7 @@ exclude = ["**/node_modules", "**/__pycache__", "**/.*", "spikes"]
 
 [tool.pytest]
 testpaths = ["tests"]
+pythonpath = ["traceability"]
 strict = true
 filterwarnings = [
     # A leak the garbage collector reports during a test fails it instead of passing as a warning.

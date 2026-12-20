@@ -31,6 +31,13 @@ enum Tier {
   Review
 }
 
+// The title and introduction of a package's generated Markdown file.
+// Texts are Markdown, with one sentence per line.
+type Document {
+  title String
+  intro String
+}
+
 abstract type Requirement {
   title       String
   shape       Shape

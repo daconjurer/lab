@@ -88,4 +88,5 @@ cargo test --workspace
 - [Status](docs/status.md): what works now, with the command that shows it, and what comes next.
 - [Agents and robots](docs/agents.md): how AI agents will trigger recipes, and what they need first.
 - [Ideas](docs/ideas.md): what takes the place of the person at the bench, and the questions behind this project.
+- [Requirements](requirements/README.md): what the device layers promise, with the latest [traceability report](https://daconjurer.github.io/lab/traceability/), which links each one to its tests.
 - [Development](docs/dev.md): the checks, the requirements trace and the docs site.
