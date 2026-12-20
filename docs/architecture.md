@@ -54,6 +54,7 @@ flowchart TB
             end
             viz["<b>Live view</b><br/>Foxglove, MCAP"]
             dev["<b>IKA RCT digital</b><br/>simulated by labsim"]
+            pump["<b>Tricontinent C-series</b><br/>syringe pump and valve"]
             polar["<b>Polar Bear Plus</b><br/>reaction platform"]
             buchi["<b>Büchi R-300</b><br/>rotary evaporator"]
             robot["<b>Robot arm</b><br/>ROS 2 cobot"]
@@ -72,8 +73,9 @@ flowchart TB
     runner -- "device commands,<br/>gRPC over TLS" --> api
     api --> core
     sila --> core
-    core --> viz
+    core ---> viz
     core -- "NAMUR over TCP" --> dev
+    core -. "DT over TCP" .-> pump
     core -. "Modbus TCP" .-> polar
     core -. "HTTPS" .-> buchi
     core -. "Zenoh" .-> robot
@@ -83,7 +85,7 @@ flowchart TB
     classDef later fill:none,stroke:#438dd5,stroke-width:2px,stroke-dasharray:6 4
     class wf,prefect,worker,runner,hist,api,core,viz,dev,cellb container
     class lims,eln external
-    class platform,sila,polar,buchi,robot later
+    class platform,sila,pump,polar,buchi,robot later
     style orch fill:#c4b5fd33,stroke:#c4b5fd
     style facility fill:none,stroke:#888
     style dispatch fill:#c4b5fd33,stroke:#c4b5fd
