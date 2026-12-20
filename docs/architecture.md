@@ -1,31 +1,49 @@
 # Architecture
 
-A `lab` gateway runs one cell.
-Its core speaks each device's own protocol, owns the cell's lease, runs and safe state, and uses no protocol of its own.
-Clients reach the core through servers beside it: a gRPC cell API that addresses devices by ID and describes the cell, and, later, SiLA 2 servers, one per device as SiLA 2 intends, all taking the same lease.
-Instruments that ship their own SiLA 2 server are reached the other way, as devices the gateway drives.
+Workflows choose the recipes, and each automation cell runs them with its own runner and gateway.
+
+The runner carries out the recipe and the gateway looks after the devices.
+All three parts are kept separate so that when one fails, the others can carry on or make the cell safe, depending on the policy.
+
+## One slice at a time
+
+The project is built in slices, an idea borrowed from [Shape Up](https://basecamp.com/shapeup/3.2-chapter-11): instead of finishing one layer and then the next, take a thin vertical slice through all of them and get it working before adding more.
+This allows for faster feedback cycles and end-to-end verification.
+
+The first slice, in progress, is an automation cell with one device, taken all the way: from a workflow, through a recipe, down to the device's own protocol, with the failures along the way included.
+A second, identical cell then shows recipes shared between the two.
+Later slices add more devices, SiLA 2 and agents.
 
 ## How recipes reach the cells
 
+A workflow puts each recipe in a queue, and the facility dispatcher picks it up and hands it to a cell that can run it.
+There, the runner turns the recipe into commands for the devices.
+Progress and results travel back the same way, so the workflow can choose what to run next.
+
+The diagram also shows where the usual lab systems fit: the LIMS (samples and tests) and the ELN (the lab notebook) connect from outside, while orchestration and dispatch do part of the work of an MES (running the work on the floor).
+
 | In the diagram | Meaning |
 |---|---|
-| Blue | In the slice's scope; the [status page](status.md) says what runs today. |
-| Grey | Outside the slice. |
-| Dashed outline | Planned, see [Later](status.md#later). |
-| Dotted line | Described, not built. |
-| Cell core | Uses no protocol: each server translates its own protocol onto it, and every server takes the same cell lease. |
+| Blue | Part of the first slice; the [status page](status.md) says what runs today. |
+| Grey | Not built here: adjacent lab systems. |
+| Light purple background | Work that is part of an MES. |
+| Dashed or dotted | Planned, see [Later](status.md#later). |
 
 ```mermaid
 flowchart TB
-    platform["<b>Platform, LIMS, ELN</b>"]
+    lims["<b>LIMS</b><br/>samples and tests"]
+    eln["<b>ELN</b><br/>the lab notebook"]
+    platform["<b>Platform</b><br/>one API for many labs"]
 
     subgraph orch["Orchestration"]
-        wf["<b>Workflow</b><br/>Python, sends recipes"]
+        wf["<b>Workflow</b><br/>Python, one run per recipe"]
         prefect["<b>Prefect server</b><br/>queue and run history"]
     end
 
     subgraph facility["Lab facility"]
-        worker["<b>Prefect worker</b><br/>Python, several copies"]
+        subgraph dispatch["Dispatch"]
+            worker["<b>Facility dispatcher</b><br/>Prefect worker, Python, several copies"]
+        end
         subgraph cell["Lab cell A"]
             runner["<b>Recipe runner</b><br/>Rust, one recipe at a time"]
             hist[("<b>Run history</b><br/>SQLite")]
@@ -35,7 +53,7 @@ flowchart TB
                 core["<b>Cell core</b><br/>lease, runs, safe state,<br/>device actors"]
             end
             viz["<b>Live view</b><br/>Foxglove, MCAP"]
-            dev["<b>IKA RCT digital</b><br/>labsim in the demo"]
+            dev["<b>IKA RCT digital</b><br/>simulated by labsim"]
             polar["<b>Polar Bear Plus</b><br/>reaction platform"]
             buchi["<b>Büchi R-300</b><br/>rotary evaporator"]
             robot["<b>Robot arm</b><br/>ROS 2 cobot"]
@@ -43,9 +61,11 @@ flowchart TB
         cellb["<b>Lab cell B</b><br/>its own runner, gateway and devices"]
     end
 
-    platform -. "workflows" .-> wf
-    wf -- "one run per recipe" --> prefect
-    prefect -- "recipes, pulled<br/>by the worker" --> worker
+    lims <-. "test requests,<br/>results" .-> platform
+    eln <-. "experiments,<br/>run records" .-> platform
+    platform <-. "workflows,<br/>results" .-> wf
+    wf --> prefect
+    prefect -- "recipes, pulled<br/>by the dispatcher" --> worker
     worker -- "recipes,<br/>gRPC over TLS" --> runner
     worker -- "recipes,<br/>gRPC over TLS" --> cellb
     runner --> hist
@@ -61,103 +81,139 @@ flowchart TB
     classDef container fill:#438dd5,stroke:#3c7fc0,color:#fff
     classDef external fill:#8a8a8a,stroke:#6b6b6b,color:#fff
     classDef later fill:none,stroke:#438dd5,stroke-width:2px,stroke-dasharray:6 4
-    class wf,prefect,worker,runner,hist,api,core,viz,cellb container
-    class platform,dev external
-    class sila,polar,buchi,robot later
-    style orch fill:none,stroke:#888
+    class wf,prefect,worker,runner,hist,api,core,viz,dev,cellb container
+    class lims,eln external
+    class platform,sila,polar,buchi,robot later
+    style orch fill:#c4b5fd33,stroke:#c4b5fd
     style facility fill:none,stroke:#888
+    style dispatch fill:#c4b5fd33,stroke:#c4b5fd
     style cell fill:none,stroke:#888
     style gateway fill:none,stroke:#888
 ```
 
-To add a cell, add a gateway and a recipe runner; the facility's worker sends it recipes from the same queue.
-The worker connects out to Prefect, so the lab accepts no connection from outside.
-Only recipes cross the lab's network, and device commands stay inside the cell.
-Once a recipe starts, the runner in the cell owns it, so it carries on if the worker or the link to Prefect goes down.
-The runner knows recipes and the gateway knows devices.
-They are separate processes so that the gateway can still make the cell safe when the runner crashes.
+This layout is meant to give a few properties:
+
+- **Cells can be scaled horizontally.** A new cell needs a gateway and a recipe runner, and the facility dispatcher sends it recipes from the same queue.
+- **The lab accepts no connection from outside.** The worker connects out to Prefect.
+- **Device commands stay inside the cell.** Only recipes cross the lab's network.
+- **A recipe outlives its sender.** Once it starts, the runner in the cell owns it, so it carries on if the worker or the link to Prefect goes down.
+- **A runner crash does not leave the cell unattended.** The gateway is a separate process, so it can still make the cell safe.
+
+## Inside a cell
+
+The gateway is meant to be the only way to the devices in a cell, letting one client at a time control them.
+
+- **A cell is configurable.** One file, `cell.toml`, lists its devices, the driver each one uses and their settings, so a different set of devices means a different file.
+- **The core looks after the cell.** It speaks each device's own protocol, keeps track of the current run and knows how to make the devices safe.
+- **Control is a lease.** A client holds the cell for as long as it keeps renewing the lease; if it stops, the lease expires and the core makes the cell safe.
+- **Clients use the cell API.** It is a gRPC server that describes the cell and addresses each device by its ID.
+- **SiLA 2 comes later, beside the cell API.** Each device gets its own SiLA 2 server, as the standard intends, and they all share the same lease.
+- **Some instruments bring their own SiLA 2 server.** The gateway drives those like any other device.
 
 ## When something fails
 
-A run on a cell, with a fault on a critical action, a second client, and a runner that dies:
+Cables come loose, programs crash and two people reach for the same device, so the design starts from what should happen next.
+
+This is a more detailed view of three things that can go wrong, from the cell's perspective:
+
+- **A: The connection drops** during a critical step.
+- **B: A second client steps in** while the cell is in use.
+- **C: The runner dies** before the recipe is finished.
+
+Follow the numbers from top to bottom to read each diagram.
+Light orange marks what goes wrong, and light green marks how it is contained and handled.
+
+### A: The connection drops
+
+While the connection is down, the gateway cannot reach the hotplate, so the hotplate has to make itself safe.
+Its own watchdog switches heating and stirring off when it hears nothing for a set time, and they stay off until a person resets it.
+If the connection is back before that, the gateway reads the hotplate's state before any new command, and the run carries on.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant R as Recipe runner
     participant G as Gateway
-    participant P as IKA RCT digital
-    participant O as Other client
+    participant P as Hotplate
 
-    R->>G: Cell.AcquireLease(timeout 30 s)
-    G-->>R: lease token
-    G->>G: start run, open MCAP file
-    R->>G: Heating.SetTargetTemperature(rct-1, 80 °C) [token], critical
-    G-xP: OUT_SP_1 80 (connection drops)
-    G-->>R: UNAVAILABLE: device unavailable
-    R->>R: attempt 1 failed, deviation "retried", workflow flagged
-    R->>G: retry after backoff [token]
-    G->>P: reconnect, re-arm watchdog, read state back, OUT_SP_1 80
-    G-->>R: OK
-    O->>G: Stirring.SetTargetSpeed(rct-1, 1000 rpm)
-    G-->>O: FAILED_PRECONDITION: cell is leased
-    O->>G: Heating.GetHeatingState(rct-1)
-    G-->>O: temperature (reads stay open)
-    loop hold, renew every 10 s
-        R->>G: Cell.RenewLease [token]
+    R->>G: heat to 80 °C (critical)
+    rect rgba(253, 186, 140, 0.28)
+        G-xP: no answer
+        G-->>R: device unavailable
     end
-    Note over R: runner killed, renewals stop
-    G->>G: lease expires after 30 s
-    G->>P: STOP_1, STOP_4 (cell safe state)
-    G->>G: end run as "expired", close MCAP file
-    Note over R: runner restarts
-    R->>G: Cell.GetLastRun
-    G-->>R: expired, safe state applied
-    R->>R: workflow needs_attention
+    rect rgba(134, 239, 172, 0.22)
+        alt the hotplate is back in time
+            R->>G: try again
+            G->>P: reconnect, read its state
+            G->>P: heat to 80 °C
+            G-->>R: done, run flagged for review
+        else it was silent for too long
+            P->>P: own watchdog: all off
+            G-->>R: stop, wait for a person
+        end
+    end
 ```
 
-Planned: each one will be a documented command and a test in CI.
+### B: A second client steps in
 
-| Demo | What happens |
+The runner holds the lease, so nobody else can control the cell until the run ends.
+Anyone can still read the cell's state.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Recipe runner
+    participant G as Gateway
+    participant O as Other client
+
+    R->>G: take the lease, start the run
+    rect rgba(253, 186, 140, 0.28)
+        O->>G: send a command
+    end
+    rect rgba(134, 239, 172, 0.22)
+        G-->>O: refused, the cell is in use
+    end
+    O->>G: read the cell's state
+    G-->>O: allowed
+```
+
+### C: The runner dies
+
+A runner that dies stops renewing its lease, and that silence is what tells the gateway to act.
+When the runner is back, it asks how the run ended and never carries on by itself.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Recipe runner
+    participant G as Gateway
+    participant P as Hotplate
+
+    R->>G: renew the lease
+    rect rgba(253, 186, 140, 0.28)
+        R-xG: no more renewals
+    end
+    rect rgba(134, 239, 172, 0.22)
+        G->>P: lease expired: all off
+        R->>G: back up: what happened?
+        G-->>R: cell made safe, wait for a person
+    end
+```
+
+### What happens next
+
+What happens after a failure should be a policy: some recipes can carry on, others should stop safely.
+Choosing that per recipe is planned for after the first slice.
+
+These failures are planned as demos, each with a documented command and a test in CI:
+
+| What goes wrong | What should happen |
 |---|---|
-| Cable pull during a critical setpoint | The gateway reconnects and reads the device state back, the runner retries, and the workflow completes flagged with a deviation for a scientist to review. |
-| Second client during a run | A second client can read the cell's state but cannot send it commands while another client holds the lease; once the SiLA 2 servers land, a stock SiLA 2 client is refused the same way. |
-| Runner killed mid-run | Lease renewals stop, the lease expires, the gateway switches heating and stirring off, and `labrun resume` reports that the workflow needs attention instead of carrying on. |
-| Gateway killed mid-run | The hotplate's own watchdog switches heating and stirring off. |
+| **A:** The device's cable is pulled during a critical step | If the device is back in time, the gateway reads its state, the runner retries, and the run is flagged for an operator to review. If not, the device's own watchdog switches it off, and the workflow waits for a person. |
+| **B:** A second client tries to take over during a run | It can read the cell's state, but its commands are refused. |
+| **C:** The runner dies during a run | The lease expires, the gateway switches heating and stirring off, and the workflow waits for a person instead of carrying on. |
+| **D:** The gateway dies during a run (no diagram) | The hotplate's own watchdog switches heating and stirring off. |
 
 ## Components
 
-The cells, their devices and the simulator are in Rust:
-
-| Component | State | What it does |
-|---|---|---|
-| [`crates/labsim`](https://github.com/daconjurer/lab/tree/main/crates/labsim) | Working | A lab simulator that hosts devices on their real protocols, with virtual time and fault injection: dropped connections, garbage replies, slow replies, no replies, offline periods. First device: the IKA RCT digital hotplate stirrer. |
-| [`crates/lab-clock`](https://github.com/daconjurer/lab/tree/main/crates/lab-clock) | Working | The one clock of a run, passed to every component that waits, times out or timestamps: real in production, the simulator's virtual clock under simulation. |
-| [`crates/lab-transport`](https://github.com/daconjurer/lab/tree/main/crates/lab-transport) | Working | Transports for drivers, one module each with one error type. First: line-based ASCII over TCP with timeouts, pacing and typed errors, as used by serial devices behind an RS-232-to-Ethernet converter; each device's line protocol is data. |
-| [`crates/lab-transport-specs`](https://github.com/daconjurer/lab/tree/main/crates/lab-transport-specs) | Working | What each kind of transport is, as data with no behaviour: the definitions a device's spec is written in. |
-| [`crates/lab-device-specs`](https://github.com/daconjurer/lab/tree/main/crates/lab-device-specs) | Working | What each device says, from its manual: its protocol as data and pure functions. The driver and the simulator both read it, so the two cannot drift. |
-| [`crates/lab-drivers`](https://github.com/daconjurer/lab/tree/main/crates/lab-drivers) | Working | Device drivers, grouped by vendor with one module per driver: a protocol client with one method per command and no lab meaning, and the capability implementations built on it. Each driver uses its device's transport and sits behind its own Cargo feature, so a cell's binary carries only its drivers. First: IKA's RCT digital. |
-| [`crates/lab-capabilities`](https://github.com/daconjurer/lab/tree/main/crates/lab-capabilities) | Working | Composable capability traits (`Heating`, `Stirring`, `CommsWatchdog`) with units, limits and a conformance suite per trait. A device implements the traits it supports. |
-| [`crates/lab-quantities`](https://github.com/daconjurer/lab/tree/main/crates/lab-quantities) | Working | One strong type per quantity (`Temperature`, `RotationalSpeed`, `Time`) and the limits it is checked against, so a temperature cannot be passed where a speed is expected. |
-| [`crates/lab-gateway`](https://github.com/daconjurer/lab/tree/main/crates/lab-gateway) | Started | The gateway for one lab cell. Its core owns one actor per device, the cell lease, runs and the safe state when a lease expires, and uses no protocol. Around it, one server per protocol, each behind its own Cargo feature: first a gRPC cell API on tonic that describes the cell and addresses devices by ID, then SiLA 2 servers on [`sila_rust`](https://gitlab.com/SiLA2/sila_rust), one per device. A live Foxglove view and one MCAP file per run. |
-| `crates/lab-runner` | Planned | The recipe runner for one lab cell, beside its gateway. It runs recipes made of steps and actions through the cell API, with retries, critical actions, deviations and a run history in SQLite. Recipes arrive over its own gRPC API, where sending the same run twice runs it once. `labrun` is its command-line client. |
-
-The workflows that send recipes to the cells are in Python:
-
-| Component | State | What it does |
-|---|---|---|
-| `flows/` | Planned | The workflows and the Prefect worker, on a self-hosted Prefect server. A workflow decides which recipe comes next; the worker hands each recipe to a cell that can run it and reports its steps back to Prefect. |
-
-## Design decisions
-
-Short records of the decisions behind the design will live in `docs/adr/` (not written yet):
-
-- Why a gRPC cell API first, what SiLA 2 adds beside it, and one SiLA 2 server per device in front of a protocol-neutral cell
-- Composable capabilities: transport, protocol client and capability traits, with conformance suites
-- Why MCAP and Foxglove
-- Cell runs and safe state: the cell lease in the gateway's core, taken through each server's own protocol, and what happens when its holder disappears
-- Workflows and critical actions: workflow, recipe, step and action; resend versus retry; deviations; when a workflow needs a scientist; and why Prefect never retries an action by itself
-- Onboarding a new lab partner
-- Securing a partner lab: the worker's outbound connection to Prefect, mutual TLS between the worker and each cell, secrets, what data leaves the lab, and keeping the plaintext device link off shared networks
-
-How a platform service builds on this will be described in `docs/integration/platform.md`, and how LIMS and ELN apps fit in will be described in `docs/integration/lims-eln.md`.
+The [components page](architecture/components.md) lists the parts of the project, what each one does and what state it is in.

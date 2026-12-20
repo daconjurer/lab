@@ -33,11 +33,21 @@ Each entry runs from a clean clone with the command under it.
 
 ## Next
 
-- The gateway, with its gRPC cell API over TLS, a live Foxglove view and MCAP recording; today only its crate and module layout exist.
+- The gateway, with its devices listed in a `cell.toml` file, its gRPC cell API over TLS, a live Foxglove view and MCAP recording; today only its crate and module layout exist.
 - A Docker Compose stack with the simulator and the gateway.
 - Cell runs with a lease, and a safe state when the lease expires.
 - The recipe runner, `labrun`, and workflows on Prefect.
+- A second simulated cell, to share recipes between two.
 - Failure demos as end-to-end tests in CI.
+- Pages on how a platform service builds on this, and how it connects to a lab's existing LIMS and ELN.
+- Short records of the decisions behind the design:
+  - Why a gRPC cell API first, what SiLA 2 adds beside it, and one SiLA 2 server per device in front of a protocol-neutral cell
+  - Composable capabilities: transport, protocol client and capability traits, with conformance suites
+  - Why MCAP and Foxglove
+  - Cell runs and safe state: the cell lease in the gateway's core, taken through each server's own protocol, and what happens when its holder disappears
+  - Workflows and critical actions: workflow, recipe, step and action; resend versus retry; deviations; when a workflow needs a scientist; and why Prefect never retries an action by itself
+  - Onboarding a new lab partner
+  - Securing a partner lab: the worker's outbound connection to Prefect, mutual TLS between the worker and each cell, secrets, what data leaves the lab, and keeping the plaintext device link off shared networks
 
 ## Later
 

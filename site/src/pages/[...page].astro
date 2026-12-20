@@ -8,8 +8,8 @@ import * as ideas from "../../../docs/ideas.md";
 import * as status from "../../../docs/status.md";
 
 export function getStaticPaths() {
-  // Every file in docs/ideas/ is a page under the Ideas tab.
-  const ideaPages = Object.entries(import.meta.glob<typeof ideas>("../../../docs/ideas/*.md", { eager: true }));
+  // Every file in these folders is a page under the tab of the same name.
+  const subpages = Object.entries(import.meta.glob<typeof ideas>("../../../docs/{architecture,ideas}/*.md", { eager: true }));
   const pages = [
     { page: undefined, tab: "Home", file: "README.md", doc: readme },
     { page: "architecture", tab: "Architecture", file: "docs/architecture.md", doc: architecture },
@@ -19,7 +19,7 @@ export function getStaticPaths() {
     { page: "dev", tab: "Dev", file: "docs/dev.md", doc: dev },
   ];
   const tabs = pages.map(({ page, tab }) => ({ page, tab }));
-  const untabbed = ideaPages.map(([path, doc]) => {
+  const untabbed = subpages.map(([path, doc]) => {
     const file = path.replace(/^(\.\.\/)+/, "");
     return { page: file.replace(/^docs\/|\.md$/g, ""), file, doc };
   });
@@ -136,7 +136,7 @@ const html = (await doc.compiledContent()).replace(
           padding: 8,
           subGraphTitleMargin: { top: 4, bottom: 16 },
         },
-        sequence: { wrap: true, width: 220, actorMargin: 50 },
+        sequence: { wrap: true, width: 220, actorMargin: 50, boxMargin: 26 },
         themeVariables: {
           darkMode: isDark(),
           background: bg,
@@ -363,6 +363,20 @@ const html = (await doc.compiledContent()).replace(
 
   .astro-code {
     background-color: var(--surface) !important;
+  }
+
+  /* Step numbers in sequence diagrams: mermaid ties the circle to the arrow
+     colour and scopes its styles by id, hence !important. */
+  figure svg [id$="-sequencenumber"] circle {
+    r: 9px;
+    fill: #cfe6ff !important;
+    stroke: #438dd5;
+  }
+
+  figure svg .sequenceNumber {
+    fill: #0b2a4a !important;
+    font-size: 13px !important;
+    font-weight: 700;
   }
 
   /* Hide mermaid source until the script swaps in the diagram. */
