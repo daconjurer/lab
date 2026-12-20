@@ -134,6 +134,15 @@ pub trait CommsWatchdog {
     fn arm(&mut self, timeout: Time) -> impl Future<Output = Result<(), CapabilityError>> + Send;
 }
 
+/// Reports a state `S`, everything it can tell about one side of itself, in one call.
+///
+/// Anything that can be read implements it, once per state it has: a hotplate stirrer for [`HeatingState`] and for
+/// [`StirringState`], and a device that only measures for its own state, with no capability beside it.
+pub trait Stateful<S> {
+    /// Reads the state from the device now; a state that takes several reads fails with the first that fails.
+    fn read_state(&mut self) -> impl Future<Output = Result<S, CapabilityError>> + Send;
+}
+
 /// What a [`Heating`] device reports about itself.
 ///
 /// It does not say whether heating is on: not every device can report it, so that is for whoever commands it to know.
@@ -162,7 +171,7 @@ pub struct StirringState {
 /// a rate the device does not control.
 /// A target below the room is not: it could only mean "do not heat", which [`stop_heating`](Self::stop_heating) says,
 /// so the lowest target is never below [`Temperature::STANDARD_AMBIENT`], and code that needs cooling finds out at once.
-pub trait Heating {
+pub trait Heating: Stateful<HeatingState> {
     /// The targets the device accepts, from [`Temperature::STANDARD_AMBIENT`] up.
     fn temperature_limits(&self) -> Limits<Temperature>;
 
@@ -188,25 +197,10 @@ pub trait Heating {
 
     /// The temperature the device regulates, measured now.
     fn temperature(&mut self) -> impl Future<Output = Result<Temperature, CapabilityError>> + Send;
-
-    /// The device's state, from the reads above, one after the other; fails with the first that fails.
-    fn heating_state(
-        &mut self,
-    ) -> impl Future<Output = Result<HeatingState, CapabilityError>> + Send
-    where
-        Self: Send,
-    {
-        async move {
-            Ok(HeatingState {
-                target: self.target_temperature().await?,
-                temperature: self.temperature().await?,
-            })
-        }
-    }
 }
 
 /// Turns a stirrer at a target speed.
-pub trait Stirring {
+pub trait Stirring: Stateful<StirringState> {
     /// The target speeds the device accepts.
     fn speed_limits(&self) -> Limits<RotationalSpeed>;
 
@@ -231,19 +225,4 @@ pub trait Stirring {
 
     /// The stirrer's speed, measured now.
     fn speed(&mut self) -> impl Future<Output = Result<RotationalSpeed, CapabilityError>> + Send;
-
-    /// The device's state, from the reads above, one after the other; fails with the first that fails.
-    fn stirring_state(
-        &mut self,
-    ) -> impl Future<Output = Result<StirringState, CapabilityError>> + Send
-    where
-        Self: Send,
-    {
-        async move {
-            Ok(StirringState {
-                target: self.target_speed().await?,
-                speed: self.speed().await?,
-            })
-        }
-    }
 }

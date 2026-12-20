@@ -18,7 +18,9 @@ use std::fmt;
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use lab_capabilities::{CapabilityError, CommsWatchdog, Heating, Stirring};
+use lab_capabilities::{
+    CapabilityError, CommsWatchdog, Heating, HeatingState, Stateful, Stirring, StirringState,
+};
 use lab_clock::Clock;
 use lab_device_specs::ika::rct_digital::{
     Command, FORMAT, Kind, SPEED_SETPOINT, TEMPERATURE_SETPOINT, WATCHDOG,
@@ -325,6 +327,15 @@ impl From<RctDigitalError> for CapabilityError {
     }
 }
 
+impl Stateful<HeatingState> for RctDigitalDriver {
+    async fn read_state(&mut self) -> Result<HeatingState, CapabilityError> {
+        Ok(HeatingState {
+            target: self.target_temperature().await?,
+            temperature: self.temperature().await?,
+        })
+    }
+}
+
 impl Heating for RctDigitalDriver {
     fn temperature_limits(&self) -> Limits<Temperature> {
         temperature_limits()
@@ -355,6 +366,15 @@ impl Heating for RctDigitalDriver {
             TemperatureSensor::Plate => self.client.plate_temperature().await?,
         };
         reading(celsius, Temperature::from_celsius)
+    }
+}
+
+impl Stateful<StirringState> for RctDigitalDriver {
+    async fn read_state(&mut self) -> Result<StirringState, CapabilityError> {
+        Ok(StirringState {
+            target: self.target_speed().await?,
+            speed: self.speed().await?,
+        })
     }
 }
 
