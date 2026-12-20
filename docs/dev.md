@@ -23,9 +23,17 @@ It runs the tests, and fails on a requirement without the evidence the policy as
 The report is `traceability/report.html`; CI keeps it as the `traceability-report` artifact of each run, and [publishes the one for `main`](https://daconjurer.github.io/lab/traceability/) with the site.
 It counts apart the requirements that are tested, tested but standing alone, and covered by review only; LOBSTER marks the last two as justified.
 
-- A test names the requirements it verifies in its doc comment: `/// Verifies: ika_rct_digital.reads, ika_rct_digital.writes`.
-  Only a test that passed covers them.
-- Code may name the requirements it implements in a plain comment, kept out of its docs: `// Implements: ika_rct_digital.setpoint_held`.
+A test names the requirements it verifies in its doc comment; only a test that passed covers them:
+
+```rust
+/// Verifies: ika_rct_digital.reads, ika_rct_digital.writes
+```
+
+Code may name the requirements it implements in a plain comment, kept out of its docs:
+
+```rust
+// Implements: ika_rct_digital.setpoint_held
+```
 
 ## Docs site
 

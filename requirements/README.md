@@ -31,4 +31,8 @@ Each requirement starts with an anchor and a heading, its name, `<scope>.<what>`
 - **Stands alone:** for a device requirement that refines nothing, why.
 - **Verified by:** the tests tagged with it, the requirements that refine it, or a review.
 
-Tests name what they verify in their doc comments, as `/// Verifies: ika_rct_digital.reads`.
+Tests name what they verify in their doc comments:
+
+```rust
+/// Verifies: ika_rct_digital.reads
+```
