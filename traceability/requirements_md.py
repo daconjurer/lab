@@ -25,7 +25,13 @@ from trlc.trlc import Source_Manager
 ROOT = Path(__file__).resolve().parent.parent
 REQUIREMENTS = ROOT / "requirements"
 
-LABELS = {"Liveness": "Liveness/Procedural", "Event_Driven": "Event-driven", "State_Driven": "State-driven"}
+LABELS = {
+    "Liveness": "Liveness/Procedural",
+    "Event_Driven": "Event-driven",
+    "State_Driven": "State-driven",
+    "Environment": "about the device or its protocol",
+    "Use": "of use, on whoever calls the driver",
+}
 # The fields that hold text, with their names in the Markdown, in order.
 TEXTS = {
     "statement": "Requirement",
@@ -86,10 +92,13 @@ class Pages:
         self.tests: dict[str, dict[str, list[str]]] = verifying_tests()
         self.page_of: dict[str, Path] = {name: page for page, records in self.files.items() for name in records}
         self.refined_by: dict[str, list[str]] = defaultdict(list)
+        self.relied_on_by: dict[str, list[str]] = defaultdict(list)
         for records in self.files.values():
             for name, fields in records.items():
                 for refined in cast("list[str]", fields.get("refines") or []):
                     self.refined_by[refined].append(name)
+                for assumed in cast("list[str]", fields.get("relies_on") or []):
+                    self.relied_on_by[assumed].append(name)
 
     def links(self, names: list[str], page: Path) -> str:
         """Links from `page` to the requirements named."""
@@ -123,15 +132,27 @@ class Pages:
         return "nothing yet"
 
     def requirement(self, name: str, fields: Fields, page: Path) -> str:
-        """One requirement: its anchor, its heading and a line per field."""
-        lines = [f"**Shape:** {label(fields['shape'])}.", f"**EARS pattern:** {label(fields['ears'])}."]
-        if fields["category"]:
-            lines += [f"**Category:** {label(fields['category'])}.", f"**Verification tier:** {label(fields['tier'])}."]
-        for key, title in TEXTS.items():
-            if fields.get(key):
-                lines.append(f"**{title}:** {self.prose(fields[key], page).removesuffix('.')}.")
-        if fields["refines"]:
-            lines.append(f"**Refines:** {self.links(fields['refines'], page)}.")
+        """One requirement or assumption: its anchor, its heading and a line per field."""
+        if "kind" in fields:
+            lines = [
+                f"**Kind:** assumption {label(fields['kind'])}.",
+                f"**Assumption:** {self.prose(fields['statement'], page).removesuffix('.')}.",
+            ]
+            if name in self.relied_on_by:
+                lines.append(f"**Relied on by:** {self.links(self.relied_on_by[name], page)}.")
+        else:
+            lines = [f"**Shape:** {label(fields['shape'])}.", f"**EARS pattern:** {label(fields['ears'])}."]
+            if fields["category"]:
+                lines += [
+                    f"**Category:** {label(fields['category'])}.",
+                    f"**Verification tier:** {label(fields['tier'])}.",
+                ]
+            for key, title in TEXTS.items():
+                if fields.get(key):
+                    lines.append(f"**{title}:** {self.prose(fields[key], page).removesuffix('.')}.")
+            for key, title in (("refines", "Refines"), ("relies_on", "Relies on")):
+                if fields.get(key):
+                    lines.append(f"**{title}:** {self.links(fields[key], page)}.")
         lines.append(f"**Verified by:** {self.evidence(name, fields, page).removesuffix('.')}.")
         body = "\n".join(f"- {line}" for line in lines)
         return f'<a id="{name}"></a>\n## {name}: {fields["title"]}\n\n{body}\n'

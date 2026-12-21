@@ -35,13 +35,17 @@ def requirement(tag: str, status: str, refs: list[str], just_up: list[str]) -> d
 
 
 def test_requirements_are_counted_by_their_evidence() -> None:
-    """Code alone is not a test, and a shared requirement is tested through the one that refines it."""
+    """Code alone is not a test, and a shared requirement is tested through the one that refines it.
+
+    An assumption is counted apart, though tested requirements rely on it.
+    """
     requirements = [
         requirement("shared", "OK", ["refines"], []),
         requirement("refines", "OK", ["test"], []),
         requirement("alone", "JUSTIFIED", ["test"], ["its own"]),
         requirement("reviewed", "JUSTIFIED", ["code"], []),
         requirement("missing", "MISSING", [], []),
+        requirement("assumed", "JUSTIFIED", ["refines"], []) | {"kind": "Assumption"},
     ]
     report = {
         "levels": [
@@ -50,4 +54,10 @@ def test_requirements_are_counted_by_their_evidence() -> None:
             {"kind": "implementation", "items": [{"tag": "code"}]},
         ],
     }
-    assert kinds(report) == {"Tested": 2, "Tested, standing alone": 1, "Review only": 1, "Not covered": 1}
+    assert kinds(report) == {
+        "Tested": 2,
+        "Tested, standing alone": 1,
+        "Review only": 1,
+        "Assumptions": 1,
+        "Not covered": 1,
+    }

@@ -120,7 +120,7 @@ async fn every_command_has_its_wire_bytes_and_reads_parse() {
     );
 }
 
-/// Verifies: ika_rct_digital.writes
+/// Verifies: ika_rct_digital.out_of_range
 #[tokio::test]
 async fn out_of_range_arguments_send_nothing() {
     let (addr, device) = device(&[("OUT_WD1@20", "20 \r\n"), ("OUT_WD1@1500", "1500 \r\n")]).await;
@@ -162,7 +162,7 @@ async fn out_of_range_arguments_send_nothing() {
     );
 }
 
-/// Verifies: ika_rct_digital.writes
+/// Verifies: ika_rct_digital.watchdog_echo
 #[tokio::test]
 async fn the_watchdog_echo_must_carry_the_time() {
     let (addr, _device) = device(&[

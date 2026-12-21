@@ -1,10 +1,16 @@
 package Requirements
 
+// The title and introduction of a package's generated Markdown file.
+// Texts are Markdown, with one sentence per line.
+type Document {
+  title String
+  intro String
+}
+
 enum Shape {
   State_Invariant
   Operation_Contract
   Liveness
-  Stated_Limit
 }
 
 enum Ears {
@@ -12,6 +18,7 @@ enum Ears {
   Event_Driven
   State_Driven
   Unwanted_Behaviour
+  Optional
   Complex
 }
 
@@ -21,6 +28,7 @@ enum Category {
   Fault_Tolerance
   Availability
   Security
+  Safety
   Maintainability
 }
 
@@ -31,11 +39,20 @@ enum Tier {
   Review
 }
 
-// The title and introduction of a package's generated Markdown file.
-// Texts are Markdown, with one sentence per line.
-type Document {
-  title String
-  intro String
+// Who must make an assumption true.
+enum Assumption_Kind {
+  // The device or its protocol: checked against its manual.
+  Environment
+  // Whoever calls the driver.
+  Use
+}
+
+// What the requirements take as given, rather than promise: checked by review.
+type Assumption {
+  title     String
+  kind      Assumption_Kind
+  statement String
+  review    String
 }
 
 abstract type Requirement {
@@ -56,10 +73,10 @@ abstract type Requirement {
 }
 
 checks Requirement {
-  (shape == Shape.Operation_Contract or shape == Shape.State_Invariant) implies ears != null,
+  shape != Shape.Liveness implies ears != null,
     error "an operation contract or a state invariant names its EARS pattern", shape
-  (shape == Shape.Liveness or shape == Shape.Stated_Limit) implies ears == null,
-    error "EARS has no pattern for liveness or a stated limit", ears
+  shape == Shape.Liveness implies ears == null,
+    error "EARS has no pattern for liveness", ears
   shape == Shape.Liveness implies (ongoing != null and eventually != null),
     error "a liveness requirement states its ongoing condition and what eventually happens", shape
   shape != Shape.Liveness implies statement != null,
@@ -74,15 +91,14 @@ checks Requirement {
 
 type Transport_Requirement extends Requirement {}
 
-type Protocol_Requirement extends Requirement {}
-
 type Device_Requirement extends Requirement {
+  relies_on  optional Assumption [1 .. *]
   standalone optional String
 }
 
 checks Device_Requirement {
-  refines != null or standalone != null,
-    error "a device requirement refines a shared one, or says why it stands alone", refines
-  refines != null implies standalone == null,
-    warning "a device requirement that refines a shared one does not stand alone", standalone
+  refines != null or relies_on != null or standalone != null,
+    error "a device requirement refines a shared one, relies on an assumption, or says why it stands alone", refines
+  (refines != null or relies_on != null) implies standalone == null,
+    warning "a device requirement that refines a shared one or relies on an assumption does not stand alone", standalone
 }

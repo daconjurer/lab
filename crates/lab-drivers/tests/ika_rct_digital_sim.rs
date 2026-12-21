@@ -2,7 +2,7 @@
 //! kind the simulator injects, and recovery on a new connection.
 //!
 //! These verify the device's requirements in `requirements/devices/ika-rct-digital.md`, which link to the transport's
-//! and the protocol's they refine; the capability traits' contracts are the conformance suites'.
+//! they refine and the assumptions they rely on; the capability traits' contracts are the conformance suites'.
 
 #![allow(
     clippy::expect_used,
@@ -16,11 +16,11 @@ use std::time::Duration;
 
 use common::Run;
 use common::ika_rct_digital::start;
-use lab_capabilities::{CapabilityError, Heating};
+use lab_capabilities::{CapabilityError, Heating, Stirring};
 use lab_drivers::ika::rct_digital::{
     RctDigital, RctDigitalClient, RctDigitalError, TemperatureSensor,
 };
-use lab_quantities::Temperature;
+use lab_quantities::{RotationalSpeed, Temperature};
 use lab_transport::TransportError;
 use labsim::ika::rct_digital::NAME;
 use labsim::{FaultKind, Span};
@@ -158,7 +158,7 @@ async fn writes_reach_the_device() {
     );
 }
 
-/// Verifies: ika_rct_digital.faults
+/// Verifies: ika_rct_digital.faults, ika_rct_digital.new_connection
 #[tokio::test]
 async fn a_dropped_connection_fails_the_call_and_a_new_one_works() {
     let run = start().await;
@@ -177,7 +177,7 @@ async fn a_dropped_connection_fails_the_call_and_a_new_one_works() {
     reconnects(&run, &client).await;
 }
 
-/// Verifies: ika_rct_digital.faults
+/// Verifies: ika_rct_digital.faults, ika_rct_digital.new_connection
 #[tokio::test]
 async fn no_reply_times_out_and_a_new_connection_works() {
     let run = start().await;
@@ -193,7 +193,7 @@ async fn no_reply_times_out_and_a_new_connection_works() {
     reconnects(&run, &client).await;
 }
 
-/// Verifies: ika_rct_digital.faults
+/// Verifies: ika_rct_digital.faults, ika_rct_digital.new_connection
 #[tokio::test]
 async fn a_reply_after_the_timeout_times_out_and_a_new_connection_works() {
     let run = start().await;
@@ -239,7 +239,7 @@ async fn a_junk_reply_is_malformed_and_the_connection_carries_on() {
     assert_eq!(client.name().await, Ok(NAME.to_owned()));
 }
 
-/// Verifies: ika_rct_digital.faults
+/// Verifies: ika_rct_digital.faults, ika_rct_digital.new_connection
 #[tokio::test]
 async fn an_offline_device_refuses_connections_until_it_is_back() {
     let run = start().await;
@@ -331,14 +331,16 @@ async fn a_write_on_a_dropped_connection_succeeds_and_the_next_request_fails() {
     ));
 }
 
-/// Verifies: ika_rct_digital.setpoint_held
+/// Verifies: ika_rct_digital.temperature_held
 #[tokio::test]
-async fn a_setpoint_the_device_did_not_take_fails_and_starts_nothing() {
+async fn a_temperature_the_device_did_not_take_fails_and_changes_nothing() {
     let run = start().await;
-    let mut device = RctDigital::new(run.connect().await, TemperatureSensor::Medium);
+    let mut device = RctDigital::new(run.connect().await, TemperatureSensor::Plate);
+    let celsius = Temperature::from_whole_celsius;
+
+    // Heating off: it stays off.
     run.fault(FaultKind::NoReply, Span::Once);
-    let target = Temperature::from_whole_celsius(80);
-    let result = device.set_target_temperature(target).await;
+    let result = device.set_target_temperature(celsius(80)).await;
     assert!(
         matches!(result, Err(CapabilityError::Device(_))),
         "{result:?}"
@@ -347,5 +349,85 @@ async fn a_setpoint_the_device_did_not_take_fails_and_starts_nothing() {
     assert!(
         !run.actions().iter().any(|action| action == "START_1"),
         "nothing is started"
+    );
+
+    // Heating on: it carries on at the target the device holds, and nothing more is sent.
+    device
+        .set_target_temperature(celsius(200))
+        .await
+        .expect("heating starts at 200 °C");
+    // A read after the start: the device has handled it once it answers.
+    device
+        .target_temperature()
+        .await
+        .expect("the target is read");
+    assert_eq!(run.state("heating"), "on");
+    let before = run.actions().len();
+    run.fault(FaultKind::NoReply, Span::Once);
+    let result = device.set_target_temperature(celsius(80)).await;
+    assert!(
+        matches!(result, Err(CapabilityError::Device(_))),
+        "{result:?}"
+    );
+    assert_eq!(
+        device
+            .target_temperature()
+            .await
+            .expect("the target is read"),
+        celsius(200)
+    );
+    assert_eq!(run.state("heating"), "on");
+    starts_or_stops_nothing(&run.actions()[before..]);
+}
+
+/// Verifies: ika_rct_digital.speed_held
+#[tokio::test]
+async fn a_speed_the_device_did_not_take_fails_and_changes_nothing() {
+    let run = start().await;
+    let mut device = RctDigital::new(run.connect().await, TemperatureSensor::Medium);
+    let rpm = RotationalSpeed::from_whole_rpm;
+
+    // Stirring off: it stays off.
+    run.fault(FaultKind::NoReply, Span::Once);
+    let result = device.set_target_speed(rpm(500)).await;
+    assert!(
+        matches!(result, Err(CapabilityError::Device(_))),
+        "{result:?}"
+    );
+    assert_eq!(run.state("stirring"), "off");
+    assert!(
+        !run.actions().iter().any(|action| action == "START_4"),
+        "nothing is started"
+    );
+
+    // Stirring on: it carries on at the speed the device holds, and nothing more is sent.
+    device
+        .set_target_speed(rpm(800))
+        .await
+        .expect("stirring starts at 800 rpm");
+    device.target_speed().await.expect("the target is read");
+    assert_eq!(run.state("stirring"), "on");
+    let before = run.actions().len();
+    run.fault(FaultKind::NoReply, Span::Once);
+    let result = device.set_target_speed(rpm(300)).await;
+    assert!(
+        matches!(result, Err(CapabilityError::Device(_))),
+        "{result:?}"
+    );
+    assert_eq!(
+        device.target_speed().await.expect("the target is read"),
+        rpm(800)
+    );
+    assert_eq!(run.state("stirring"), "on");
+    starts_or_stops_nothing(&run.actions()[before..]);
+}
+
+/// After a failed setpoint change, the driver sent no start and no stop: what was running carries on.
+fn starts_or_stops_nothing(actions: &[String]) {
+    assert!(
+        !actions
+            .iter()
+            .any(|action| action.starts_with("START_") || action.starts_with("STOP_")),
+        "{actions:?}"
     );
 }

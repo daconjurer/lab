@@ -32,7 +32,7 @@ A test names the requirements it verifies in its doc comment; only a test that p
 Code may name the requirements it implements in a plain comment, kept out of its docs:
 
 ```rust
-// Implements: ika_rct_digital.setpoint_held
+// Implements: ika_rct_digital.temperature_held
 ```
 
 ## Docs site

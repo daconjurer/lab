@@ -10,5 +10,6 @@ conversion-rules:
     description-fields: title
     tags:
       - refines
+      - relies_on
     justification-up-fields: standalone
     justification-down-fields: review
