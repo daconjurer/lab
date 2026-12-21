@@ -11,7 +11,7 @@ default:
 static: rust python site trace
 
 # Every check, fixing what lint and format can.
-check: rust-format rust-lint rust-test python-lint python-format python-types site trace
+check: rust-format rust-lint rust-test python-lint python-format python-types python-test requirements site trace
 
 # The Rust checks CI runs.
 rust: (rust-format "1") rust-lint rust-test
@@ -28,12 +28,14 @@ rust-lint:
     cargo clippy -p lab-drivers --no-default-features --all-targets -- -D warnings
     cargo clippy -p lab-gateway --no-default-features --all-targets -- -D warnings
 
+# nextest does not run doc tests, so cargo does.
 # Runs the Rust tests.
 rust-test:
-    cargo test --workspace
+    cargo nextest run --workspace
+    cargo test --workspace --doc
 
 # The Python checks CI runs.
-python: (python-lint "false") (python-format "1") python-types
+python: (python-lint "false") (python-format "1") python-types python-test
 
 # Lints the Python code; pass fix=false to report and fail instead (CI mode).
 python-lint fix="true":
@@ -47,33 +49,49 @@ python-format check="":
 python-types:
     uv run basedpyright
 
-# Type-checks and builds the docs site, from the README and docs/.
+# Runs the Python tests.
+python-test:
+    uv run pytest
+
+# Generates the Markdown in requirements/ from the TRLC records; pass check=1 to report and fail instead (CI mode).
+requirements check="":
+    uv run python traceability/requirements_md.py {{ if check != "" { "--check" } else { "" } }}
+
+# Type-checks and builds the docs site, from the README, docs/ and requirements/.
 [working-directory: 'site']
 site:
     pnpm check
     pnpm build
 
-# Fails on any gap the policy in traceability/lobster.yaml finds, or on a failing test; the report is
-# traceability/report.html.
-# Traces every requirement to passing tests and code.
+# Fails on any gap the policy in traceability/lobster.yaml finds, on a failing test, or on out-of-date Markdown in
+# requirements/; the report is traceability/report.html.
+# Traces every requirement to passing tests and code; pass online=1 to link the report to GitHub at this commit.
 [working-directory: 'traceability']
-trace:
+trace online="": (requirements "1")
     #!/usr/bin/env bash
     set -euo pipefail
     uv run trlc ../requirements
     # A failing test covers nothing, so the report still runs and shows what it leaves uncovered.
     tests=0
-    cargo test --workspace > cargo-test.txt 2>&1 || tests=$?
+    cargo nextest run --workspace --no-fail-fast || tests=$?
+    # 100 is failing tests; anything else, such as a build error, left no results to read.
+    if [ "$tests" -ne 0 ] && [ "$tests" -ne 100 ]; then
+        exit "$tests"
+    fi
     for level in transport protocol device; do
         uv run lobster-trlc --config "trlc-$level.yaml" --out "req-$level.lobster"
     done
-    uv run python rust_trace.py tests cargo-test.txt ../crates/lab-transport=tests-transport.lobster ../crates/lab-drivers=tests-device.lobster
+    uv run python rust_trace.py tests ../target/nextest/default/junit.xml ../crates/lab-transport=tests-transport.lobster ../crates/lab-drivers=tests-device.lobster
     uv run python rust_trace.py code ../crates/lab-drivers=code-device.lobster
     uv run lobster-report --lobster-config lobster.yaml --out report.lobster
-    uv run lobster-html-report report.lobster --out report.html
-    uv run lobster-ci-report report.lobster
-    if [ "$tests" -ne 0 ]; then
-        grep -E '^test .* FAILED$|^failures:$' cargo-test.txt || true
-        echo "cargo test failed (exit $tests); its output is traceability/cargo-test.txt" >&2
-        exit "$tests"
+    html=report.lobster
+    if [ -n "{{ online }}" ]; then
+        html=report-online.lobster
+        printf '%s\n' "repo_root: .." "base_url: https://github.com/daconjurer/lab" "commit_id: '$(git rev-parse HEAD)'" > online.yaml
+        # It logs an error for every file outside a submodule, which is all of them.
+        uv run lobster-online-report --config online.yaml --out "$html" 2> >(grep -v "is not inside a submodule" >&2)
     fi
+    uv run python coverage_kinds.py "$html"
+    uv run lobster-html-report "$html" --out report.html
+    uv run lobster-ci-report report.lobster
+    exit "$tests"

@@ -7,9 +7,14 @@ import * as dev from "../../../docs/dev.md";
 import * as ideas from "../../../docs/ideas.md";
 import * as status from "../../../docs/status.md";
 
+// A file's page: its path without docs/ or the extension, and a folder's README is the folder's page.
+export const pageName = (file: string) => file.replace(/^docs\/|(^|\/)README\.md$|\.md$/g, "");
+
 export function getStaticPaths() {
   // Every file in docs/architecture/ is a page under the Architecture tab.
   const subpages = Object.entries(import.meta.glob<typeof architecture>("../../../docs/architecture/*.md", { eager: true }));
+  // Every file in requirements/ is a page with no tab, linked from Home and from each other.
+  const requirements = Object.entries(import.meta.glob<typeof architecture>("../../../requirements/**/*.md", { eager: true }));
   const pages = [
     { page: undefined, tab: "Home", file: "README.md", doc: readme },
     { page: "architecture", tab: "Architecture", file: "docs/architecture.md", doc: architecture },
@@ -20,9 +25,9 @@ export function getStaticPaths() {
     { page: "ideas", file: "docs/ideas.md", doc: ideas },
   ];
   const tabs = pages.flatMap(({ page, tab }) => (tab ? [{ page, tab }] : []));
-  const untabbed = subpages.map(([path, doc]) => {
+  const untabbed = [...subpages, ...requirements].map(([path, doc]) => {
     const file = path.replace(/^(\.\.\/)+/, "");
-    return { page: file.replace(/^docs\/|\.md$/g, ""), file, doc };
+    return { page: pageName(file), file, doc };
   });
   return [...pages, ...untabbed].map(({ page, file, doc }) => ({ params: { page }, props: { file, doc, tabs } }));
 }
@@ -41,8 +46,8 @@ const title = page ? `${heading} - lab` : heading;
 const html = (await doc.compiledContent()).replace(
   /href="(?![\w+.-]+:|[/#])([^"#]+)\.md(#[^"]*)?"/g,
   (_, path: string, anchor = "") => {
-    const target = new URL(path, `file:///${file}`).pathname.replace(/^\/(docs\/)?/, "");
-    return `href="${href(target === "README" ? undefined : target)}${anchor}"`;
+    const target = new URL(`${path}.md`, `file:///${file}`).pathname.slice(1);
+    return `href="${href(pageName(target))}${anchor}"`;
   },
 );
 ---

@@ -11,7 +11,7 @@ A function names what it implements in a plain comment, kept out of its docs, as
 Only tagged functions are reported.
 
 Usage, run from the repository root:
-- `rust_trace.py tests <cargo-test-output> <crate-dir>=<out.lobster> ...`
+- `rust_trace.py tests <nextest-junit.xml> <crate-dir>=<out.lobster> ...`
 - `rust_trace.py code <crate-dir>=<out.lobster> ...`
 """
 
@@ -20,11 +20,11 @@ import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 VERIFIES = re.compile(r"^\s*///\s*Verifies:\s*(?P<ids>.+?)\s*$")
 IMPLEMENTS = re.compile(r"^\s*//\s*Implements:\s*(?P<ids>.+?)\s*$")
 FUNCTION = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(?P<name>\w+)\s*[(<]")
-RESULT = re.compile(r"^test (?:\S+::)?(?P<name>\w+) \.\.\. (?P<result>ok|FAILED|ignored)\b")
 # How far below its tag a function's `fn` may be: more doc lines and attributes such as `#[tokio::test]`.
 LOOKAHEAD = 12
 
@@ -67,13 +67,17 @@ def code_name(crate: Path, source: Path, function: str) -> str:
     return "::".join([crate.name, *modules, function])
 
 
-def results(output: Path) -> dict[str, str]:
-    """Each test's result in a `cargo test` run: ok, fail or ignored, by function name."""
-    seen: dict[str, str] = {}
-    for line in output.read_text(encoding="utf-8").splitlines():
-        result = RESULT.match(line)
-        if result is not None:
-            seen[result.group("name")] = {"ok": "ok", "FAILED": "fail"}.get(result.group("result"), "not run")
+def results(junit: Path) -> dict[tuple[str, str], str]:
+    """Each test's result in a `cargo-nextest` run, ok or fail, by test binary and function name.
+
+    nextest names an integration test's binary `<crate>::<file>`, and leaves ignored tests out.
+    """
+    seen: dict[tuple[str, str], str] = {}
+    for suite in ET.parse(junit).getroot().iter("testsuite"):  # noqa: S314 - written by our own nextest run
+        for case in suite.iter("testcase"):
+            failed = case.find("failure") is not None or case.find("error") is not None
+            function = case.attrib["name"].rsplit("::", 1)[-1]
+            seen[suite.attrib["name"], function] = "fail" if failed else "ok"
     return seen
 
 
@@ -94,7 +98,7 @@ def item(tag: str, name: str, source: Path, line: int) -> dict[str, object]:
 def activity(traced: str, source: Path, line: int, ids: list[str], status: str) -> dict[str, object]:
     """One test as a LOBSTER activity item, tracing to its requirements only if it passed."""
     test = item(traced, traced.rsplit("::", 1)[-1], source, line) | {
-        "framework": "cargo-test",
+        "framework": "cargo-nextest",
         "kind": "test",
         "status": status,
     }
@@ -132,7 +136,13 @@ def main() -> None:
                     if source.relative_to(crate).parts[0] != "tests":
                         sys.exit(f"{source}:{line}: a Verifies tag outside tests/, where only integration tests go")
                 items = [
-                    activity(traced, source, line, ids, run.get(traced.rsplit("::", 1)[-1], "not run"))
+                    activity(
+                        traced,
+                        source,
+                        line,
+                        ids,
+                        run.get((f"{Path(crate).name}::{source.stem}", traced.rsplit("::", 1)[-1]), "not run"),
+                    )
                     for traced, (source, line, ids) in tests.items()
                 ]
                 write(out, "lobster-act-trace", items)

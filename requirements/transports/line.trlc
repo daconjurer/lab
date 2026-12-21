@@ -1,31 +1,39 @@
 package line_transport
 import Requirements
 
+Requirements.Document document {
+  title = "Line transport"
+  intro = '''What the line transport (`lab-transport`, module `line`) promises every device that speaks lines over a byte stream.
+    Verified against the simulator's `echo` device, and through each device's client, as the devices' requirements record.
+    The tests are integration scope and medium size (loopback TCP), deterministic on the run's virtual clock.'''
+}
+
+// The tier is Invariant because the bound is fixed on the run's clock: it is not a service level.
 Requirements.Transport_Requirement lost_link {
   title     = "a lost link fails the request in time and closes the connection"
   shape     = Requirements.Shape.Operation_Contract
   ears      = Requirements.Ears.Unwanted_Behaviour
   category  = Requirements.Category.Fault_Tolerance
   tier      = Requirements.Tier.Invariant
-  statement = '''If, during a request, the peer drops the connection, never answers, or answers after the timeout,
-    then the request fails with Disconnected or Timeout no later than the timeout plus the format's min_gap on the
-    run's clock, and the transport closes its connection. Every later call on that transport fails at once with
-    Disconnected(NotConnected). The bound holds up to the runtime's scheduling latency, which the tests allow for.'''
+  statement = '''If, during a request, the peer drops the connection, never answers, or answers after the timeout, then the request fails with `Disconnected` or `Timeout` no later than the timeout plus the format's `min_gap` on the run's clock, and the transport closes its connection.
+    Every later call on that transport fails at once with `Disconnected(NotConnected)`.
+    The bound holds up to the runtime's scheduling latency, which the tests allow for explicitly.'''
 }
 
+// The invariant is a candidate for a stateful property test.
 Requirements.Transport_Requirement junk_reply {
   title     = "a reply that is not a line fails the request, and the connection carries on"
   shape     = Requirements.Shape.Operation_Contract
   ears      = Requirements.Ears.Unwanted_Behaviour
-  statement = '''If a reply is not a line in the format, then the request fails with Malformed, and the connection
-    stays open: the next request is sent, and its result depends only on the peer's reply.'''
-  invariant = "a malformed reply never closes the connection"
+  statement = "If a reply is not a line in the format, then the request fails with `Malformed`, and the connection stays open: the next request is sent, and its result depends only on the peer's reply."
+  invariant = "a malformed reply never closes the connection."
 }
 
 Requirements.Transport_Requirement reconnect {
   title      = "after a fault, a new connection works"
   shape      = Requirements.Shape.Liveness
-  ongoing    = "a fault closed a connection (line_transport.lost_link), and the fault has ended"
-  eventually = '''a new connection succeeds, even while the owner still holds the old transport; while the peer
-    refuses connections, connecting fails at once, and it succeeds once the peer accepts again'''
+  ongoing    = "a fault closed a connection (`line_transport.lost_link`), and the fault has ended."
+  eventually = '''a new connection succeeds, even while the owner still holds the old transport.
+    A serial device server serves one client at a time and frees its port once it sees the old connection closed, so connecting may be refused for a moment, and succeeds from then on.
+    While the peer refuses connections (the device server is down), connecting fails at once, and it succeeds once the peer accepts again.'''
 }

@@ -1,4 +1,4 @@
 # Generated on every run.
 *.lobster
-cargo-test.txt
+online.yaml
 report.html
