@@ -1,0 +1,20 @@
+[project]
+name = "lab-traceability"
+version = "0.0.0"
+description = "Traces lab's requirements to passing tests and code, with TRLC and LOBSTER."
+requires-python = ">=3.12"
+dependencies = [
+    "bmw-lobster-core>=1.1.2",
+    "bmw-lobster-tool-trlc>=1.1.2",
+    "trlc>=4.0.0",
+]
+
+# Run from the repository root, except lab-rust-trace and lab-coverage-kinds, which take paths.
+[project.scripts]
+lab-coverage-kinds = "lab_traceability.coverage_kinds:main"
+lab-requirements = "lab_traceability.requirements_md:main"
+lab-rust-trace = "lab_traceability.rust_trace:main"
+
+[build-system]
+requires = ["uv_build>=0.11.21,<0.14"]
+build-backend = "uv_build"

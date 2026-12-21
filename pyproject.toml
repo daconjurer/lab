@@ -3,14 +3,21 @@ name = "lab"
 version = "0.0.0"
 requires-python = ">=3.12"
 
+# The Python tooling: the dev tools and their config here, and each tool's package a member of this workspace, sharing
+# its lock. This project is not a package. A deployed service, and each spike, is a uv project of its own.
 [dependency-groups]
 dev = [
     "basedpyright>=1.40.2",
-    "bmw-lobster>=1.1.2",
+    "lab-traceability",
     "pytest>=9.2.0",
     "ruff>=0.17.7",
-    "trlc>=4.0.0",
 ]
+
+[tool.uv.workspace]
+members = ["traceability"]
+
+[tool.uv.sources]
+lab-traceability = { workspace = true }
 
 [tool.ruff]
 line-length = 120
@@ -31,15 +38,13 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Examples are standalone scripts that print what they do.
 "**/examples/*.py" = ["INP001", "T201"]
-# The traceability scripts are standalone tools that print what they wrote.
-"traceability/*.py" = ["INP001", "T201"]
+# The traceability commands print what they wrote.
+"traceability/src/**/*.py" = ["T201"]
 # Tests assert, and need no package.
-"tests/*.py" = ["INP001", "S101"]
+"**/tests/*.py" = ["INP001", "S101"]
 
 [tool.basedpyright]
 typeCheckingMode = "strict"
-# The traceability scripts import each other, and the tests import them.
-extraPaths = ["traceability"]
 # Strict mode leaves one rule (reportMissingModuleSource) at warning, which exits 0 without this.
 failOnWarnings = true
 # A `pyright: ignore` that suppresses nothing is an error, as RUF100 does for `noqa`.
@@ -48,8 +53,7 @@ reportUnnecessaryTypeIgnoreComment = "error"
 exclude = ["**/node_modules", "**/__pycache__", "**/.*", "spikes"]
 
 [tool.pytest]
-testpaths = ["tests"]
-pythonpath = ["traceability"]
+testpaths = ["traceability/tests"]
 strict = true
 filterwarnings = [
     # A leak the garbage collector reports during a test fails it instead of passing as a warning.
