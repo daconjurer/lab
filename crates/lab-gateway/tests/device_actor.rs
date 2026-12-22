@@ -10,7 +10,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use lab_capabilities::{Capability, CapabilityError, CapabilityState, HeatingState};
+use lab_capabilities::{Capability, CapabilityError, CapabilityState, HeatingLimits, HeatingState};
 use lab_clock::{Clock, ClockTime};
 use lab_gateway::cell::actor::{
     DeviceTask, Driver, POLL_PERIOD, WATCHDOG_REFRESH, WATCHDOG_TIMEOUT, spawn,
@@ -109,11 +109,13 @@ fn celsius(value: f64) -> Temperature {
     Temperature::from_celsius(value).expect("a temperature")
 }
 
-fn limits() -> Limits<Temperature> {
-    Limits {
-        min: celsius(25.0),
-        max: celsius(310.0),
-        step: None,
+fn limits() -> HeatingLimits {
+    HeatingLimits {
+        target: Limits {
+            min: celsius(25.0),
+            max: celsius(310.0),
+            step: None,
+        },
     }
 }
 
