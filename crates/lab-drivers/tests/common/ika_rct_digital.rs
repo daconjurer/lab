@@ -4,12 +4,12 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use lab_clock::Clock;
-use lab_drivers::ika::rct_digital::{RctDigitalClient, RctDigitalError};
+use lab_drivers::ika::rct_digital::{RctDigitalDeviceClient, RctDigitalError};
 use labsim::ika::rct_digital::RctDigitalSim;
 
 use super::{Run, SimClient, Timing};
 
-impl SimClient for RctDigitalClient {
+impl SimClient for RctDigitalDeviceClient {
     type Model = RctDigitalSim;
     type Error = RctDigitalError;
 
@@ -36,6 +36,6 @@ pub const TIMING: Timing = Timing {
 };
 
 /// A simulated RCT digital at [`TIMING`].
-pub async fn start() -> Run<RctDigitalClient> {
+pub async fn start() -> Run<RctDigitalDeviceClient> {
     Run::start(RctDigitalSim::default(), ID, TIMING).await
 }

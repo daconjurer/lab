@@ -1,4 +1,4 @@
-//! The capability conformance suites against `RctDigital` on the simulated RCT digital, on one virtual clock shared by
+//! The capability conformance suites against `RctDigitalDriver` on the simulated RCT digital, on one virtual clock shared by
 //! the simulator and the driver.
 
 #![allow(
@@ -11,13 +11,13 @@ mod common;
 use common::LabsimHarness;
 use common::ika_rct_digital::start;
 use lab_capabilities::conformance;
-use lab_drivers::ika::rct_digital::{RctDigital, RctDigitalClient, TemperatureSensor};
+use lab_drivers::ika::rct_digital::{RctDigitalDeviceClient, RctDigitalDriver, TemperatureSensor};
 
 /// The driver connected to a simulated RCT digital, and the harness over the simulator, which reads the watchdog's
 /// trip as Er02.
-async fn setup() -> (RctDigital, LabsimHarness<RctDigitalClient>) {
+async fn setup() -> (RctDigitalDriver, LabsimHarness<RctDigitalDeviceClient>) {
     let run = start().await;
-    let device = RctDigital::new(run.connect().await, TemperatureSensor::Medium);
+    let device = RctDigitalDriver::new(run.connect().await, TemperatureSensor::Medium);
     let harness = LabsimHarness {
         run,
         tripped: ("er02", "on"),

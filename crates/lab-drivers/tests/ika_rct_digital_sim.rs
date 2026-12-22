@@ -18,7 +18,7 @@ use common::Run;
 use common::ika_rct_digital::start;
 use lab_capabilities::{CapabilityError, Heating, Stirring};
 use lab_drivers::ika::rct_digital::{
-    RctDigital, RctDigitalClient, RctDigitalError, TemperatureSensor,
+    RctDigitalDeviceClient, RctDigitalDriver, RctDigitalError, TemperatureSensor,
 };
 use lab_quantities::{RotationalSpeed, Temperature};
 use lab_transport::TransportError;
@@ -31,8 +31,8 @@ const POISONED: RctDigitalError =
 
 /// Reads the medium temperature on `client`, and how long the call took on the run's clock.
 async fn timed_read(
-    run: &Run<RctDigitalClient>,
-    client: &mut RctDigitalClient,
+    run: &Run<RctDigitalDeviceClient>,
+    client: &mut RctDigitalDeviceClient,
 ) -> (Result<f64, RctDigitalError>, Duration) {
     let before = run.clock.now();
     let result = client.medium_temperature().await;
@@ -41,7 +41,7 @@ async fn timed_read(
 
 /// The call failed within the timeout: no later than the timeout (the RCT digital's `min_gap` is zero), allowing for
 /// the runtime's latency on the run's clock.
-fn within_timeout(run: &Run<RctDigitalClient>, elapsed: Duration) {
+fn within_timeout(run: &Run<RctDigitalDeviceClient>, elapsed: Duration) {
     assert!(
         elapsed <= run.timeout() + run.scheduling(),
         "failed after {elapsed:?}"
@@ -49,7 +49,7 @@ fn within_timeout(run: &Run<RctDigitalClient>, elapsed: Duration) {
 }
 
 /// A call timed out: it waited the whole timeout, and no more than [`within_timeout`] allows.
-fn timed_out(run: &Run<RctDigitalClient>, elapsed: Duration) {
+fn timed_out(run: &Run<RctDigitalDeviceClient>, elapsed: Duration) {
     assert!(
         elapsed >= run.timeout(),
         "timed out early, after {elapsed:?}"
@@ -60,7 +60,7 @@ fn timed_out(run: &Run<RctDigitalClient>, elapsed: Duration) {
 /// A new connection eventually works once the fault is over, while the old client is still held: the transport closed
 /// its connection on the failure, so the device port, which serves one client at a time like a serial device server,
 /// frees itself once it sees the close (for a slow reply, after the reply is due), and connecting succeeds from then on.
-async fn reconnects(run: &Run<RctDigitalClient>, _old: &RctDigitalClient) {
+async fn reconnects(run: &Run<RctDigitalDeviceClient>, _old: &RctDigitalDeviceClient) {
     loop {
         if let Ok(mut fresh) = run.try_connect().await
             && fresh.name().await == Ok(NAME.to_owned())
@@ -335,7 +335,7 @@ async fn a_write_on_a_dropped_connection_succeeds_and_the_next_request_fails() {
 #[tokio::test]
 async fn a_temperature_the_device_did_not_take_fails_and_changes_nothing() {
     let run = start().await;
-    let mut device = RctDigital::new(run.connect().await, TemperatureSensor::Plate);
+    let mut device = RctDigitalDriver::new(run.connect().await, TemperatureSensor::Plate);
     let celsius = Temperature::from_whole_celsius;
 
     // Heating off: it stays off.
@@ -384,7 +384,7 @@ async fn a_temperature_the_device_did_not_take_fails_and_changes_nothing() {
 #[tokio::test]
 async fn a_speed_the_device_did_not_take_fails_and_changes_nothing() {
     let run = start().await;
-    let mut device = RctDigital::new(run.connect().await, TemperatureSensor::Medium);
+    let mut device = RctDigitalDriver::new(run.connect().await, TemperatureSensor::Medium);
     let rpm = RotationalSpeed::from_whole_rpm;
 
     // Stirring off: it stays off.

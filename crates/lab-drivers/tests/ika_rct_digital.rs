@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use lab_clock::Clock;
 use lab_device_specs::ika::rct_digital::{SPEED_SETPOINT, TEMPERATURE_SETPOINT, WATCHDOG};
-use lab_drivers::ika::rct_digital::{RctDigitalClient, RctDigitalError};
+use lab_drivers::ika::rct_digital::{RctDigitalDeviceClient, RctDigitalError};
 use lab_transport::TransportError;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
@@ -55,14 +55,14 @@ async fn device(
     (addr, task)
 }
 
-async fn connect(addr: SocketAddr) -> RctDigitalClient {
-    RctDigitalClient::connect(addr, TIMEOUT, Clock::real())
+async fn connect(addr: SocketAddr) -> RctDigitalDeviceClient {
+    RctDigitalDeviceClient::connect(addr, TIMEOUT, Clock::real())
         .await
         .expect("the scripted device accepts a connection")
 }
 
 /// Disconnects the client and returns what the device received.
-async fn received(client: RctDigitalClient, device: JoinHandle<Vec<String>>) -> Vec<String> {
+async fn received(client: RctDigitalDeviceClient, device: JoinHandle<Vec<String>>) -> Vec<String> {
     drop(client);
     device.await.expect("the scripted device does not panic")
 }
