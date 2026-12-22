@@ -10,7 +10,7 @@ Requirements.Document document {
     While the gateway runs, it watches every device, and the run's safe policy decides, in context, what each one does when a device or the client is lost; that layer is planned in VS-735.
     When the gateway itself is gone, only a device's own comms watchdog can act, with one fixed safe state, and the actor keeps it armed.
     Until the first layer exists, the actor runs only devices with a comms watchdog: `spawn` requires `CommsWatchdog`, so the compiler checks it.
-    The periods are the actor's settings, `WatchdogSettings` and `StateSettings`, which the cell's configuration sets for each device; the numbers below are the ones the tests run with, the gateway's usual 30 s watchdog armed every 5 s, and a poll every second.
+    The periods are the actor's settings, `WatchdogSettings` and `StateSettings`, which the cell's configuration sets for each device; the numbers below are the ones the tests run with, the gateway's usual 30 s watchdog armed every 5 s, a poll every second, and a 5 s recovery window.
 
     Tests:
 
@@ -35,7 +35,7 @@ Requirements.Gateway_Requirement state {
   title     = "the published state never passes an old reading for a current one"
   shape     = Requirements.Shape.State_Invariant
   ears      = Requirements.Ears.Ubiquitous
-  statement = "Every state the actor publishes carries the time it was taken, and the state of an unavailable device has no readings."
+  statement = "Every state the actor publishes carries the time its readings were taken: a recovering device keeps its last readings, with the time they were taken, and an unavailable device has none."
 }
 
 Requirements.Gateway_Requirement poll {
@@ -60,7 +60,7 @@ Requirements.Gateway_Requirement watchdog {
 Requirements.Gateway_Requirement reconnect {
   title      = "a device that comes back is connected again"
   shape      = Requirements.Shape.Liveness
-  ongoing    = "the device is unavailable, and the actor keeps trying to connect to it."
+  ongoing    = "the device is recovering or unavailable, and the actor keeps trying to connect to it."
   eventually = "once the device answers again, the actor connects to it (`device_actor.connect`) and serves requests, however long it was gone."
 }
 
@@ -68,7 +68,7 @@ Requirements.Gateway_Requirement backoff {
   title     = "attempts to connect back off, and the state shows time passing"
   shape     = Requirements.Shape.Operation_Contract
   ears      = Requirements.Ears.State_Driven
-  statement = "While the device is unavailable, the actor tries to connect at once at startup, then waits 0.5, 1, 2, 4 and then 5 s between attempts, and publishes the device as unavailable again at each failed attempt."
+  statement = "While the device is recovering or unavailable, the actor tries to connect at once at startup, then waits 0.5, 1, 2, 4 and then 5 s between attempts, and publishes the device as unavailable again at each failed attempt."
 }
 
 // Safety: a short outage, such as a cable pulled and pushed back in, must not stop the device.
@@ -106,10 +106,55 @@ Requirements.Gateway_Requirement command_not_resent {
 }
 
 Requirements.Gateway_Requirement refusal {
-  title     = "no request waits for a lost device to come back"
+  title     = "no request waits longer than the recovery window for a lost device"
   shape     = Requirements.Shape.Operation_Contract
   ears      = Requirements.Ears.Unwanted_Behaviour
   category  = Requirements.Category.Fault_Tolerance
   tier      = Requirements.Tier.Invariant
-  statement = "If the device is lost, then the actor refuses every waiting request with `CapabilityError::Unavailable`, and every later one at once, until the device is back."
+  statement = "If the actor has not reconnected its recovery window (5 s) after it found the device lost, even in the middle of an attempt to connect, then it publishes the device as unavailable and refuses every waiting request with `CapabilityError::Unavailable`, and every later one at once, until the device is back."
+}
+
+Requirements.Gateway_Requirement recovering {
+  title     = "requests wait out a short fault"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.State_Driven
+  category  = Requirements.Category.Fault_Tolerance
+  tier      = Requirements.Tier.Invariant
+  statement = "While the device is recovering, which it is published as for at most its recovery window (5 s) from when the actor found it lost, requests wait, and once the actor reconnects in that time it serves them."
+}
+
+Requirements.Gateway_Requirement read_retried {
+  title     = "a read cut off by a short fault is asked again, once"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  category  = Requirements.Category.Fault_Tolerance
+  tier      = Requirements.Tier.Invariant
+  statement = "If the device is lost during a read and the actor reconnects while it is recovering, then it asks the read again, once: a read that loses the device a second time fails with `CapabilityError::Unavailable`."
+}
+
+Requirements.Gateway_Requirement garbled_replies {
+  title     = "replies that make no sense cost the connection only when they persist"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  category  = Requirements.Category.Fault_Tolerance
+  tier      = Requirements.Tier.Invariant
+  statement = "If a reading of the state fails because a reply makes no sense, then the actor keeps the connection; if three in a row do, then it drops the connection and recovers the device as if it had stopped answering."
+}
+
+Requirements.Gateway_Requirement garbled_echo {
+  title     = "a watchdog arming that makes no sense is tried again soon"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  category  = Requirements.Category.Safety
+  tier      = Requirements.Tier.Invariant
+  statement = "If the device's answer to an arming of its watchdog makes no sense, then the actor keeps the connection and arms the watchdog again its poll period (1 s) later, since the device may not have taken it."
+}
+
+Requirements.Gateway_Requirement panic {
+  title     = "a panic costs one request, not the device"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  category  = Requirements.Category.Fault_Tolerance
+  tier      = Requirements.Tier.Invariant
+  statement = "If the actor panics during a request, then that request fails with `CapabilityError::Unavailable`, the device is published as unavailable, and a new actor connects to it and serves the same handles."
 }
