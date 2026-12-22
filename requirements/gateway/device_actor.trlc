@@ -14,7 +14,8 @@ Requirements.Document document {
 
     Tests:
 
-    - `crates/lab-gateway/tests/device_actor.rs`: the actor and its handle over a scripted driver, on a virtual clock.'''
+    - `crates/lab-gateway/tests/device_actor.rs`: the actor and its handle over a scripted driver, on a virtual clock.
+    - `crates/lab-gateway/tests/ika_rct_digital.rs`: the gateway running a simulated RCT digital.'''
 }
 
 Requirements.Gateway_Requirement connect {
