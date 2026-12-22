@@ -9,8 +9,7 @@ use std::fmt;
 use std::str::FromStr;
 use std::time::SystemTime;
 
-use lab_capabilities::{HeatingState, StirringState};
-use lab_quantities::{Limits, RotationalSpeed, Temperature};
+use lab_capabilities::CapabilityState;
 
 pub use handle::DeviceHandle;
 
@@ -60,27 +59,6 @@ impl fmt::Display for InvalidDeviceId {
 }
 
 impl Error for InvalidDeviceId {}
-
-/// One thing a device can do, with its limits: each variant is named after its trait in `lab-capabilities`.
-///
-/// A device lists only the capabilities it has.
-/// A comms watchdog is not one: the gateway uses it, and clients never need it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Capability {
-    /// `Heating`, with the targets it accepts.
-    Heating(Limits<Temperature>),
-    /// `Stirring`, with the target speeds it accepts.
-    Stirring(Limits<RotationalSpeed>),
-}
-
-/// The state of one of a device's [capabilities](Capability), as the device reported it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum CapabilityState {
-    /// The `Heating` state.
-    Heating(HeatingState),
-    /// The `Stirring` state.
-    Stirring(StirringState),
-}
 
 /// Whether a device is answering, which an open connection alone does not show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

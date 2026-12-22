@@ -1,8 +1,9 @@
 //! [`DeviceHandle`], the one way to a device from outside the core.
 
+use lab_capabilities::Capability;
 use tokio::sync::watch;
 
-use super::{Capability, DeviceId, DeviceState};
+use super::{DeviceId, DeviceState};
 
 /// A device of the cell, whatever its driver: what it is, what it can do, and its latest state.
 ///
@@ -57,11 +58,11 @@ impl DeviceHandle {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use lab_capabilities::HeatingState;
+    use lab_capabilities::{CapabilityState, HeatingState};
     use lab_quantities::{Limits, Temperature};
 
     use super::*;
-    use crate::cell::{CapabilityState, Link};
+    use crate::cell::Link;
 
     #[test]
     fn a_handle_tells_what_the_device_is_and_its_latest_state() {
