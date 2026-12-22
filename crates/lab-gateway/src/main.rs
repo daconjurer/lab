@@ -2,6 +2,7 @@
 //!
 //! - `GATEWAY_CELL`: the path of the cell's `cell.toml`.
 //! - `GATEWAY_CLOCK`: `host:port` of the simulator's control port, to run on its clock; unset, the clock is real.
+//!   Only a gateway built with the `sim` feature takes it; any other refuses to start with it set.
 
 use std::convert::Infallible;
 use std::env::{self, VarError};
@@ -9,7 +10,6 @@ use std::process::ExitCode;
 
 use lab_clock::Clock;
 use lab_gateway::cell::DeviceHandle;
-use lab_gateway::clock;
 use lab_gateway::config::Cell;
 use tokio::task::JoinSet;
 
@@ -27,7 +27,7 @@ async fn run() -> Result<Infallible, String> {
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
     let cell = Cell::from_toml(&text).map_err(|e| format!("{path}: {e}"))?;
     let clock = match variable("GATEWAY_CLOCK")? {
-        Some(addr) => clock::anchored_to(&addr)
+        Some(addr) => simulator_clock(&addr)
             .await
             .map_err(|e| format!("GATEWAY_CLOCK {addr}: {e}"))?,
         None => Clock::real(),
@@ -44,6 +44,18 @@ async fn run() -> Result<Infallible, String> {
         tasks.push(task);
     }
     std::future::pending().await
+}
+
+/// A clock in step with the simulator whose control port is at `addr`.
+#[cfg(feature = "sim")]
+async fn simulator_clock(addr: &str) -> Result<Clock, String> {
+    lab_gateway::clock::anchored_to(addr).await
+}
+
+/// Refuses a simulator's clock, which only a gateway built with the `sim` feature runs on.
+#[cfg(not(feature = "sim"))]
+async fn simulator_clock(_addr: &str) -> Result<Clock, String> {
+    Err("this gateway was built without the sim feature, so it runs only on the real clock".into())
 }
 
 /// Prints each change of the device's availability.

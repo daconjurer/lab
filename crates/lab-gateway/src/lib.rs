@@ -6,6 +6,7 @@
 //! Below it, [`devices`] names the drivers the gateway is built with, which the core knows only through a trait.
 
 pub mod cell;
+#[cfg(feature = "sim")]
 pub mod clock;
 pub mod config;
 pub mod devices;

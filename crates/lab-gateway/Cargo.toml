@@ -7,15 +7,18 @@ publish = false
 
 # One feature per server the gateway runs and one per driver, named as in `lab-drivers`. With none, the gateway's core and
 # the code every server shares build without any protocol or driver, which CI checks.
+# `sim` runs the gateway on a simulator's clock (`GATEWAY_CLOCK`); a production build leaves it out, and with it labsim.
 [features]
-default = ["ika-rct-digital"]
+default = ["ika-rct-digital", "sim"]
 ika-rct-digital = ["lab-drivers/ika-rct-digital"]
+sim = ["dep:labsim"]
 
 [dependencies]
 lab-capabilities = { path = "../lab-capabilities" }
 lab-clock = { path = "../lab-clock" }
 lab-drivers = { path = "../lab-drivers", default-features = false }
 lab-quantities = { path = "../lab-quantities" }
+labsim = { path = "../labsim", optional = true }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync"] }
 toml = "1"

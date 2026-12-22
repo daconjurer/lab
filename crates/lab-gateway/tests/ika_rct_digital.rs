@@ -15,6 +15,7 @@ use lab_capabilities::{
 use lab_clock::Clock;
 use lab_gateway::cell::actor::{DeviceTask, RECOVERY_WINDOW, WATCHDOG_TIMEOUT};
 use lab_gateway::cell::{Availability, DeviceHandle, DeviceState, HeatingHandle};
+#[cfg(feature = "sim")]
 use lab_gateway::clock::anchored_to;
 use lab_gateway::config::Cell;
 use lab_quantities::{RotationalSpeed, Temperature};
@@ -332,6 +333,7 @@ async fn without_its_actor_a_heating_device_goes_to_its_safe_state() {
     assert_eq!(run.shows("heating"), "off");
 }
 
+#[cfg(feature = "sim")]
 #[tokio::test]
 async fn a_clock_anchored_to_the_simulator_agrees_with_its_timestamps() {
     let run = Run::start().await;
