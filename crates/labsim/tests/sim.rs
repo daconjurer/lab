@@ -11,7 +11,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lab_clock::{Clock, ClockTime};
 use lab_transport::line::LineCodec;
+use labsim::control::{self, Time};
 use labsim::{Device, GARBAGE, SimDevice, Simulator, echo};
+use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -136,6 +138,7 @@ impl Client {
     }
 }
 
+/// Sends a control command and returns its reply line, without the line end.
 async fn control(sim: &Simulator, command: &str) -> String {
     let mut client = Client::connect(sim.control_addr()).await;
     client
@@ -143,23 +146,11 @@ async fn control(sim: &Simulator, command: &str) -> String {
         .write_all(format!("{command}\n").as_bytes())
         .await
         .expect("the control command is written");
-    let mut reply = client
+    let reply = client
         .read_line(EVENTUALLY)
         .await
         .expect("the control port replies");
-    if let Some(count) = reply.strip_prefix("ok ") {
-        for _ in 0..count
-            .trim()
-            .parse()
-            .expect("`ok` is followed by a line count")
-        {
-            reply += &client
-                .read_line(EVENTUALLY)
-                .await
-                .expect("every counted line arrives");
-        }
-    }
-    reply
+    reply.trim_end().into()
 }
 
 fn device(sim: &Simulator) -> SocketAddr {
@@ -221,7 +212,7 @@ async fn action_log_records_every_command_in_order() {
     client.request("START_1").await;
     assert_eq!(
         control(&sim, "actions dev").await,
-        "ok 3\nOUT_SP_1 80\nQUIET\nSTART_1\n"
+        r#"{"ok":["OUT_SP_1 80","QUIET","START_1"]}"#
     );
     assert_eq!(
         sim.control()
@@ -249,7 +240,7 @@ async fn one_client_at_a_time() {
 async fn drop_closes_the_connection() {
     let sim = start(1.0).await;
     let mut client = Client::connect(device(&sim)).await;
-    assert_eq!(control(&sim, "fault dev drop").await, "ok\n");
+    assert_eq!(control(&sim, "fault dev drop").await, r#"{"ok":null}"#);
     client.send("TIME").await;
     assert!(client.closed().await);
     let mut client = Client::connect(device(&sim)).await;
@@ -378,31 +369,39 @@ async fn a_model_panic_closes_its_port_for_good_and_fails_the_test() {
 async fn control_port_reports_errors() {
     let sim = start(1.0).await;
     for (command, error) in [
-        ("fault nope drop", "error unknown device nope\n"),
+        ("fault nope drop", "unknown device nope"),
         (
             "fault dev offline",
-            "error offline needs a duration: offline for <secs>\n",
+            "offline needs a duration: offline for <secs>",
         ),
         (
             "fault dev garbage for 1e20",
-            "error not a duration in seconds: 1e20\n",
+            "not a duration in seconds: 1e20",
         ),
-        ("actions nope", "error unknown device nope\n"),
-        ("state nope", "error unknown device nope\n"),
+        ("actions nope", "unknown device nope"),
+        ("state nope", "unknown device nope"),
     ] {
-        assert_eq!(control(&sim, command).await, error, "{command}");
+        assert_eq!(
+            control::parse::<Value>(&control(&sim, command).await),
+            Err(error.into()),
+            "{command}"
+        );
     }
-    assert!(control(&sim, "help").await.starts_with("error expected: "));
+    let help = control::parse::<Value>(&control(&sim, "help").await);
+    assert!(
+        help.as_ref().is_err_and(|e| e.starts_with("expected: ")),
+        "{help:?}"
+    );
 }
 
 #[tokio::test]
 async fn state_steps_the_model_to_now_without_a_command() {
     let sim = start(20.0).await;
     let time = |reply: String| -> f64 {
-        reply
-            .strip_prefix("ok 1\ntime ")
-            .and_then(|secs| secs.trim().parse().ok())
-            .unwrap_or_else(|| panic!("{reply:?} is not `ok 1` and the model's time"))
+        control::parse::<control::State>(&reply)
+            .ok()
+            .and_then(|state| state.get("time")?.parse().ok())
+            .unwrap_or_else(|| panic!("{reply:?} is not a state with the model's time"))
     };
     let before = time(control(&sim, "state dev").await);
     real().sleep(Duration::from_millis(100)).await;
@@ -411,38 +410,37 @@ async fn state_steps_the_model_to_now_without_a_command() {
     assert!(after - before >= 2.0, "{before} then {after}");
 }
 
-/// The run's clock as the control port's `time` command gives it: its timestamp and its speed.
-async fn read_time(sim: &Simulator) -> (SystemTime, f64) {
+/// The run's clock as the control port's `time` command gives it.
+async fn read_time(sim: &Simulator) -> Time {
     let reply = control(sim, "time").await;
-    reply
-        .strip_prefix("ok 2\ntimestamp ")
-        .and_then(|rest| rest.trim_end().split_once("\nspeed "))
-        .and_then(|(timestamp, speed)| {
-            let since_epoch = Duration::try_from_secs_f64(timestamp.parse().ok()?).ok()?;
-            Some((UNIX_EPOCH + since_epoch, speed.parse().ok()?))
-        })
-        .unwrap_or_else(|| panic!("{reply:?} is not `ok 2`, a timestamp and a speed"))
+    control::parse(&reply).unwrap_or_else(|e| panic!("{reply:?} is not a time: {e}"))
+}
+
+/// A timestamp from a [`Time`], which the control port sends as Unix time in seconds.
+fn timestamp(time: Time) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs_f64(time.timestamp)
 }
 
 #[tokio::test]
 async fn a_clock_anchored_to_the_control_port_keeps_the_run_s_time() {
     let sim = start(20.0).await;
     let stopwatch = Clock::new(20.0).expect("speed 20 is valid");
-    let (timestamp, speed) = read_time(&sim).await;
-    let clock = Clock::anchored(timestamp, speed).expect("the run's speed is valid");
-    // The anchor is late by no more than the reading took; replies are rounded to the millisecond.
+    let anchor = read_time(&sim).await;
+    let clock = anchor.clock().expect("the run's time is valid");
+    // The anchor is late by no more than the reading took; Unix time in an f64 is within a microsecond.
     let late = stopwatch.now().since_start();
-    let rounding = Duration::from_millis(1);
-    assert_eq!(speed, 20.0);
+    let rounding = Duration::from_micros(1);
+    assert_eq!(anchor.speed, 20.0);
 
     real().sleep(Duration::from_millis(100)).await;
     let before = clock.timestamp();
-    let (run, _) = read_time(&sim).await;
+    let run = timestamp(read_time(&sim).await);
     let after = clock.timestamp();
+    let start = timestamp(anchor);
     // 0.1 s of real time is 2 s on the run's clock at speed 20.
     assert!(
-        run >= timestamp + Duration::from_secs(2) - rounding,
-        "{timestamp:?} then {run:?}"
+        run >= start + Duration::from_secs(2) - rounding,
+        "{start:?} then {run:?}"
     );
     assert!(
         before <= run + rounding && run <= after + late + rounding,

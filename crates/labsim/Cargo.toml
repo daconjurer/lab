@@ -14,6 +14,7 @@ lab-quantities = { path = "../lab-quantities" }
 lab-transport = { path = "../lab-transport" }
 lab-transport-specs = { path = "../lab-transport-specs" }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync"] }
 tokio-util = { version = "0.7", features = ["codec"] }
 toml = "1"
