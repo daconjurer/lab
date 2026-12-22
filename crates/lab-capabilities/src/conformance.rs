@@ -1,5 +1,5 @@
-//! Conformance suites: one generic test per capability, which every implementation must pass, so different vendors'
-//! devices behave the same behind the same trait.
+//! Conformance suites: one generic test per capability and one per state, which every implementation must pass, so
+//! different vendors' devices behave the same behind the same trait.
 //!
 //! A suite drives a device only through its traits, plus a [`Harness`] the test provides for what the traits cannot
 //! do or see: break the connection, let time pass, and tell whether the watchdog tripped.
@@ -15,7 +15,9 @@ use std::time::Duration;
 
 use lab_quantities::{RotationalSpeed, Temperature, Time};
 
-use crate::{CapabilityError, CommsWatchdog, Heating, Stirring};
+use crate::{
+    CapabilityError, CommsWatchdog, Heating, HeatingState, Stateful, Stirring, StirringState,
+};
 
 /// What a suite needs that the traits do not offer; the test provides it for the device under test.
 pub trait Harness {
@@ -36,8 +38,8 @@ fn middle(min: f64, max: f64, step: Option<f64>) -> f64 {
 }
 
 /// Checks a [`Heating`] implementation: the lowest target is not below standard ambient, targets within limits are
-/// set and read back, targets outside them or off their step are refused without reaching the device, stopping keeps
-/// the target, and a lost connection is [`CapabilityError::Unavailable`].
+/// set and read back, targets outside them or off their step are refused without reaching the device, stopping keeps the
+/// target, and a lost connection is [`CapabilityError::Unavailable`].
 pub async fn heating<D: Heating>(device: &mut D, harness: &mut impl Harness) {
     let limits = device.temperature_limits();
     assert!(limits.min <= limits.max, "limits {limits} are empty");
@@ -111,6 +113,39 @@ pub async fn heating<D: Heating>(device: &mut D, harness: &mut impl Harness) {
     );
 }
 
+/// Checks the [`HeatingState`] of a device that is also [`Heating`]: it reports the target that was set, and a lost
+/// connection is [`CapabilityError::Unavailable`].
+pub async fn heating_state<D: Heating + Stateful<HeatingState>>(
+    device: &mut D,
+    harness: &mut impl Harness,
+) {
+    // The middle, since a device may start at its lowest target.
+    let limits = device.temperature_limits();
+    let target = Temperature::from_celsius(middle(
+        limits.min.as_celsius(),
+        limits.max.as_celsius(),
+        limits.step.map(|step| step.as_celsius()),
+    ))
+    .expect("the middle of the limits is a temperature");
+    device
+        .set_target_temperature(target)
+        .await
+        .expect("the target is set");
+    // Only the target is compared: the measured value moves between two reads.
+    let state = device.read_state().await.expect("the state reads");
+    assert_eq!(
+        state.target, target,
+        "the state reports a target other than the one set"
+    );
+
+    harness.break_connection().await;
+    let result = device.read_state().await;
+    assert!(
+        matches!(result, Err(CapabilityError::Unavailable(_))),
+        "a lost connection gave the state {result:?}"
+    );
+}
+
 /// Checks a [`Stirring`] implementation: speeds within limits are set and read back, speeds outside them or off their
 /// step are refused without reaching the device, stopping keeps the target, and a lost connection is
 /// [`CapabilityError::Unavailable`].
@@ -162,6 +197,39 @@ pub async fn stirring<D: Stirring>(device: &mut D, harness: &mut impl Harness) {
     assert!(
         matches!(result, Err(CapabilityError::Unavailable(_))),
         "a lost connection gave {result:?}"
+    );
+}
+
+/// Checks the [`StirringState`] of a device that is also [`Stirring`]: it reports the target that was set, and a lost
+/// connection is [`CapabilityError::Unavailable`].
+pub async fn stirring_state<D: Stirring + Stateful<StirringState>>(
+    device: &mut D,
+    harness: &mut impl Harness,
+) {
+    // The middle, since a device may start at its lowest target.
+    let limits = device.speed_limits();
+    let target = RotationalSpeed::from_rpm(middle(
+        limits.min.as_rpm(),
+        limits.max.as_rpm(),
+        limits.step.map(|step| step.as_rpm()),
+    ))
+    .expect("the middle of the limits is a speed");
+    device
+        .set_target_speed(target)
+        .await
+        .expect("the target is set");
+    // Only the target is compared: the measured value moves between two reads.
+    let state = device.read_state().await.expect("the state reads");
+    assert_eq!(
+        state.target, target,
+        "the state reports a target other than the one set"
+    );
+
+    harness.break_connection().await;
+    let result = device.read_state().await;
+    assert!(
+        matches!(result, Err(CapabilityError::Unavailable(_))),
+        "a lost connection gave the state {result:?}"
     );
 }
 
@@ -232,6 +300,8 @@ mod tests {
         heats_from_zero: bool,
         /// A broken fake, to show the suites catch it: a watchdog that never trips.
         watchdog_never_trips: bool,
+        /// A broken fake, to show the suites catch it: states whose target is not the one it holds.
+        misreports_state: bool,
     }
 
     struct FakeDevice(Arc<Mutex<State>>);
@@ -284,6 +354,7 @@ mod tests {
             skips_step: false,
             heats_from_zero: false,
             watchdog_never_trips: false,
+            misreports_state: false,
         }));
         (FakeDevice(Arc::clone(&state)), FakeHarness(state))
     }
@@ -338,6 +409,20 @@ mod tests {
         }
     }
 
+    impl Stateful<HeatingState> for FakeDevice {
+        async fn read_state(&mut self) -> Result<HeatingState, CapabilityError> {
+            let state = self.send()?;
+            Ok(HeatingState {
+                target: if state.misreports_state {
+                    celsius(0.0)
+                } else {
+                    state.target_temperature
+                },
+                temperature: celsius(22.0),
+            })
+        }
+    }
+
     impl Heating for FakeDevice {
         fn temperature_limits(&self) -> Limits<Temperature> {
             if lock(&self.0).heats_from_zero {
@@ -369,6 +454,20 @@ mod tests {
 
         async fn temperature(&mut self) -> Result<Temperature, CapabilityError> {
             self.send().map(|_| celsius(22.0))
+        }
+    }
+
+    impl Stateful<StirringState> for FakeDevice {
+        async fn read_state(&mut self) -> Result<StirringState, CapabilityError> {
+            let state = self.send()?;
+            Ok(StirringState {
+                target: if state.misreports_state {
+                    rpm(0.0)
+                } else {
+                    state.target_speed
+                },
+                speed: rpm(0.0),
+            })
         }
     }
 
@@ -465,6 +564,10 @@ mod tests {
         let (mut device, mut harness) = fake();
         now(stirring(&mut device, &mut harness));
         let (mut device, mut harness) = fake();
+        now(heating_state(&mut device, &mut harness));
+        let (mut device, mut harness) = fake();
+        now(stirring_state(&mut device, &mut harness));
+        let (mut device, mut harness) = fake();
         now(watchdog(&mut device, &mut harness));
     }
 
@@ -514,6 +617,22 @@ mod tests {
         let (mut device, mut harness) = fake();
         lock(&device.0).heats_from_zero = true;
         now(heating(&mut device, &mut harness));
+    }
+
+    #[test]
+    #[should_panic(expected = "the state reports a target other than the one set")]
+    fn the_heating_state_suite_catches_a_device_that_misreports_its_state() {
+        let (mut device, mut harness) = fake();
+        lock(&device.0).misreports_state = true;
+        now(heating_state(&mut device, &mut harness));
+    }
+
+    #[test]
+    #[should_panic(expected = "the state reports a target other than the one set")]
+    fn the_stirring_state_suite_catches_a_device_that_misreports_its_state() {
+        let (mut device, mut harness) = fake();
+        lock(&device.0).misreports_state = true;
+        now(stirring_state(&mut device, &mut harness));
     }
 
     #[test]

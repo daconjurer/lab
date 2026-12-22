@@ -134,6 +134,87 @@ pub trait CommsWatchdog {
     fn arm(&mut self, timeout: Time) -> impl Future<Output = Result<(), CapabilityError>> + Send;
 }
 
+/// Reports a state `S`, everything it can tell about one side of itself, in one call.
+///
+/// A device implements it once per state it has, as a hotplate stirrer for [`HeatingState`] and for [`StirringState`],
+/// and only for a state that is valid for it ([`StateOf`]).
+/// No capability requires it: code that reads a state names it in its bounds, as the conformance suites do with
+/// `D: Heating + Stateful<HeatingState>`.
+/// It is bounded by `Sized` only because a device is always a concrete type, so [`StateOf`] needs no `?Sized`.
+pub trait Stateful<S: StateOf<Self>>: Sized {
+    /// Reads the state from the device now; a state that takes several reads fails with the first that fails.
+    fn read_state(&mut self) -> impl Future<Output = Result<S, CapabilityError>> + Send;
+}
+
+/// Marks a state that a device `D` may report through [`Stateful`]: the link between a state and the capability it
+/// belongs to, which the compiler checks wherever a device implements [`Stateful`] or code asks for it.
+///
+/// [`HeatingState`] is valid for a device that implements [`Heating`], and [`StirringState`] for one that implements
+/// [`Stirring`]; a state that needs no capability, such as a balance's weight, is valid for every device.
+///
+/// A device that cannot heat cannot report a heating state:
+///
+/// ```compile_fail,E0277
+/// use lab_capabilities::{CapabilityError, HeatingState, Stateful};
+///
+/// struct Thermometer;
+///
+/// impl Stateful<HeatingState> for Thermometer {
+///     async fn read_state(&mut self) -> Result<HeatingState, CapabilityError> {
+///         unimplemented!()
+///     }
+/// }
+/// ```
+pub trait StateOf<D> {}
+
+impl<D: Heating> StateOf<D> for HeatingState {}
+
+impl<D: Stirring> StateOf<D> for StirringState {}
+
+/// What a [`Heating`] device reports about itself.
+///
+/// It does not say whether heating is on: not every device can report it, so that is for whoever commands it to know.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeatingState {
+    /// The target the device holds, whether or not it is heating.
+    pub target: Temperature,
+    /// The temperature the device regulates, as measured.
+    pub temperature: Temperature,
+}
+
+/// What a [`Stirring`] device reports about itself.
+///
+/// It does not say whether stirring is on, as [`HeatingState`] does not for heating.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StirringState {
+    /// The target speed the device holds, whether or not it is stirring.
+    pub target: RotationalSpeed,
+    /// The stirrer's speed, as measured.
+    pub speed: RotationalSpeed,
+}
+
+/// One thing a device can do, with its limits: each variant is named after its trait.
+///
+/// A device lists only the capabilities it has, so that whoever reaches it through a type that hides its driver knows
+/// what it can do, and within which limits, without asking the device.
+/// A [`CommsWatchdog`] is not one: it keeps the device safe, and no client commands it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Capability {
+    /// [`Heating`], with the targets it accepts.
+    Heating(Limits<Temperature>),
+    /// [`Stirring`], with the target speeds it accepts.
+    Stirring(Limits<RotationalSpeed>),
+}
+
+/// The state of one of a device's [capabilities](Capability), as the device reported it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CapabilityState {
+    /// A [`HeatingState`].
+    Heating(HeatingState),
+    /// A [`StirringState`].
+    Stirring(StirringState),
+}
+
 /// Adds heat to bring a load up to a target temperature and hold it there; it cannot remove heat.
 ///
 /// A target below the current temperature is accepted: the device stops adding heat and the load cools by itself, at

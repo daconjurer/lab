@@ -9,5 +9,12 @@ publish = false
 # any protocol, which CI checks.
 [features]
 
+[dependencies]
+lab-capabilities = { path = "../lab-capabilities" }
+tokio = { version = "1", features = ["sync"] }
+
+[dev-dependencies]
+lab-quantities = { path = "../lab-quantities" }
+
 [lints]
 workspace = true
