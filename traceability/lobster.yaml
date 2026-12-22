@@ -15,6 +15,11 @@ levels:
     # Refines a shared requirement, relies on an assumption, or justifies standing alone; needs passing tests.
     trace-to: [Transport requirements, Assumptions]
     requires: [[Device tests]]
+  - name: Gateway requirements
+    kind: requirements
+    source: [req-gateway.lobster]
+    # What the gateway adds above any device, so nothing to refine.
+    requires: [[Gateway tests]]
   - name: Transport tests
     kind: activity
     source: [tests-transport.lobster]
@@ -23,8 +28,17 @@ levels:
     kind: activity
     source: [tests-device.lobster]
     trace-to: [Device requirements]
+  - name: Gateway tests
+    kind: activity
+    source: [tests-gateway.lobster]
+    trace-to: [Gateway requirements]
   - name: Device code
     kind: implementation
     source: [code-device.lobster]
     # Optional: a requirement is covered by its tests; code links say where it is met.
     trace-to: [Device requirements]
+  - name: Gateway code
+    kind: implementation
+    source: [code-gateway.lobster]
+    # Optional, as for devices.
+    trace-to: [Gateway requirements]

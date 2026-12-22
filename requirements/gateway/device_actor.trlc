@@ -1,0 +1,46 @@
+package device_actor
+import Requirements
+
+Requirements.Document document {
+  title = "Device actor"
+  intro = '''What the gateway promises whoever commands a device through it, whatever the device: the device actor in `lab-gateway`, module `cell::actor`, which owns a device's driver, and the `DeviceHandle` that reaches it.
+    These promises sit above any one device, so they refine nothing.
+
+    Tests:
+
+    - `crates/lab-gateway/tests/device_actor.rs`: the actor and its handle over a scripted driver, on a virtual clock.'''
+}
+
+Requirements.Gateway_Requirement connect {
+  title     = "a device is connected only once it answers, set up and watched"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Event_Driven
+  statement = "When a connection opens, then the actor sends the device's setup, arms its comms watchdog and reads its state back, in that order, and only then publishes the device as connected, with those readings."
+}
+
+Requirements.Gateway_Requirement state {
+  title     = "the published state never passes an old reading for a current one"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.State_Driven
+  statement = "While the device is connected, the actor reads its state 1 s after the last reading, delayed by at most the watchdog's arming, and publishes it with its time."
+  invariant = "an unavailable device is published without readings"
+}
+
+Requirements.Gateway_Requirement watchdog {
+  title     = "the device's watchdog stays armed while the actor runs, and trips when it stops"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.State_Driven
+  category  = Requirements.Category.Fault_Tolerance
+  tier      = Requirements.Tier.Invariant
+  statement = '''While the device is connected, the actor arms its comms watchdog for 30 s every 5 s, delayed by at most the reading under way.
+    If the actor stops, then a device with a watchdog goes to its own safe state within 30 s of the last arming.'''
+}
+
+Requirements.Gateway_Requirement reconnect {
+  title      = "a device that comes back is connected again"
+  shape      = Requirements.Shape.Liveness
+  category   = Requirements.Category.Fault_Tolerance
+  tier       = Requirements.Tier.Invariant
+  ongoing    = "the device is unavailable, and the actor keeps trying to connect, waiting 0.5, 1, 2, 4 and then 5 s between attempts"
+  eventually = "once the device answers again, the actor connects to it, with nothing to restart; an outage of up to 10 s does not trip the device's watchdog, so it comes back as it was left"
+}
