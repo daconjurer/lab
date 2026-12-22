@@ -6,8 +6,8 @@
 //! client reads what the manual leaves open (it parses only the first token of a reply, and does not wait for replies
 //! to writes).
 //!
-//! [`RctDigitalClient`] has one method per command, taking and returning bare values in the device's units
-//! (°C, rpm, seconds); [`RctDigital`] implements the lab capabilities on it ([`Heating`], [`Stirring`],
+//! [`RctDigitalDeviceClient`] has one method per command, taking and returning bare values in the device's units
+//! (°C, rpm, seconds); [`RctDigitalDriver`] implements the lab capabilities on it ([`Heating`], [`Stirring`],
 //! [`CommsWatchdog`]), and is the one place where those values become quantities, with limits derived from the
 //! spec's ranges.
 //!
@@ -35,7 +35,7 @@ use tokio::net::ToSocketAddrs;
 /// Values are plain numbers in the device's units (°C, rpm, seconds): lab meaning, units and limits belong to the
 /// capability implementations.
 #[derive(Debug)]
-pub struct RctDigitalClient {
+pub struct RctDigitalDeviceClient {
     /// The connection to the device, speaking [`FORMAT`].
     transport: LineTransport,
 }
@@ -57,7 +57,7 @@ pub enum RctDigitalError {
     },
 }
 
-impl RctDigitalClient {
+impl RctDigitalDeviceClient {
     /// Connects to the device (in practice, the serial device server in front of it) within `timeout`, which then
     /// bounds every command; the timeout runs on `clock`.
     pub async fn connect(
@@ -214,10 +214,10 @@ pub enum TemperatureSensor {
 }
 
 /// The RCT digital as lab capabilities: [`Heating`], [`Stirring`] and [`CommsWatchdog`] over one connected
-/// [`RctDigitalClient`].
+/// [`RctDigitalDeviceClient`].
 ///
 /// It neither connects nor reconnects: whoever owns the device builds a new one on every connection, after what the
-/// capabilities do not cover, such as [`RctDigitalClient::set_mode_a`].
+/// capabilities do not cover, such as [`RctDigitalDeviceClient::set_mode_a`].
 /// Setting a target sends the setpoint, reads it back, and only then sends the start command: NAMUR writes have no
 /// reply, so the read-back is what shows the device took it.
 /// A setpoint the device does not hold fails the call with [`CapabilityError::Device`], and nothing is started; a
@@ -225,17 +225,17 @@ pub enum TemperatureSensor {
 /// Starting and stopping cannot be confirmed, since NAMUR cannot report whether heating or stirring is on.
 /// Stopping keeps the setpoint on the device.
 #[derive(Debug)]
-pub struct RctDigital {
+pub struct RctDigitalDriver {
     /// The connection to the device.
-    client: RctDigitalClient,
+    client: RctDigitalDeviceClient,
     /// Which temperature [`Heating::temperature`] reads.
     sensor: TemperatureSensor,
 }
 
-impl RctDigital {
+impl RctDigitalDriver {
     /// The capabilities of the device behind `client`; `sensor` says whether an external sensor is plugged in, which
     /// NAMUR cannot tell, so it comes from the cell's configuration.
-    pub fn new(client: RctDigitalClient, sensor: TemperatureSensor) -> Self {
+    pub fn new(client: RctDigitalDeviceClient, sensor: TemperatureSensor) -> Self {
         Self { client, sensor }
     }
 }
@@ -325,7 +325,7 @@ impl From<RctDigitalError> for CapabilityError {
     }
 }
 
-impl Heating for RctDigital {
+impl Heating for RctDigitalDriver {
     fn temperature_limits(&self) -> Limits<Temperature> {
         temperature_limits()
     }
@@ -358,7 +358,7 @@ impl Heating for RctDigital {
     }
 }
 
-impl Stirring for RctDigital {
+impl Stirring for RctDigitalDriver {
     fn speed_limits(&self) -> Limits<RotationalSpeed> {
         speed_limits()
     }
@@ -387,7 +387,7 @@ impl Stirring for RctDigital {
     }
 }
 
-impl CommsWatchdog for RctDigital {
+impl CommsWatchdog for RctDigitalDriver {
     fn timeout_limits(&self) -> Limits<Time> {
         timeout_limits()
     }

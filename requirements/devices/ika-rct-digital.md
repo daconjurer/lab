@@ -2,7 +2,7 @@
 
 # IKA RCT digital
 
-What the IKA RCT digital hotplate stirrer does for the lab, through its driver: `RctDigitalClient`, one method per NAMUR command, and `RctDigital`, the lab capabilities on it (`lab-drivers`, module `ika::rct_digital`).
+What the IKA RCT digital hotplate stirrer does for the lab, through two types in `lab-drivers`, module `ika::rct_digital`: `RctDigitalDeviceClient`, one method per NAMUR command, and `RctDigitalDriver`, the lab capabilities on it.
 The commands and their ranges come from the device's spec, `lab_device_specs::ika::rct_digital`, which cites the manual.
 
 Tests:
