@@ -13,7 +13,9 @@ Start the simulator with the sample config first:
 then run `uv run crates/labsim/examples/try.py`.
 """
 
+import json
 import socket
+from typing import Any
 
 CONTROL = ("127.0.0.1", 4100)
 DEVICE = ("127.0.0.1", 5001)
@@ -31,15 +33,10 @@ def read_line(sock: socket.socket) -> bytes:
     return line
 
 
-def control(sock: socket.socket, command: str) -> list[str]:
-    """Sends a control command; returns the reply line and any lines it announces (`ok <n>`)."""
+def control(sock: socket.socket, command: str) -> dict[str, Any]:
+    """Sends a control command; returns its reply, `{"ok": <value>}` or `{"error": <message>}`."""
     sock.sendall(f"{command}\n".encode())
-    reply = read_line(sock).decode().strip()
-    match reply.split():
-        case ["ok", count]:
-            return [reply, *(read_line(sock).decode().strip() for _ in range(int(count)))]
-        case _:
-            return [reply]
+    return json.loads(read_line(sock))
 
 
 def main() -> None:
@@ -60,10 +57,10 @@ def main() -> None:
         print("reply: none within 1 s, as injected")
 
     # The action log has every command the device received, faulted ones included.
-    print("actions:", control(ctl, "actions rct-1")[1:])
+    print("actions:", control(ctl, "actions rct-1")["ok"])
 
     # What the device shows that NAMUR cannot read: heating, stirring and Er02.
-    print("state:", control(ctl, "state rct-1")[1:])
+    print("state:", control(ctl, "state rct-1")["ok"])
 
 
 if __name__ == "__main__":

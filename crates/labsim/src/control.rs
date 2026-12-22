@@ -1,24 +1,30 @@
 //! The control port, its protocol and its server: one command per line, one reply per command.
 //!
-//! - `fault <device> <kind> [once|for <secs>]`, kind one of `drop`, `garbage`, `slow <secs>`, `no_reply`, `offline`; replies `ok`.
-//! - `actions <device>`: replies `ok <n>`, then the device's n logged commands, one per line.
-//! - `state <device>`: replies `ok <n>`, then n lines `<name> <value>`, what the device shows now that its protocol may
-//!   not report (for the RCT digital, whether heating and stirring are on and Er02 is showing).
-//! - `time`: replies `ok 1`, then the time on the run's clock, in seconds since its start with millisecond precision,
-//!   so a client outside the process can see virtual time pass.
+//! - `fault <device> <kind> [once|for <secs>]`, kind one of `drop`, `garbage`, `slow <secs>`, `no_reply`, `offline`;
+//!   replies `null`.
+//! - `actions <device>`: replies the device's logged commands, in order, as a list of strings.
+//! - `state <device>`: replies what the device shows now that its protocol may not report, as an object of named
+//!   strings (for the RCT digital, whether heating and stirring are on and Er02 is showing).
+//! - `time`: replies a [`Time`], the run's clock, so another process can anchor its own clock to the run's
+//!   ([`Time::clock`]).
 //!
-//! Errors reply `error <message>`. Without `once` or `for`, a fault hits the next command only.
+//! Every reply is one line of JSON, a [`Reply`]: `{"ok":<value>}` with the command's value, or `{"error":"<message>"}`.
+//! A client reads it with [`parse`], whatever the command.
+//! Without `once` or `for`, a fault hits the next command only.
 //! Durations are in seconds on the run's clock.
 //! Lines end with LF; a line longer than 1024 bytes is ignored.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::str::FromStr;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::BytesMut;
-use lab_clock::ClockTime;
+use lab_clock::Clock;
 use lab_transport::line::LineCodec;
 use lab_transport_specs::line::LineFormat;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
@@ -43,6 +49,48 @@ const FORMAT: LineFormat = LineFormat {
 const USAGE: &str =
     "expected: fault <device> <kind> [once|for <secs>], actions <device>, state <device> or time";
 
+/// A reply to one command, as one line of JSON: `{"ok":<value>}` or `{"error":"<message>"}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reply<T> {
+    /// The command ran; `T` is what it replies.
+    Ok(T),
+    /// The command did not run, and why.
+    Error(String),
+}
+
+/// What `state` replies: each thing the device shows, by name.
+pub type State = BTreeMap<String, String>;
+
+/// The run's clock, as `time` replies it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Time {
+    /// The clock's timestamp, as Unix time in seconds.
+    pub timestamp: f64,
+    /// Its virtual seconds per real second.
+    pub speed: f64,
+}
+
+impl Time {
+    /// A clock in step with the run's, starting now at this timestamp and speed, as just read from the control port;
+    /// fails on a timestamp before 1970 or a speed [`Clock::new`] refuses.
+    pub fn clock(self) -> Result<Clock, String> {
+        let since_epoch = Duration::try_from_secs_f64(self.timestamp)
+            .map_err(|_| format!("not a Unix time in seconds: {}", self.timestamp))?;
+        Clock::anchored(UNIX_EPOCH + since_epoch, self.speed)
+    }
+}
+
+/// Reads a reply line carrying a `T`: the value, or the reply's error message; fails also on a line that is not such a
+/// reply.
+pub fn parse<T: DeserializeOwned>(line: &str) -> Result<T, String> {
+    match serde_json::from_str(line) {
+        Ok(Reply::Ok(value)) => Ok(value),
+        Ok(Reply::Error(message)) => Err(message),
+        Err(e) => Err(format!("not a control reply ({e}): {line:?}")),
+    }
+}
+
 /// One control command, parsed from its line.
 #[derive(Debug, PartialEq)]
 enum ControlCommand {
@@ -52,7 +100,7 @@ enum ControlCommand {
     Actions { device: String },
     /// Read what a device shows now.
     State { device: String },
-    /// Read the time on the run's clock.
+    /// Read the run's clock: its timestamp and its speed.
     Time,
 }
 
@@ -85,44 +133,49 @@ async fn serve_client(mut stream: TcpStream, sim: SimControl) {
     }
 }
 
-/// Runs one control command line and returns its reply, `error <message>` included, without the line end.
+/// Runs one control command line and returns its reply, without the line end.
 fn execute(sim: &SimControl, line: &str) -> String {
     line.parse()
         .and_then(|command| run(sim, command))
-        .unwrap_or_else(|e| format!("error {e}"))
+        .or_else(|message| serialize(&Reply::<()>::Error(message)))
+        .unwrap_or_else(|_| r#"{"error":"the reply does not serialize"}"#.into())
 }
 
-/// Runs one command; the error is the message that follows `error `.
+/// Runs one command and returns its reply line; the error is the message of the reply it fails with.
 fn run(sim: &SimControl, command: ControlCommand) -> Result<String, String> {
     match command {
         ControlCommand::Fault { device, fault } => {
             sim.inject_fault(&device, fault)?;
-            Ok("ok".into())
+            ok(())
         }
-        ControlCommand::Actions { device } => {
-            let actions = sim.actions(&device)?;
-            let mut reply = format!("ok {}", actions.len());
-            for action in actions {
-                reply.push('\n');
-                reply.push_str(&action);
-            }
-            Ok(reply)
-        }
-        ControlCommand::State { device } => {
-            let state = sim.state(&device)?;
-            let mut reply = format!("ok {}", state.len());
-            for (name, value) in state {
-                reply.push_str(&format!("\n{name} {value}"));
-            }
-            Ok(reply)
-        }
-        ControlCommand::Time => Ok(format!("ok 1\n{}", seconds(sim.now()))),
+        ControlCommand::Actions { device } => ok(sim.actions(&device)?),
+        ControlCommand::State { device } => ok(sim
+            .state(&device)?
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect::<State>()),
+        ControlCommand::Time => ok(Time {
+            timestamp: unix_seconds(sim.clock.timestamp())?,
+            speed: sim.clock.speed(),
+        }),
     }
 }
 
-/// A time on the run's clock as the `time` command replies it: seconds since the start, to the millisecond.
-fn seconds(time: ClockTime) -> String {
-    format!("{:.3}", time.since_start().as_secs_f64())
+/// The reply line for a command that ran and replies `value`.
+fn ok(value: impl Serialize) -> Result<String, String> {
+    serialize(&Reply::Ok(value))
+}
+
+fn serialize<T: Serialize>(reply: &Reply<T>) -> Result<String, String> {
+    serde_json::to_string(reply).map_err(|e| e.to_string())
+}
+
+/// A timestamp as Unix time in seconds; fails before 1970, which only a host with a wrong clock shows.
+fn unix_seconds(timestamp: SystemTime) -> Result<f64, String> {
+    timestamp
+        .duration_since(UNIX_EPOCH)
+        .map(|since_epoch| since_epoch.as_secs_f64())
+        .map_err(|_| "the system time is before 1970".into())
 }
 
 impl FromStr for ControlCommand {
@@ -268,10 +321,68 @@ mod tests {
     }
 
     #[test]
-    fn time_is_in_seconds_to_the_millisecond() {
-        let at = |d| ClockTime::START + d;
-        assert_eq!(seconds(ClockTime::START), "0.000");
-        assert_eq!(seconds(at(Duration::from_micros(12_345_678))), "12.346");
-        assert_eq!(seconds(at(Duration::from_secs(3600))), "3600.000");
+    fn timestamps_are_unix_seconds() {
+        let at = |millis| unix_seconds(UNIX_EPOCH + Duration::from_millis(millis));
+        assert_eq!(at(0), Ok(0.0));
+        assert_eq!(at(1_797_638_400_125), Ok(1_797_638_400.125));
+        assert!(unix_seconds(UNIX_EPOCH - Duration::from_secs(1)).is_err());
+    }
+
+    #[test]
+    fn replies_are_one_line_of_json() {
+        assert_eq!(ok(()), Ok(r#"{"ok":null}"#.into()));
+        assert_eq!(
+            ok(["OUT_SP_1 80", "START_1"]),
+            Ok(r#"{"ok":["OUT_SP_1 80","START_1"]}"#.into())
+        );
+        assert_eq!(
+            ok(Time {
+                timestamp: 1_797_638_400.125,
+                speed: 20.0
+            }),
+            Ok(r#"{"ok":{"timestamp":1797638400.125,"speed":20.0}}"#.into())
+        );
+        assert_eq!(
+            serialize(&Reply::<()>::Error("unknown device nope".into())),
+            Ok(r#"{"error":"unknown device nope"}"#.into())
+        );
+    }
+
+    #[test]
+    fn parse_gives_the_value_or_the_error() {
+        let time = Time {
+            timestamp: 1_797_638_400.125,
+            speed: 20.0,
+        };
+        assert_eq!(
+            parse(r#"{"ok":{"timestamp":1797638400.125,"speed":20.0}}"#),
+            Ok(time)
+        );
+        assert_eq!(parse::<()>(r#"{"ok":null}"#), Ok(()));
+        assert_eq!(
+            parse::<Time>(r#"{"error":"unknown device nope"}"#),
+            Err("unknown device nope".into())
+        );
+        for line in ["ok 2", r#"{"ok":[]}"#, r#"{"fine":null}"#, ""] {
+            assert!(parse::<Time>(line).is_err(), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_time_anchors_a_clock_at_its_timestamp_and_speed() {
+        let clock = Time {
+            timestamp: 1_797_638_400.0,
+            speed: 20.0,
+        }
+        .clock()
+        .expect("the time is valid");
+        assert_eq!(clock.speed(), 20.0);
+        assert!(clock.timestamp() >= UNIX_EPOCH + Duration::from_secs(1_797_638_400));
+        for (timestamp, speed) in [(-1.0, 20.0), (f64::NAN, 20.0), (0.0, 0.0)] {
+            assert!(
+                Time { timestamp, speed }.clock().is_err(),
+                "{timestamp} {speed}"
+            );
+        }
     }
 }

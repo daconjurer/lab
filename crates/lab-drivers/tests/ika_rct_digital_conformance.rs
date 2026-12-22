@@ -10,7 +10,7 @@ mod common;
 
 use common::LabsimHarness;
 use common::ika_rct_digital::start;
-use lab_capabilities::conformance;
+use lab_capabilities::{Offered, conformance};
 use lab_drivers::ika::rct_digital::{RctDigitalDeviceClient, RctDigitalDriver, TemperatureSensor};
 
 /// The driver connected to a simulated RCT digital, and the harness over the simulator, which reads the watchdog's
@@ -27,31 +27,31 @@ async fn setup() -> (RctDigitalDriver, LabsimHarness<RctDigitalDeviceClient>) {
 
 #[tokio::test]
 async fn heating_conforms() {
-    let (mut device, mut harness) = setup().await;
-    conformance::heating(&mut device, &mut harness).await;
+    let (device, mut harness) = setup().await;
+    conformance::heating(&mut Offered::new(device), &mut harness).await;
 }
 
 #[tokio::test]
 async fn stirring_conforms() {
-    let (mut device, mut harness) = setup().await;
-    conformance::stirring(&mut device, &mut harness).await;
+    let (device, mut harness) = setup().await;
+    conformance::stirring(&mut Offered::new(device), &mut harness).await;
 }
 
 #[tokio::test]
 async fn heating_state_conforms() {
-    let (mut device, mut harness) = setup().await;
-    conformance::heating_state(&mut device, &mut harness).await;
+    let (device, mut harness) = setup().await;
+    conformance::heating_state(&mut Offered::new(device), &mut harness).await;
 }
 
 #[tokio::test]
 async fn stirring_state_conforms() {
-    let (mut device, mut harness) = setup().await;
-    conformance::stirring_state(&mut device, &mut harness).await;
+    let (device, mut harness) = setup().await;
+    conformance::stirring_state(&mut Offered::new(device), &mut harness).await;
 }
 
 /// Verifies: ika_rct_digital.watchdog_trips
 #[tokio::test]
 async fn watchdog_conforms() {
-    let (mut device, mut harness) = setup().await;
-    conformance::watchdog(&mut device, &mut harness).await;
+    let (device, mut harness) = setup().await;
+    conformance::watchdog(&mut Offered::new(device), &mut harness).await;
 }

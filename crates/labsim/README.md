@@ -87,6 +87,7 @@ Each device port is generic over its device's type, so a device with another wir
 `labsim` runs on the run's clock from `lab-clock`: real time multiplied by a speed fixed for the whole run, at most 20.
 Device models, fault durations and `slow` delays all use it, and so does a driver under test given the same clock, so a fault and a client timeout mean the same at any speed.
 In a Rust test, pass one `Clock` to `Simulator::start` and to the driver.
+Another process anchors its clock to the run's once, at startup: the control port's `time` command replies with the clock's timestamp and speed, which `labsim::control::Time::clock` turns into an anchored `Clock`.
 
 ## When a device panics
 

@@ -58,7 +58,7 @@ impl DeviceHandle {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use lab_capabilities::{CapabilityState, HeatingState};
+    use lab_capabilities::{CapabilityState, HeatingLimits, HeatingState};
     use lab_quantities::{Limits, Temperature};
 
     use super::*;
@@ -67,10 +67,12 @@ mod tests {
     #[test]
     fn a_handle_tells_what_the_device_is_and_its_latest_state() {
         let celsius = Temperature::from_whole_celsius;
-        let capabilities = vec![Capability::Heating(Limits {
-            min: celsius(25),
-            max: celsius(310),
-            step: Some(celsius(1)),
+        let capabilities = vec![Capability::Heating(HeatingLimits {
+            target: Limits {
+                min: celsius(25),
+                max: celsius(310),
+                step: Some(celsius(1)),
+            },
         })];
         let unavailable = DeviceState {
             at: SystemTime::UNIX_EPOCH,

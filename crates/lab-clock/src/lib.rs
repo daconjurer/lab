@@ -66,6 +66,18 @@ impl Clock {
         }
     }
 
+    /// A clock in step with another process's, such as the simulator's: it starts now, at the other clock's `timestamp`
+    /// and `speed`, as just read from it; fails on a speed [`Clock::new`] refuses.
+    ///
+    /// Timestamps then agree to within the time the reading took to arrive, multiplied by the speed.
+    /// [`ClockTime`]s do not: each clock counts them from its own start, so only timestamps cross processes.
+    pub fn anchored(timestamp: SystemTime, speed: f64) -> Result<Self, String> {
+        Ok(Self {
+            start_wall: timestamp,
+            ..Self::new(speed)?
+        })
+    }
+
     /// Virtual seconds per real second.
     pub fn speed(&self) -> f64 {
         self.speed
@@ -255,5 +267,16 @@ mod tests {
                 .expect("the timestamp is after the start"),
             60 * SEC
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_anchored_clock_carries_on_from_the_timestamp_at_its_speed() {
+        let timestamp = SystemTime::UNIX_EPOCH + 1000 * SEC;
+        let clock = Clock::anchored(timestamp, 20.0).expect("speed 20 is valid");
+        assert_eq!(clock.now(), START);
+        assert_eq!(clock.timestamp(), timestamp);
+        tokio::time::sleep(SEC).await;
+        assert_eq!(clock.timestamp(), timestamp + 20 * SEC);
+        assert!(Clock::anchored(timestamp, 0.0).is_err());
     }
 }
