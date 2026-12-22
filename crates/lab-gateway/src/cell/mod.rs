@@ -61,15 +61,25 @@ impl fmt::Display for InvalidDeviceId {
 
 impl Error for InvalidDeviceId {}
 
-/// What a device can do: each capability it has, with its limits, and `None` for each it lacks.
+/// One thing a device can do, with its limits: each variant is named after its trait in `lab-capabilities`.
 ///
-/// A comms watchdog is not listed: the gateway uses it, and clients never need it.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Capabilities {
-    /// The targets its `Heating` accepts.
-    pub heating: Option<Limits<Temperature>>,
-    /// The target speeds its `Stirring` accepts.
-    pub stirring: Option<Limits<RotationalSpeed>>,
+/// A device lists only the capabilities it has.
+/// A comms watchdog is not one: the gateway uses it, and clients never need it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Capability {
+    /// `Heating`, with the targets it accepts.
+    Heating(Limits<Temperature>),
+    /// `Stirring`, with the target speeds it accepts.
+    Stirring(Limits<RotationalSpeed>),
+}
+
+/// The state of one of a device's [capabilities](Capability), as the device reported it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CapabilityState {
+    /// The `Heating` state.
+    Heating(HeatingState),
+    /// The `Stirring` state.
+    Stirring(StirringState),
 }
 
 /// Whether a device is answering, which an open connection alone does not show.
@@ -84,17 +94,15 @@ pub enum Link {
 }
 
 /// The latest the gateway knows of a device: a copy, at most one poll old while connected; the device holds the truth.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DeviceState {
     /// When the readings were taken, on the cell's clock; without readings, when this state was published.
     /// It stands still while [recovering](Link::Recovering), so it tells how old the readings are.
     pub at: SystemTime,
     /// Whether the device is answering.
     pub link: Link,
-    /// The heating readings; `None` without a current one, or if the device cannot heat, which [`Capabilities`] tells.
-    pub heating: Option<HeatingState>,
-    /// The stirring readings; `None` as for [`heating`](Self::heating).
-    pub stirring: Option<StirringState>,
+    /// One state for each of the device's capabilities while it has current readings, and none otherwise.
+    pub states: Vec<CapabilityState>,
 }
 
 #[cfg(test)]

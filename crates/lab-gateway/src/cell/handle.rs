@@ -2,7 +2,7 @@
 
 use tokio::sync::watch;
 
-use super::{Capabilities, DeviceId, DeviceState};
+use super::{Capability, DeviceId, DeviceState};
 
 /// A device of the cell, whatever its driver: what it is, what it can do, and its latest state.
 ///
@@ -12,7 +12,7 @@ use super::{Capabilities, DeviceId, DeviceState};
 pub struct DeviceHandle {
     id: DeviceId,
     kind: &'static str,
-    capabilities: Capabilities,
+    capabilities: Vec<Capability>,
     state: watch::Receiver<DeviceState>,
 }
 
@@ -21,7 +21,7 @@ impl DeviceHandle {
     pub fn new(
         id: DeviceId,
         kind: &'static str,
-        capabilities: Capabilities,
+        capabilities: Vec<Capability>,
         state: watch::Receiver<DeviceState>,
     ) -> Self {
         Self {
@@ -43,13 +43,13 @@ impl DeviceHandle {
     }
 
     /// What the device can do, known even while it is unavailable.
-    pub fn capabilities(&self) -> &Capabilities {
+    pub fn capabilities(&self) -> &[Capability] {
         &self.capabilities
     }
 
     /// The latest state published; once its publisher is gone, the last one.
     pub fn state(&self) -> DeviceState {
-        *self.state.borrow()
+        self.state.borrow().clone()
     }
 }
 
@@ -61,28 +61,24 @@ mod tests {
     use lab_quantities::{Limits, Temperature};
 
     use super::*;
-    use crate::cell::Link;
+    use crate::cell::{CapabilityState, Link};
 
     #[test]
     fn a_handle_tells_what_the_device_is_and_its_latest_state() {
         let celsius = Temperature::from_whole_celsius;
-        let capabilities = Capabilities {
-            heating: Some(Limits {
-                min: celsius(25),
-                max: celsius(310),
-                step: Some(celsius(1)),
-            }),
-            stirring: None,
-        };
+        let capabilities = vec![Capability::Heating(Limits {
+            min: celsius(25),
+            max: celsius(310),
+            step: Some(celsius(1)),
+        })];
         let unavailable = DeviceState {
             at: SystemTime::UNIX_EPOCH,
             link: Link::Unavailable,
-            heating: None,
-            stirring: None,
+            states: Vec::new(),
         };
-        let (publisher, state) = watch::channel(unavailable);
+        let (publisher, state) = watch::channel(unavailable.clone());
         let id: DeviceId = "rct-1".parse().expect("a valid ID");
-        let handle = DeviceHandle::new(id.clone(), "ika_rct_digital", capabilities, state);
+        let handle = DeviceHandle::new(id.clone(), "ika_rct_digital", capabilities.clone(), state);
         let clone = handle.clone();
 
         assert_eq!(handle.id(), &id);
@@ -93,13 +89,12 @@ mod tests {
         let connected = DeviceState {
             at: SystemTime::UNIX_EPOCH + Duration::from_secs(1),
             link: Link::Connected,
-            heating: Some(HeatingState {
+            states: vec![CapabilityState::Heating(HeatingState {
                 target: celsius(80),
                 temperature: celsius(22),
-            }),
-            stirring: None,
+            })],
         };
-        publisher.send_replace(connected);
+        publisher.send_replace(connected.clone());
         drop(publisher);
         assert_eq!(handle.state(), connected);
         assert_eq!(clone.state(), connected);
