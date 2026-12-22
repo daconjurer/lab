@@ -12,10 +12,10 @@ publish = false
 [dependencies]
 lab-capabilities = { path = "../lab-capabilities" }
 lab-clock = { path = "../lab-clock" }
+lab-quantities = { path = "../lab-quantities" }
 tokio = { version = "1", features = ["macros", "rt", "sync"] }
 
 [dev-dependencies]
-lab-quantities = { path = "../lab-quantities" }
 tokio = { version = "1", features = ["test-util"] }
 
 [lints]

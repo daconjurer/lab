@@ -21,7 +21,7 @@ Requirements.Gateway_Requirement connect {
   title     = "a device is connected only once it answers, set up and watched"
   shape     = Requirements.Shape.Operation_Contract
   ears      = Requirements.Ears.Event_Driven
-  statement = "When a connection to the device opens, the actor sends the device's setup, arms its comms watchdog and reads its state back, in that order, and only then publishes the device as connected, with those readings."
+  statement = "When a connection to the device opens, the actor sends the device's setup, arms its comms watchdog and reads its state back, in that order, and only then publishes the device as connected, with those readings, and serves requests."
 }
 
 Requirements.Gateway_Requirement connect_fails {
@@ -42,8 +42,8 @@ Requirements.Gateway_Requirement poll {
   title     = "a connected device is read at its poll period"
   shape     = Requirements.Shape.Operation_Contract
   ears      = Requirements.Ears.State_Driven
-  statement = '''While the device is connected, the actor reads its state its poll period (1 s) after the last reading ended, delayed by at most an arming of the watchdog under way, and publishes it.
-    The delay is bounded because the arming ends by itself, by `Driver`'s contract.'''
+  statement = '''While the device is connected, the actor reads its state its poll period (1 s) after the last reading ended, delayed by at most the request and the arming of the watchdog under way, however many requests wait, and publishes it.
+    The delay is bounded because each of those ends by itself, by `Driver`'s contract.'''
 }
 
 // Safety: it is what keeps the stirrer from running on after the gateway is gone.
@@ -53,7 +53,7 @@ Requirements.Gateway_Requirement watchdog {
   ears      = Requirements.Ears.State_Driven
   category  = Requirements.Category.Safety
   tier      = Requirements.Tier.Invariant
-  statement = '''While the device is connected, the actor arms its comms watchdog for its settings' timeout (30 s) on connecting, and again every refresh (5 s), delayed by at most a reading under way.
+  statement = '''While the device is connected, the actor arms its comms watchdog for its settings' timeout (30 s) on connecting, and again every refresh (5 s), delayed by at most the request or the reading under way, however many requests wait.
     So when the actor stops, the device reaches its own safe state within the timeout of the last arming plus `WATCHDOG_MARGIN`, by `CommsWatchdog`'s contract.'''
 }
 
@@ -61,7 +61,7 @@ Requirements.Gateway_Requirement reconnect {
   title      = "a device that comes back is connected again"
   shape      = Requirements.Shape.Liveness
   ongoing    = "the device is unavailable, and the actor keeps trying to connect to it."
-  eventually = "once the device answers again, the actor connects to it (`device_actor.connect`), however long it was gone."
+  eventually = "once the device answers again, the actor connects to it (`device_actor.connect`) and serves requests, however long it was gone."
 }
 
 Requirements.Gateway_Requirement backoff {
@@ -80,4 +80,36 @@ Requirements.Gateway_Requirement outage {
   tier      = Requirements.Tier.Invariant
   statement = '''If the device stops answering for up to 10 s, then, with a 30 s timeout armed every 5 s, the actor arms its watchdog again within 30 s of the last arming, so the watchdog does not trip.
     The bound holds while each attempt to connect ends within 5 s, by `Driver`'s contract; for other settings, the relation between the outage, the timeout and the refresh is for the configuration's validation to check.'''
+}
+
+Requirements.Gateway_Requirement whole_requests {
+  title     = "a request reaches the device whole, one at a time"
+  shape     = Requirements.Shape.State_Invariant
+  ears      = Requirements.Ears.Ubiquitous
+  statement = "The actor carries out the requests of every caller one at a time, each to its end even if its caller stops waiting, so the commands of one request are never interleaved with another's, nor with a poll's."
+}
+
+Requirements.Gateway_Requirement withdrawn_request {
+  title     = "a request given up before it starts never reaches the device"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  statement = "If a caller stops waiting before its request starts, then the actor drops the request and sends nothing for it, so a command cannot land after its caller has moved on."
+}
+
+Requirements.Gateway_Requirement command_not_resent {
+  title     = "an interrupted command fails and is never sent again"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  category  = Requirements.Category.Fault_Tolerance
+  tier      = Requirements.Tier.Invariant
+  statement = "If the device stops answering during a command, then the command fails with `CapabilityError::Unavailable` as soon as the driver's call ends, by `Driver`'s contract, its outcome unknown, and the actor never sends it again: sending it again is the caller's decision, to make and to record."
+}
+
+Requirements.Gateway_Requirement refusal {
+  title     = "no request waits for a lost device to come back"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  category  = Requirements.Category.Fault_Tolerance
+  tier      = Requirements.Tier.Invariant
+  statement = "If the device is lost, then the actor refuses every waiting request with `CapabilityError::Unavailable`, and every later one at once, until the device is back."
 }
