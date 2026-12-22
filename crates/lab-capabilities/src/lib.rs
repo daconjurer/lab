@@ -1,9 +1,10 @@
 //! Lab capabilities: small async traits a device implements for each thing it can do, so code that needs a device asks
 //! for the set of traits it uses, as in `D: Heating + Stirring`.
 //!
-//! Values are `lab_quantities` types ([`Temperature`], [`RotationalSpeed`], [`Time`]), and each capability reports its
-//! [`Limits`]; an implementation checks a value against them before anything reaches its protocol client, so a value
-//! out of range, or off the device's step, never reaches the device.
+//! Values are `lab_quantities` types ([`Temperature`], [`RotationalSpeed`], [`Time`]).
+//! Each capability has absolute limits of its own, such as [`HeatingLimits`], which a device type declares through
+//! [`Limited`], so they are known without a connection; [`Offered`] holds a device to them, so a value out of range,
+//! or off the device's step, never reaches the device.
 //!
 //! A capability states what a device can do, so a device that cannot do something does not implement the trait:
 //! [`Heating`] can only add heat, and a device that can also remove it (a chiller or a thermostat) will implement a
@@ -32,6 +33,9 @@ use lab_quantities::{
     reason = "a suite is a test, and panics on the first check that fails"
 )]
 pub mod conformance;
+mod offered;
+
+pub use offered::Offered;
 
 /// Why a capability's command failed.
 #[derive(Debug, Clone)]
@@ -124,14 +128,70 @@ impl fmt::Display for AnyOffStep {
 /// The host arms it on every connect and re-arms it well within the timeout; it is not exposed to clients.
 /// A device without one keeps doing what it was last told when the host goes silent, and does not implement this.
 pub trait CommsWatchdog {
-    /// The timeouts the watchdog accepts; a watchdog with a fixed timeout accepts only that one.
-    fn timeout_limits(&self) -> Limits<Time>;
-
     /// Arms the watchdog with `timeout`, or re-arms it: the host must call this again within `timeout`.
-    /// Fails with [`OutOfRange`](CapabilityError::OutOfRange), sending nothing, for a timeout outside
-    /// [`timeout_limits`](Self::timeout_limits); a timeout finer than the device takes may be rounded down, since a
-    /// shorter timeout is only ever safer.
+    /// The timeout is within the [`CommsWatchdogLimits`] of the device, as [`Offered`] checks; one finer than the
+    /// device takes may be rounded down, since a shorter timeout is only ever safer.
     fn arm(&mut self, timeout: Time) -> impl Future<Output = Result<(), CapabilityError>> + Send;
+}
+
+/// Declares the absolute limits `L` of one of a device type's capabilities, as [`HeatingLimits`] for its [`Heating`]:
+/// fixed by the type, so known without a device, and so without a connection.
+///
+/// A device type implements it once per capability with limits, and only for limits that are valid for it
+/// ([`LimitsOf`]).
+/// [`Offered::new`] reads them, and holds the device to them.
+pub trait Limited<L: LimitsOf<Self>>: Sized {
+    /// The limits, the same for every device of the type.
+    fn limits() -> L;
+}
+
+/// Marks limits that a device `D` may have: the link between limits and the capability they belong to, as
+/// [`StateOf`] is for a state, which the compiler checks wherever a device implements [`Limited`] or an [`Offered`]
+/// holds it.
+///
+/// [`HeatingLimits`] are valid for a device that implements [`Heating`], [`StirringLimits`] for one that implements
+/// [`Stirring`], and [`CommsWatchdogLimits`] for one that implements [`CommsWatchdog`].
+///
+/// A device that cannot heat has no heating limits:
+///
+/// ```compile_fail,E0277
+/// use lab_capabilities::{HeatingLimits, Limited};
+///
+/// struct Thermometer;
+///
+/// impl Limited<HeatingLimits> for Thermometer {
+///     fn limits() -> HeatingLimits {
+///         unimplemented!()
+///     }
+/// }
+/// ```
+pub trait LimitsOf<D> {}
+
+impl<D: Heating> LimitsOf<D> for HeatingLimits {}
+
+impl<D: Stirring> LimitsOf<D> for StirringLimits {}
+
+impl<D: CommsWatchdog> LimitsOf<D> for CommsWatchdogLimits {}
+
+/// The absolute limits of a [`Heating`] device.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeatingLimits {
+    /// The targets it accepts, from [`Temperature::STANDARD_AMBIENT`] up.
+    pub target: Limits<Temperature>,
+}
+
+/// The absolute limits of a [`Stirring`] device.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StirringLimits {
+    /// The target speeds it accepts.
+    pub target: Limits<RotationalSpeed>,
+}
+
+/// The absolute limits of a [`CommsWatchdog`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CommsWatchdogLimits {
+    /// The timeouts it accepts; a watchdog with a fixed timeout accepts only that one.
+    pub timeout: Limits<Time>,
 }
 
 /// Reports a state `S`, everything it can tell about one side of itself, in one call.
@@ -200,10 +260,10 @@ pub struct StirringState {
 /// A [`CommsWatchdog`] is not one: it keeps the device safe, and no client commands it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Capability {
-    /// [`Heating`], with the targets it accepts.
-    Heating(Limits<Temperature>),
-    /// [`Stirring`], with the target speeds it accepts.
-    Stirring(Limits<RotationalSpeed>),
+    /// [`Heating`], with its limits.
+    Heating(HeatingLimits),
+    /// [`Stirring`], with its limits.
+    Stirring(StirringLimits),
 }
 
 /// The state of one of a device's [capabilities](Capability), as the device reported it.
@@ -220,15 +280,11 @@ pub enum CapabilityState {
 /// A target below the current temperature is accepted: the device stops adding heat and the load cools by itself, at
 /// a rate the device does not control.
 /// A target below the room is not: it could only mean "do not heat", which [`stop_heating`](Self::stop_heating) says,
-/// so the lowest target is never below [`Temperature::STANDARD_AMBIENT`], and code that needs cooling finds out at once.
+/// so the lowest target of its [`HeatingLimits`] is never below [`Temperature::STANDARD_AMBIENT`], and code that needs
+/// cooling finds out at once.
 pub trait Heating {
-    /// The targets the device accepts, from [`Temperature::STANDARD_AMBIENT`] up.
-    fn temperature_limits(&self) -> Limits<Temperature>;
-
     /// Sets the target and starts heating towards it; heating already on moves to the new target.
-    /// Fails, sending nothing, with [`OutOfRange`](CapabilityError::OutOfRange) for a target outside
-    /// [`temperature_limits`](Self::temperature_limits), or [`Resolution`](CapabilityError::Resolution) for one off
-    /// their step.
+    /// The target is within the device's [`HeatingLimits`] and on their step, as [`Offered`] checks.
     /// If the device does not take the new target, the call fails, and heating that was on may carry on at the old one:
     /// whether to stop it is the caller's to decide.
     fn set_target_temperature(
@@ -251,12 +307,8 @@ pub trait Heating {
 
 /// Turns a stirrer at a target speed.
 pub trait Stirring {
-    /// The target speeds the device accepts.
-    fn speed_limits(&self) -> Limits<RotationalSpeed>;
-
     /// Sets the target speed and starts stirring at it; stirring already on moves to the new speed.
-    /// Fails, sending nothing, with [`OutOfRange`](CapabilityError::OutOfRange) for a speed outside
-    /// [`speed_limits`](Self::speed_limits), or [`Resolution`](CapabilityError::Resolution) for one off their step.
+    /// The speed is within the device's [`StirringLimits`] and on their step, as [`Offered`] checks.
     /// If the device does not take the new target, the call fails, and stirring that was on may carry on at the old
     /// speed: whether to stop it is the caller's to decide.
     fn set_target_speed(

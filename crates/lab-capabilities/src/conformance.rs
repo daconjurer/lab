@@ -1,8 +1,11 @@
 //! Conformance suites: one generic test per capability and one per state, which every implementation must pass, so
 //! different vendors' devices behave the same behind the same trait.
 //!
-//! A suite drives a device only through its traits, plus a [`Harness`] the test provides for what the traits cannot
-//! do or see: break the connection, let time pass, and tell whether the watchdog tripped.
+//! A suite drives a device only through an [`Offered`], which holds it to its limits, plus a [`Harness`] the test
+//! provides for what the traits cannot do or see: break the connection, let time pass, and tell whether the watchdog
+//! tripped.
+//! It checks the limits too, such as a heater's starting no lower than standard ambient, so a device type is offered
+//! with the limits it declares ([`Offered::new`]).
 //! For a driver, the harness is backed by the simulator's control port; here, by in-crate fakes.
 //!
 //! Each suite takes a fresh, connected device and leaves it disconnected (or, for the watchdog, tripped), so run each
@@ -16,7 +19,8 @@ use std::time::Duration;
 use lab_quantities::{RotationalSpeed, Temperature, Time};
 
 use crate::{
-    CapabilityError, CommsWatchdog, Heating, HeatingState, Stateful, Stirring, StirringState,
+    CapabilityError, CommsWatchdog, CommsWatchdogLimits, Heating, HeatingLimits, HeatingState,
+    Offered, Stateful, Stirring, StirringLimits, StirringState,
 };
 
 /// What a suite needs that the traits do not offer; the test provides it for the device under test.
@@ -40,8 +44,11 @@ fn middle(min: f64, max: f64, step: Option<f64>) -> f64 {
 /// Checks a [`Heating`] implementation: the lowest target is not below standard ambient, targets within limits are
 /// set and read back, targets outside them or off their step are refused without reaching the device, stopping keeps the
 /// target, and a lost connection is [`CapabilityError::Unavailable`].
-pub async fn heating<D: Heating>(device: &mut D, harness: &mut impl Harness) {
-    let limits = device.temperature_limits();
+pub async fn heating<D: Heating>(
+    device: &mut Offered<HeatingLimits, D>,
+    harness: &mut impl Harness,
+) {
+    let limits = device.limits().target;
     assert!(limits.min <= limits.max, "limits {limits} are empty");
     assert!(
         limits.min >= Temperature::STANDARD_AMBIENT,
@@ -116,11 +123,11 @@ pub async fn heating<D: Heating>(device: &mut D, harness: &mut impl Harness) {
 /// Checks the [`HeatingState`] of a device that is also [`Heating`]: it reports the target that was set, and a lost
 /// connection is [`CapabilityError::Unavailable`].
 pub async fn heating_state<D: Heating + Stateful<HeatingState>>(
-    device: &mut D,
+    device: &mut Offered<HeatingLimits, D>,
     harness: &mut impl Harness,
 ) {
     // The middle, since a device may start at its lowest target.
-    let limits = device.temperature_limits();
+    let limits = device.limits().target;
     let target = Temperature::from_celsius(middle(
         limits.min.as_celsius(),
         limits.max.as_celsius(),
@@ -149,8 +156,11 @@ pub async fn heating_state<D: Heating + Stateful<HeatingState>>(
 /// Checks a [`Stirring`] implementation: speeds within limits are set and read back, speeds outside them or off their
 /// step are refused without reaching the device, stopping keeps the target, and a lost connection is
 /// [`CapabilityError::Unavailable`].
-pub async fn stirring<D: Stirring>(device: &mut D, harness: &mut impl Harness) {
-    let limits = device.speed_limits();
+pub async fn stirring<D: Stirring>(
+    device: &mut Offered<StirringLimits, D>,
+    harness: &mut impl Harness,
+) {
+    let limits = device.limits().target;
     assert!(limits.min <= limits.max, "limits {limits} are empty");
 
     let rpm = RotationalSpeed::from_rpm;
@@ -203,11 +213,11 @@ pub async fn stirring<D: Stirring>(device: &mut D, harness: &mut impl Harness) {
 /// Checks the [`StirringState`] of a device that is also [`Stirring`]: it reports the target that was set, and a lost
 /// connection is [`CapabilityError::Unavailable`].
 pub async fn stirring_state<D: Stirring + Stateful<StirringState>>(
-    device: &mut D,
+    device: &mut Offered<StirringLimits, D>,
     harness: &mut impl Harness,
 ) {
     // The middle, since a device may start at its lowest target.
-    let limits = device.speed_limits();
+    let limits = device.limits().target;
     let target = RotationalSpeed::from_rpm(middle(
         limits.min.as_rpm(),
         limits.max.as_rpm(),
@@ -235,8 +245,11 @@ pub async fn stirring_state<D: Stirring + Stateful<StirringState>>(
 
 /// Checks a [`CommsWatchdog`] implementation: timeouts outside its limits are refused, re-arming in time keeps it
 /// from tripping, and silence past the timeout trips it.
-pub async fn watchdog<D: CommsWatchdog>(device: &mut D, harness: &mut impl Harness) {
-    let limits = device.timeout_limits();
+pub async fn watchdog<D: CommsWatchdog>(
+    device: &mut Offered<CommsWatchdogLimits, D>,
+    harness: &mut impl Harness,
+) {
+    let limits = device.limits().timeout;
     assert!(limits.min <= limits.max, "limits {limits} are empty");
 
     let seconds = Time::from_seconds;
@@ -280,9 +293,10 @@ mod tests {
     use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
     use std::task::{Context, Waker};
 
-    use lab_quantities::{Limits, Quantity};
+    use lab_quantities::Limits;
 
     use super::*;
+    use crate::Limited;
 
     /// A fake device's state, shared by the device and its harness.
     struct State {
@@ -292,12 +306,6 @@ mod tests {
         /// The armed timeout and the silence since it was armed.
         armed: Option<(Duration, Duration)>,
         tripped: bool,
-        /// A broken fake, to show the suites catch it: sends values without checking them.
-        skips_limits: bool,
-        /// A broken fake, to show the suites catch it: checks the range but not the step.
-        skips_step: bool,
-        /// A broken fake, to show the heating suite catches it: a heater whose targets start at 0 °C.
-        heats_from_zero: bool,
         /// A broken fake, to show the suites catch it: a watchdog that never trips.
         watchdog_never_trips: bool,
         /// A broken fake, to show the suites catch it: states whose target is not the one it holds.
@@ -350,9 +358,6 @@ mod tests {
             target_speed: rpm(0.0),
             armed: None,
             tripped: false,
-            skips_limits: false,
-            skips_step: false,
-            heats_from_zero: false,
             watchdog_never_trips: false,
             misreports_state: false,
         }));
@@ -363,6 +368,14 @@ mod tests {
     fn now(suite: impl Future<Output = ()>) {
         let poll = pin!(suite).poll(&mut Context::from_waker(Waker::noop()));
         assert!(poll.is_ready(), "a suite on a fake waited");
+    }
+
+    /// What a call on a fake returns: the fakes never wait, so it is ready on its first poll.
+    fn now_value<T>(call: impl Future<Output = T>) -> T {
+        match pin!(call).poll(&mut Context::from_waker(Waker::noop())) {
+            std::task::Poll::Ready(value) => value,
+            std::task::Poll::Pending => panic!("a call on a fake waited"),
+        }
     }
 
     fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -379,30 +392,34 @@ mod tests {
                 Err(CapabilityError::Unavailable("disconnected".into()))
             }
         }
+    }
 
-        fn check<Q: Quantity>(&self, limits: Limits<Q>, value: Q) -> Result<Q, CapabilityError> {
-            let state = lock(&self.0);
-            if state.skips_limits {
-                Ok(value)
-            } else if state.skips_step {
-                Ok(Limits {
-                    step: None,
-                    ..limits
-                }
-                .check(value)?)
-            } else {
-                Ok(limits.check(value)?)
+    impl Limited<HeatingLimits> for FakeDevice {
+        fn limits() -> HeatingLimits {
+            HeatingLimits {
+                target: temperature_limits(),
+            }
+        }
+    }
+
+    impl Limited<StirringLimits> for FakeDevice {
+        fn limits() -> StirringLimits {
+            StirringLimits {
+                target: speed_limits(),
+            }
+        }
+    }
+
+    impl Limited<CommsWatchdogLimits> for FakeDevice {
+        fn limits() -> CommsWatchdogLimits {
+            CommsWatchdogLimits {
+                timeout: watchdog_limits(),
             }
         }
     }
 
     impl CommsWatchdog for FakeDevice {
-        fn timeout_limits(&self) -> Limits<Time> {
-            watchdog_limits()
-        }
-
         async fn arm(&mut self, timeout: Time) -> Result<(), CapabilityError> {
-            let timeout = self.check(watchdog_limits(), timeout)?;
             let timeout = Duration::try_from(timeout).expect("a watchdog timeout fits a Duration");
             self.send()?.armed = Some((timeout, Duration::ZERO));
             Ok(())
@@ -424,22 +441,10 @@ mod tests {
     }
 
     impl Heating for FakeDevice {
-        fn temperature_limits(&self) -> Limits<Temperature> {
-            if lock(&self.0).heats_from_zero {
-                Limits {
-                    min: celsius(0.0),
-                    ..temperature_limits()
-                }
-            } else {
-                temperature_limits()
-            }
-        }
-
         async fn set_target_temperature(
             &mut self,
             target: Temperature,
         ) -> Result<(), CapabilityError> {
-            let target = self.check(temperature_limits(), target)?;
             self.send()?.target_temperature = target;
             Ok(())
         }
@@ -472,15 +477,10 @@ mod tests {
     }
 
     impl Stirring for FakeDevice {
-        fn speed_limits(&self) -> Limits<RotationalSpeed> {
-            speed_limits()
-        }
-
         async fn set_target_speed(
             &mut self,
             target: RotationalSpeed,
         ) -> Result<(), CapabilityError> {
-            let target = self.check(speed_limits(), target)?;
             self.send()?.target_speed = target;
             Ok(())
         }
@@ -557,89 +557,102 @@ mod tests {
         );
     }
 
+    /// A fake device, offered with the limits it declares, and its harness.
+    fn offered<L: crate::LimitsOf<FakeDevice> + Copy>() -> (Offered<L, FakeDevice>, FakeHarness)
+    where
+        FakeDevice: Limited<L>,
+    {
+        let (device, harness) = fake();
+        (Offered::new(device), harness)
+    }
+
     #[test]
     fn a_correct_device_passes_every_suite() {
-        let (mut device, mut harness) = fake();
+        let (mut device, mut harness) = offered();
         now(heating(&mut device, &mut harness));
-        let (mut device, mut harness) = fake();
+        let (mut device, mut harness) = offered();
         now(stirring(&mut device, &mut harness));
-        let (mut device, mut harness) = fake();
+        let (mut device, mut harness) = offered();
         now(heating_state(&mut device, &mut harness));
-        let (mut device, mut harness) = fake();
+        let (mut device, mut harness) = offered();
         now(stirring_state(&mut device, &mut harness));
-        let (mut device, mut harness) = fake();
+        let (mut device, mut harness) = offered();
         now(watchdog(&mut device, &mut harness));
     }
 
     #[test]
-    #[should_panic(expected = "is outside")]
-    fn the_heating_suite_catches_a_device_that_skips_its_limits() {
-        let (mut device, mut harness) = fake();
-        lock(&device.0).skips_limits = true;
-        now(heating(&mut device, &mut harness));
-    }
+    fn values_off_the_limits_or_their_step_never_reach_the_device() {
+        let (mut device, harness) = offered::<HeatingLimits>();
+        let state = &harness.0;
+        for (target, refused) in [
+            (311.0, "OutOfRange"),
+            (24.0, "OutOfRange"),
+            (80.5, "Resolution"),
+        ] {
+            let result = now_value(device.set_target_temperature(celsius(target)));
+            let name = match result {
+                Err(CapabilityError::OutOfRange(_)) => "OutOfRange",
+                Err(CapabilityError::Resolution(_)) => "Resolution",
+                _ => "something else",
+            };
+            assert_eq!(name, refused, "{target} °C gave {result:?}");
+            assert_eq!(
+                lock(state).target_temperature,
+                celsius(0.0),
+                "{target} °C reached the device"
+            );
+        }
+        now_value(device.set_target_temperature(celsius(80.0)))
+            .expect("80 °C is within the limits");
+        assert_eq!(lock(state).target_temperature, celsius(80.0));
 
-    #[test]
-    #[should_panic(expected = "is outside")]
-    fn the_stirring_suite_catches_a_device_that_skips_its_limits() {
-        let (mut device, mut harness) = fake();
-        lock(&device.0).skips_limits = true;
-        now(stirring(&mut device, &mut harness));
-    }
-
-    #[test]
-    #[should_panic(expected = "is outside")]
-    fn the_watchdog_suite_catches_a_device_that_skips_its_limits() {
-        let (mut device, mut harness) = fake();
-        lock(&device.0).skips_limits = true;
-        now(watchdog(&mut device, &mut harness));
-    }
-
-    #[test]
-    #[should_panic(expected = "is off the step")]
-    fn the_heating_suite_catches_a_device_that_skips_its_step() {
-        let (mut device, mut harness) = fake();
-        lock(&device.0).skips_step = true;
-        now(heating(&mut device, &mut harness));
-    }
-
-    #[test]
-    #[should_panic(expected = "is off the step")]
-    fn the_stirring_suite_catches_a_device_that_skips_its_step() {
-        let (mut device, mut harness) = fake();
-        lock(&device.0).skips_step = true;
-        now(stirring(&mut device, &mut harness));
+        let (mut device, _harness) = offered::<CommsWatchdogLimits>();
+        let result = now_value(device.arm(seconds(19.0)));
+        assert!(
+            matches!(result, Err(CapabilityError::OutOfRange(_))),
+            "{result:?}"
+        );
+        // A watchdog's limits have no step: a fractional timeout is the device's to round down.
+        now_value(device.arm(seconds(20.5))).expect("20.5 s is within the limits");
     }
 
     #[test]
     #[should_panic(expected = "start below standard ambient")]
     fn the_heating_suite_catches_a_heater_whose_targets_start_below_the_room() {
-        let (mut device, mut harness) = fake();
-        lock(&device.0).heats_from_zero = true;
-        now(heating(&mut device, &mut harness));
+        let (device, mut harness) = fake();
+        let limits = HeatingLimits {
+            target: Limits {
+                min: celsius(0.0),
+                ..temperature_limits()
+            },
+        };
+        now(heating(
+            &mut Offered::with_limits(limits, device),
+            &mut harness,
+        ));
     }
 
     #[test]
     #[should_panic(expected = "the state reports a target other than the one set")]
     fn the_heating_state_suite_catches_a_device_that_misreports_its_state() {
-        let (mut device, mut harness) = fake();
-        lock(&device.0).misreports_state = true;
+        let (mut device, mut harness) = offered();
+        lock(&harness.0).misreports_state = true;
         now(heating_state(&mut device, &mut harness));
     }
 
     #[test]
     #[should_panic(expected = "the state reports a target other than the one set")]
     fn the_stirring_state_suite_catches_a_device_that_misreports_its_state() {
-        let (mut device, mut harness) = fake();
-        lock(&device.0).misreports_state = true;
+        let (mut device, mut harness) = offered();
+        lock(&harness.0).misreports_state = true;
         now(stirring_state(&mut device, &mut harness));
     }
 
     #[test]
     #[should_panic(expected = "yet it did not trip")]
     fn the_watchdog_suite_catches_a_watchdog_that_never_trips() {
-        let (mut device, mut harness) = fake();
-        lock(&device.0).watchdog_never_trips = true;
+        let (mut device, mut harness) = offered();
+        lock(&harness.0).watchdog_never_trips = true;
         now(watchdog(&mut device, &mut harness));
     }
 }
