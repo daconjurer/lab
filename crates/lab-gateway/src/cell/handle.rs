@@ -1,7 +1,9 @@
-//! [`DeviceHandle`], the one way to a device from outside the core, and its capabilities as the traits drivers implement.
+//! [`DeviceHandle`], the one way to a device from outside the core, and its capabilities, [`Offered`] over its actor.
 
-use lab_capabilities::{Capability, CapabilityError, Heating, Stirring};
-use lab_quantities::{Limits, RotationalSpeed, Temperature};
+use lab_capabilities::{
+    Capability, CapabilityError, Heating, HeatingLimits, Offered, Stirring, StirringLimits,
+};
+use lab_quantities::{RotationalSpeed, Temperature};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::request::{HeatingRequest, Reply, Request, StirringRequest, unavailable};
@@ -72,34 +74,43 @@ impl DeviceHandle {
         self.state.clone()
     }
 
-    /// The device's heating, if it has it.
+    /// The device's heating, if it has it, held to the limits its driver declares.
     pub fn heating(&self) -> Option<HeatingHandle> {
-        Some(HeatingHandle {
-            limits: self
-                .capabilities
-                .iter()
-                .find_map(|capability| match capability {
-                    Capability::Heating(limits) => Some(*limits),
-                    _ => None,
-                })?,
-            requests: self.requests.clone(),
-        })
+        let limits = self
+            .capabilities
+            .iter()
+            .find_map(|capability| match capability {
+                Capability::Heating(limits) => Some(*limits),
+                Capability::Stirring(_) => None,
+            })?;
+        Some(Offered::with_limits(
+            limits,
+            HeatingRequests(self.requests.clone()),
+        ))
     }
 
-    /// The device's stirring, if it has it.
+    /// The device's stirring, if it has it, held to the limits its driver declares.
     pub fn stirring(&self) -> Option<StirringHandle> {
-        Some(StirringHandle {
-            limits: self
-                .capabilities
-                .iter()
-                .find_map(|capability| match capability {
-                    Capability::Stirring(limits) => Some(*limits),
-                    _ => None,
-                })?,
-            requests: self.requests.clone(),
-        })
+        let limits = self
+            .capabilities
+            .iter()
+            .find_map(|capability| match capability {
+                Capability::Stirring(limits) => Some(*limits),
+                Capability::Heating(_) => None,
+            })?;
+        Some(Offered::with_limits(
+            limits,
+            StirringRequests(self.requests.clone()),
+        ))
     }
 }
+
+/// A device's heating, as its clients use it: [`HeatingRequests`] held to the device's [`HeatingLimits`], so a target
+/// off them never reaches the actor.
+pub type HeatingHandle = Offered<HeatingLimits, HeatingRequests>;
+
+/// A device's stirring, as its clients use it, as [`HeatingHandle`] is for heating.
+pub type StirringHandle = Offered<StirringLimits, StirringRequests>;
 
 /// A device's [`Heating`], carried out by its actor, one request at a time.
 ///
@@ -107,17 +118,11 @@ impl DeviceHandle {
 /// [unavailable](super::Link::Unavailable) a request fails at once.
 /// A caller that stops waiting before its request starts withdraws it; once started, it runs whole.
 #[derive(Debug, Clone)]
-pub struct HeatingHandle {
-    limits: Limits<Temperature>,
-    requests: mpsc::Sender<Request>,
-}
+pub struct HeatingRequests(mpsc::Sender<Request>);
 
-/// A device's [`Stirring`], carried out by its actor as [`HeatingHandle`] describes.
+/// A device's [`Stirring`], carried out by its actor as [`HeatingRequests`] describes.
 #[derive(Debug, Clone)]
-pub struct StirringHandle {
-    limits: Limits<RotationalSpeed>,
-    requests: mpsc::Sender<Request>,
-}
+pub struct StirringRequests(mpsc::Sender<Request>);
 
 /// Sends the request `request` builds around a new reply channel, and waits for its answer.
 async fn ask<T>(
@@ -137,68 +142,60 @@ async fn ask<T>(
     })
 }
 
-impl Heating for HeatingHandle {
-    fn temperature_limits(&self) -> Limits<Temperature> {
-        self.limits
-    }
-
+impl Heating for HeatingRequests {
     async fn set_target_temperature(&mut self, target: Temperature) -> Result<(), CapabilityError> {
-        ask(&self.requests, |reply| {
+        ask(&self.0, |reply| {
             Request::Heating(HeatingRequest::SetTarget(target, reply))
         })
         .await
     }
 
     async fn stop_heating(&mut self) -> Result<(), CapabilityError> {
-        ask(&self.requests, |reply| {
+        ask(&self.0, |reply| {
             Request::Heating(HeatingRequest::Stop(reply))
         })
         .await
     }
 
     async fn target_temperature(&mut self) -> Result<Temperature, CapabilityError> {
-        ask(&self.requests, |reply| {
+        ask(&self.0, |reply| {
             Request::Heating(HeatingRequest::Target(reply))
         })
         .await
     }
 
     async fn temperature(&mut self) -> Result<Temperature, CapabilityError> {
-        ask(&self.requests, |reply| {
+        ask(&self.0, |reply| {
             Request::Heating(HeatingRequest::Temperature(reply))
         })
         .await
     }
 }
 
-impl Stirring for StirringHandle {
-    fn speed_limits(&self) -> Limits<RotationalSpeed> {
-        self.limits
-    }
-
+impl Stirring for StirringRequests {
     async fn set_target_speed(&mut self, target: RotationalSpeed) -> Result<(), CapabilityError> {
-        ask(&self.requests, |reply| {
+        ask(&self.0, |reply| {
             Request::Stirring(StirringRequest::SetTarget(target, reply))
         })
         .await
     }
 
     async fn stop_stirring(&mut self) -> Result<(), CapabilityError> {
-        ask(&self.requests, |reply| {
+        ask(&self.0, |reply| {
             Request::Stirring(StirringRequest::Stop(reply))
         })
         .await
     }
 
     async fn target_speed(&mut self) -> Result<RotationalSpeed, CapabilityError> {
-        ask(&self.requests, |reply| {
+        ask(&self.0, |reply| {
             Request::Stirring(StirringRequest::Target(reply))
         })
         .await
     }
 
     async fn speed(&mut self) -> Result<RotationalSpeed, CapabilityError> {
-        ask(&self.requests, |reply| {
+        ask(&self.0, |reply| {
             Request::Stirring(StirringRequest::Speed(reply))
         })
         .await

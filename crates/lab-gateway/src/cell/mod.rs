@@ -13,7 +13,7 @@ use std::time::SystemTime;
 
 use lab_capabilities::CapabilityState;
 
-pub use handle::{DeviceHandle, HeatingHandle, StirringHandle};
+pub use handle::{DeviceHandle, HeatingHandle, HeatingRequests, StirringHandle, StirringRequests};
 
 /// The cell's name for a device, as `rct-1`: one or more ASCII letters, digits, `-` and `_`, so it can be part of a
 /// telemetry topic or an API call as it is.

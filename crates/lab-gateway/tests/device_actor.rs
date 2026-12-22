@@ -152,10 +152,6 @@ fn settings(timeout: f64, refresh: f64, poll: f64) -> (WatchdogSettings, StateSe
 }
 
 impl Heating for FakeDriver {
-    fn temperature_limits(&self) -> Limits<Temperature> {
-        limits()
-    }
-
     async fn set_target_temperature(&mut self, target: Temperature) -> Result<(), CapabilityError> {
         self.call("set").await?;
         lock(&self.device).target = Some(target);
@@ -416,6 +412,21 @@ async fn requests_reach_the_device_and_are_answered() {
     assert_reads(heating.target_temperature().await, 60.0);
     assert_reads(heating.temperature().await, 21.0);
     heating.stop_heating().await.expect("heating stops");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_target_off_the_limits_is_refused_before_it_reaches_the_actor() {
+    let run = Run::connected().await;
+    let result = run.heating().set_target_temperature(celsius(400.0)).await;
+    assert!(
+        matches!(result, Err(CapabilityError::OutOfRange(_))),
+        "{result:?}"
+    );
+    assert_eq!(
+        run.times("set").len(),
+        0,
+        "the refused target reached the device"
+    );
 }
 
 /// Verifies: device_actor.command_not_resent
