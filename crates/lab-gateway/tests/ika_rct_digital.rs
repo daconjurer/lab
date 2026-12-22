@@ -9,9 +9,7 @@
 use std::time::Duration;
 
 use lab_capabilities::conformance::{self, Harness};
-use lab_capabilities::{
-    CapabilityError, CapabilityState, Heating, HeatingState, Stirring, StirringState,
-};
+use lab_capabilities::{CapabilityError, CapabilityState, HeatingState, StirringState};
 use lab_clock::Clock;
 use lab_gateway::cell::actor::{DeviceTask, RECOVERY_WINDOW, WATCHDOG_TIMEOUT};
 use lab_gateway::cell::{Availability, DeviceHandle, DeviceState, HeatingHandle};
