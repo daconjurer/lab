@@ -4,6 +4,7 @@
 
 What the gateway promises whoever commands a device through it, whatever the device: the device actor in `lab-gateway`, module `cell::actor`, which owns a device's driver, and the `DeviceHandle` that reaches it.
 These promises sit above any one device, so they refine nothing.
+Two contracts they rest on are traits' and sit outside these requirements, so they are named where they are used: `Driver`'s, that every call to a driver ends by itself within a bound its device's requirements state, and `CommsWatchdog`'s, that a device whose watchdog is not re-armed in time reaches its own safe state within the timeout plus `WATCHDOG_MARGIN`.
 
 Tests:
 
@@ -14,27 +15,43 @@ Tests:
 
 - **Shape:** Operation contract.
 - **EARS pattern:** Event-driven.
-- **Requirement:** When a connection opens, then the actor sends the device's setup, arms its comms watchdog and reads its state back, in that order, and only then publishes the device as connected, with those readings.
+- **Requirement:** When a connection to the device opens, the actor sends the device's setup, arms its comms watchdog and reads its state back, in that order, and only then publishes the device as connected, with those readings.
 - **Verified by:** `connecting_arms_the_watchdog_and_publishes_the_readings` in `crates/lab-gateway/tests/device_actor.rs`.
+
+<a id="device_actor.connect_fails"></a>
+## device_actor.connect_fails: a device that fails to connect is never published as connected
+
+- **Shape:** Operation contract.
+- **EARS pattern:** Unwanted behaviour.
+- **Requirement:** If connecting, the setup, the arming of the watchdog or the first reading fails, then the device stays unavailable, and the actor tries again from connecting.
+- **Verified by:** `a_device_that_fails_any_step_of_connecting_is_never_published_as_connected` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.state"></a>
 ## device_actor.state: the published state never passes an old reading for a current one
 
+- **Shape:** State invariant.
+- **EARS pattern:** Ubiquitous.
+- **Requirement:** Every state the actor publishes carries the time it was taken, and the state of an unavailable device has no readings.
+- **Verified by:** `connecting_arms_the_watchdog_and_publishes_the_readings`, `the_watchdog_is_armed_every_5_s_and_the_state_read_every_second`, `a_lost_device_is_unavailable_without_readings_until_it_is_connected_again` in `crates/lab-gateway/tests/device_actor.rs`.
+
+<a id="device_actor.poll"></a>
+## device_actor.poll: a connected device is read every second
+
 - **Shape:** Operation contract.
 - **EARS pattern:** State-driven.
-- **Requirement:** While the device is connected, the actor reads its state 1 s after the last reading, delayed by at most the watchdog's arming, and publishes it with its time.
-- **Invariant:** an unavailable device is published without readings.
-- **Verified by:** `the_watchdog_is_armed_every_5_s_and_the_state_read_every_second`, `a_lost_device_is_unavailable_without_readings_until_it_is_connected_again` in `crates/lab-gateway/tests/device_actor.rs`.
+- **Requirement:** While the device is connected, the actor reads its state 1 s after the last reading ended, delayed by at most an arming of the watchdog under way, and publishes it.
+  The delay is bounded because the arming ends by itself, by `Driver`'s contract.
+- **Verified by:** `the_watchdog_is_armed_every_5_s_and_the_state_read_every_second` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.watchdog"></a>
-## device_actor.watchdog: the device's watchdog stays armed while the actor runs, and trips when it stops
+## device_actor.watchdog: a device with a watchdog is never left unwatched for longer than its timeout
 
 - **Shape:** Operation contract.
-- **EARS pattern:** State-driven.
-- **Category:** Fault tolerance.
+- **EARS pattern:** Optional.
+- **Category:** Safety.
 - **Verification tier:** Invariant.
-- **Requirement:** While the device is connected, the actor arms its comms watchdog for 30 s every 5 s, delayed by at most the reading under way.
-  If the actor stops, then a device with a watchdog goes to its own safe state within 30 s of the last arming.
+- **Requirement:** Where the device has a comms watchdog, the actor arms it for 30 s on connecting, and again every 5 s while it is connected, delayed by at most a reading under way.
+  So when the actor stops, the device reaches its own safe state within 30 s of the last arming plus `WATCHDOG_MARGIN`, by `CommsWatchdog`'s contract.
 - **Verified by:** `the_watchdog_is_armed_every_5_s_and_the_state_read_every_second` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.reconnect"></a>
@@ -42,8 +59,25 @@ Tests:
 
 - **Shape:** Liveness/Procedural.
 - **EARS pattern:** none.
-- **Category:** Fault tolerance.
-- **Verification tier:** Invariant.
-- **Ongoing condition:** the device is unavailable, and the actor keeps trying to connect, waiting 0.5, 1, 2, 4 and then 5 s between attempts.
-- **Eventually:** once the device answers again, the actor connects to it, with nothing to restart; an outage of up to 10 s does not trip the device's watchdog, so it comes back as it was left.
+- **Ongoing condition:** the device is unavailable, and the actor keeps trying to connect to it.
+- **Eventually:** once the device answers again, the actor connects to it ([`device_actor.connect`](#device_actor.connect)), however long it was gone.
 - **Verified by:** `a_lost_device_is_unavailable_without_readings_until_it_is_connected_again`, `attempts_to_connect_back_off_and_show_time_passing_until_the_device_returns` in `crates/lab-gateway/tests/device_actor.rs`.
+
+<a id="device_actor.backoff"></a>
+## device_actor.backoff: attempts to connect back off, and the state shows time passing
+
+- **Shape:** Operation contract.
+- **EARS pattern:** State-driven.
+- **Requirement:** While the device is unavailable, the actor tries to connect at once at startup, then waits 0.5, 1, 2, 4 and then 5 s between attempts, and publishes the device as unavailable again at each failed attempt.
+- **Verified by:** `attempts_to_connect_back_off_and_show_time_passing_until_the_device_returns` in `crates/lab-gateway/tests/device_actor.rs`.
+
+<a id="device_actor.outage"></a>
+## device_actor.outage: a 10 s outage does not trip the device's watchdog
+
+- **Shape:** Operation contract.
+- **EARS pattern:** Unwanted behaviour.
+- **Category:** Safety.
+- **Verification tier:** Invariant.
+- **Requirement:** If the device stops answering for up to 10 s, then the actor arms its watchdog again within 30 s of the last arming, so the watchdog does not trip.
+  The bound holds while each attempt to connect ends within 5 s, by `Driver`'s contract.
+- **Verified by:** `a_10_s_outage_keeps_the_watchdog_armed_within_30_s` in `crates/lab-gateway/tests/device_actor.rs`.

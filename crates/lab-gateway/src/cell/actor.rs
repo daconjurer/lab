@@ -32,8 +32,9 @@ pub const WATCHDOG_REFRESH: Duration = Duration::from_secs(5);
 /// A driver as the actor runs it: how to connect to its device, read its state and keep its watchdog armed.
 ///
 /// Every method must end by itself when the device does not answer, with
-/// [`Unavailable`](CapabilityError::Unavailable): the actor never cancels one, since a command cut off halfway would
-/// leave its reply to be read as the next command's.
+/// [`Unavailable`](CapabilityError::Unavailable), within a bound the driver's requirements state, such as its
+/// transport's timeout for each request it sends: the actor never cancels one, since a command cut off halfway would
+/// leave its reply to be read as the next command's, so this bound is what bounds every delay the actor promises.
 /// After an error the actor drops the driver and connects a new one.
 pub trait Driver: Sized + Send + 'static {
     /// What it takes to reach the device, from the cell's configuration.
@@ -90,7 +91,7 @@ pub fn spawn<D: Driver>(
 
 /// The wait before the `attempt`th attempt to connect since the device last worked: none at startup (0), then growing.
 /// Never zero after a failure: a serial device server frees its port only once it sees the old connection closed.
-// Implements: device_actor.reconnect
+// Implements: device_actor.backoff
 fn backoff(attempt: u32) -> Duration {
     match attempt {
         0 => Duration::ZERO,
@@ -136,7 +137,7 @@ impl<D: Driver> DeviceActor<D> {
     }
 
     /// Connects, however many attempts it takes, and publishes the first readings.
-    // Implements: device_actor.reconnect, device_actor.state
+    // Implements: device_actor.reconnect, device_actor.backoff, device_actor.state
     async fn reconnect(&mut self) -> D {
         // Why the last attempt failed, so an outage prints each reason once rather than every few seconds.
         let mut reported = String::new();
@@ -162,7 +163,7 @@ impl<D: Driver> DeviceActor<D> {
     }
 
     /// Polls and keeps the watchdog armed until a call to the driver fails.
-    // Implements: device_actor.watchdog, device_actor.state
+    // Implements: device_actor.watchdog, device_actor.poll, device_actor.state
     async fn serve(&mut self, mut driver: D) {
         let mut refresh_at = self.clock.now() + WATCHDOG_REFRESH;
         let mut poll_at = self.clock.now() + POLL_PERIOD;
@@ -204,7 +205,7 @@ impl<D: Driver> DeviceActor<D> {
 
 /// Connects and sets the device up, arms its watchdog and reads its state back: an open connection alone does not show
 /// that the device answers, and it may have been switched off, or gone to its safe state, since it was last read.
-// Implements: device_actor.connect
+// Implements: device_actor.connect, device_actor.connect_fails
 async fn connect<D: Driver>(
     config: &D::Config,
     clock: Clock,

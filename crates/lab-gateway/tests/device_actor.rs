@@ -12,9 +12,7 @@ use std::time::Duration;
 
 use lab_capabilities::{Capability, CapabilityError, CapabilityState, HeatingLimits, HeatingState};
 use lab_clock::{Clock, ClockTime};
-use lab_gateway::cell::actor::{
-    DeviceTask, Driver, POLL_PERIOD, WATCHDOG_REFRESH, WATCHDOG_TIMEOUT, spawn,
-};
+use lab_gateway::cell::actor::{DeviceTask, Driver, spawn};
 use lab_gateway::cell::{DeviceHandle, DeviceState, Link};
 use lab_quantities::{Limits, Temperature};
 
@@ -95,7 +93,11 @@ impl Driver for FakeDriver {
     }
 
     async fn arm_watchdog(&mut self, timeout: Duration) -> Result<(), CapabilityError> {
-        assert_eq!(timeout, WATCHDOG_TIMEOUT);
+        assert_eq!(
+            timeout,
+            Duration::from_secs(30),
+            "the watchdog is armed for 30 s"
+        );
         self.call("arm").await
     }
 
@@ -176,6 +178,33 @@ impl Run {
         lock(&self.device).connect_fails_after = after;
     }
 
+    /// Every link the device is published with, in order, from now on.
+    fn record_links(&self) -> Arc<Mutex<Vec<Link>>> {
+        let links = Arc::new(Mutex::new(Vec::new()));
+        let mut states = self.handle.states();
+        let record = Arc::clone(&links);
+        tokio::spawn(async move {
+            loop {
+                let link = states.borrow_and_update().link;
+                {
+                    let mut links = record.lock().unwrap_or_else(PoisonError::into_inner);
+                    if links.last() != Some(&link) {
+                        links.push(link);
+                    }
+                }
+                if states.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
+        links
+    }
+
+    /// The names of the calls that reached the driver, in order.
+    fn calls(&self) -> Vec<&'static str> {
+        lock(&self.device).calls.iter().map(|call| call.1).collect()
+    }
+
     /// When each call of that name reached the driver.
     fn times(&self, name: &str) -> Vec<ClockTime> {
         let device = lock(&self.device);
@@ -195,7 +224,7 @@ fn seconds(value: f64) -> Duration {
     Duration::from_secs_f64(value)
 }
 
-/// Verifies: device_actor.connect
+/// Verifies: device_actor.connect, device_actor.state
 #[tokio::test(start_paused = true)]
 async fn connecting_arms_the_watchdog_and_publishes_the_readings() {
     let run = Run::start(None);
@@ -203,32 +232,52 @@ async fn connecting_arms_the_watchdog_and_publishes_the_readings() {
     let state = run.until(Link::Connected).await;
     assert_eq!(state.states, readings());
     assert_eq!(state.at, run.clock.timestamp());
-    let calls: Vec<_> = lock(&run.device).calls.iter().map(|call| call.1).collect();
-    assert_eq!(calls, ["connect", "arm", "poll"]);
+    assert_eq!(run.calls(), ["connect", "arm", "poll"]);
     assert_eq!(run.handle.kind(), "fake");
     assert_eq!(run.handle.capabilities(), [Capability::Heating(limits())]);
 }
 
-/// Verifies: device_actor.watchdog, device_actor.state
+/// Verifies: device_actor.connect_fails
+#[tokio::test(start_paused = true)]
+async fn a_device_that_fails_any_step_of_connecting_is_never_published_as_connected() {
+    let steps = ["connect", "arm", "poll"];
+    for (failing, step) in steps.iter().enumerate() {
+        let run = Run::start(None);
+        run.fault(step, Fault::Lost);
+        let links = run.record_links();
+        run.until(Link::Connected).await;
+        let mut expected = steps[..=failing].to_vec();
+        expected.extend(steps);
+        assert_eq!(run.calls(), expected, "{step} failed");
+        let links = links.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(
+            *links,
+            [Link::Unavailable, Link::Connected],
+            "{step} failed"
+        );
+    }
+}
+
+/// Verifies: device_actor.watchdog, device_actor.poll, device_actor.state
 #[tokio::test(start_paused = true)]
 async fn the_watchdog_is_armed_every_5_s_and_the_state_read_every_second() {
     let run = Run::connected().await;
     run.clock.sleep(seconds(30.0)).await;
-    // Each comes after its period, its own call and at most the other event in front of it.
-    for (name, period) in [("arm", WATCHDOG_REFRESH), ("poll", POLL_PERIOD)] {
+    // Each comes after its period, its own call and at most the other event's call in front of it.
+    for (name, period) in [("arm", seconds(5.0)), ("poll", seconds(1.0))] {
         let times = run.times(name);
         assert!(times.len() > 5, "{name} ran {} times", times.len());
         for pair in times.windows(2) {
             let gap = pair[1] - pair[0];
             assert!(
-                gap >= period && gap <= period + 3 * CALL + TICK,
+                gap >= period && gap <= period + 2 * CALL + TICK,
                 "{name} waited {gap:?}"
             );
         }
     }
     let age = run.clock.timestamp().duration_since(run.handle.state().at);
     let age = age.expect("the state is not in the future");
-    assert!(age <= POLL_PERIOD + 2 * CALL, "the state is {age:?} old");
+    assert!(age <= seconds(1.0) + 2 * CALL, "the state is {age:?} old");
 }
 
 /// Verifies: device_actor.state, device_actor.reconnect
@@ -244,7 +293,7 @@ async fn a_lost_device_is_unavailable_without_readings_until_it_is_connected_aga
     assert_eq!(state.states, readings());
 }
 
-/// Verifies: device_actor.reconnect
+/// Verifies: device_actor.backoff, device_actor.reconnect
 #[tokio::test(start_paused = true)]
 async fn attempts_to_connect_back_off_and_show_time_passing_until_the_device_returns() {
     let run = Run::start(Some(Duration::ZERO));
@@ -263,6 +312,30 @@ async fn attempts_to_connect_back_off_and_show_time_passing_until_the_device_ret
     run.connections_fail_after(None);
     let state = run.until(Link::Connected).await;
     assert_eq!(state.states, readings());
+}
+
+/// Verifies: device_actor.outage
+#[tokio::test(start_paused = true)]
+async fn a_10_s_outage_keeps_the_watchdog_armed_within_30_s() {
+    // Attempts to connect refused at once, and ones that take up to the 5 s `Driver`'s contract allows.
+    for attempt in [0.0, 2.0, 5.0] {
+        let run = Run::connected().await;
+        // Off the 5 s and 1 s periods, so the outage starts between two armings.
+        run.clock.sleep(seconds(12.3)).await;
+        run.connections_fail_after(Some(seconds(attempt)));
+        run.fault("poll", Fault::Lost);
+        run.until(Link::Unavailable).await;
+        run.clock.sleep(seconds(10.0)).await;
+        run.connections_fail_after(None);
+        run.until(Link::Connected).await;
+        let arms = run.times("arm");
+        let longest = arms.windows(2).map(|pair| pair[1] - pair[0]).max();
+        let longest = longest.expect("the watchdog was armed before and after the outage");
+        assert!(
+            longest < seconds(30.0),
+            "with attempts of {attempt} s, the watchdog went {longest:?} without arming"
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]
