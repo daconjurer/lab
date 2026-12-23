@@ -5,6 +5,8 @@
 What the gateway promises whoever commands a device through it, whatever the device: the device actor in `lab-gateway`, module `cell::actor`, which owns a device's driver, and the `DeviceHandle` that reaches it.
 These promises sit above any one device, so they refine nothing.
 Two contracts they rest on are traits' and sit outside these requirements, so they are named where they are used: `Driver`'s, that every call to a driver ends by itself within a bound its device's requirements state, and `CommsWatchdog`'s, that a device whose watchdog is not re-armed in time reaches its own safe state within the timeout plus `WATCHDOG_MARGIN`.
+Every device the actor runs has a comms watchdog.
+The periods are the actor's settings, `WatchdogSettings` and `StateSettings`, which the cell's configuration sets for each device; the numbers below are the ones the tests run with, the gateway's usual 30 s watchdog armed every 5 s, and a poll every second.
 
 Tests:
 
@@ -32,27 +34,27 @@ Tests:
 - **Shape:** State invariant.
 - **EARS pattern:** Ubiquitous.
 - **Requirement:** Every state the actor publishes carries the time it was taken, and the state of an unavailable device has no readings.
-- **Verified by:** `connecting_arms_the_watchdog_and_publishes_the_readings`, `the_watchdog_is_armed_every_5_s_and_the_state_read_every_second`, `a_lost_device_is_unavailable_without_readings_until_it_is_connected_again` in `crates/lab-gateway/tests/device_actor.rs`.
+- **Verified by:** `connecting_arms_the_watchdog_and_publishes_the_readings`, `the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_second`, `a_lost_device_is_unavailable_without_readings_until_it_is_connected_again` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.poll"></a>
-## device_actor.poll: a connected device is read every second
+## device_actor.poll: a connected device is read at its poll period
 
 - **Shape:** Operation contract.
 - **EARS pattern:** State-driven.
-- **Requirement:** While the device is connected, the actor reads its state 1 s after the last reading ended, delayed by at most an arming of the watchdog under way, and publishes it.
+- **Requirement:** While the device is connected, the actor reads its state its poll period (1 s) after the last reading ended, delayed by at most an arming of the watchdog under way, and publishes it.
   The delay is bounded because the arming ends by itself, by `Driver`'s contract.
-- **Verified by:** `the_watchdog_is_armed_every_5_s_and_the_state_read_every_second` in `crates/lab-gateway/tests/device_actor.rs`.
+- **Verified by:** `the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_second`, `the_watchdog_and_the_polls_keep_to_the_settings_they_are_given` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.watchdog"></a>
-## device_actor.watchdog: a device with a watchdog is never left unwatched for longer than its timeout
+## device_actor.watchdog: a device is never left unwatched for longer than its timeout
 
 - **Shape:** Operation contract.
-- **EARS pattern:** Optional.
+- **EARS pattern:** State-driven.
 - **Category:** Safety.
 - **Verification tier:** Invariant.
-- **Requirement:** Where the device has a comms watchdog, the actor arms it for 30 s on connecting, and again every 5 s while it is connected, delayed by at most a reading under way.
-  So when the actor stops, the device reaches its own safe state within 30 s of the last arming plus `WATCHDOG_MARGIN`, by `CommsWatchdog`'s contract.
-- **Verified by:** `the_watchdog_is_armed_every_5_s_and_the_state_read_every_second` in `crates/lab-gateway/tests/device_actor.rs`.
+- **Requirement:** While the device is connected, the actor arms its comms watchdog for its settings' timeout (30 s) on connecting, and again every refresh (5 s), delayed by at most a reading under way.
+  So when the actor stops, the device reaches its own safe state within the timeout of the last arming plus `WATCHDOG_MARGIN`, by `CommsWatchdog`'s contract.
+- **Verified by:** `the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_second`, `the_watchdog_and_the_polls_keep_to_the_settings_they_are_given` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.reconnect"></a>
 ## device_actor.reconnect: a device that comes back is connected again
@@ -78,6 +80,6 @@ Tests:
 - **EARS pattern:** Unwanted behaviour.
 - **Category:** Safety.
 - **Verification tier:** Invariant.
-- **Requirement:** If the device stops answering for up to 10 s, then the actor arms its watchdog again within 30 s of the last arming, so the watchdog does not trip.
-  The bound holds while each attempt to connect ends within 5 s, by `Driver`'s contract.
+- **Requirement:** If the device stops answering for up to 10 s, then, with a 30 s timeout armed every 5 s, the actor arms its watchdog again within 30 s of the last arming, so the watchdog does not trip.
+  The bound holds while each attempt to connect ends within 5 s, by `Driver`'s contract; for other settings, the relation between the outage, the timeout and the refresh is for the configuration's validation to check.
 - **Verified by:** `a_10_s_outage_keeps_the_watchdog_armed_within_30_s` in `crates/lab-gateway/tests/device_actor.rs`.

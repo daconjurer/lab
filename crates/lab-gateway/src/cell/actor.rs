@@ -1,7 +1,7 @@
 //! The device actor: the one task that owns a device's driver and its connection.
 //!
-//! It reads the device's state once a second and publishes it; keeps its comms watchdog armed; and reconnects when the
-//! device stops answering.
+//! It reads the device's state at the period its [`StateSettings`] give and publishes it; keeps its comms watchdog
+//! armed, as its [`WatchdogSettings`] say; and reconnects when the device stops answering.
 //! Every timer runs on the clock it is given.
 //!
 //! A device whose driver fails is [unavailable](Link::Unavailable), with no readings, until the actor connects to it
@@ -9,29 +9,38 @@
 
 use std::time::Duration;
 
-use lab_capabilities::{Capability, CapabilityError, CapabilityState};
+use lab_capabilities::{
+    Capability, CapabilityError, CapabilityState, CommsWatchdog, WatchdogSettings,
+};
 use lab_clock::Clock;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use super::{DeviceHandle, DeviceId, DeviceState, Link};
 
-/// Time between two readings of the device's state; with the watchdog, it also keeps a serial device server from
-/// closing the connection as idle.
-pub const POLL_PERIOD: Duration = Duration::from_secs(1);
+/// How the actor keeps the published state current.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StateSettings {
+    poll: Duration,
+}
 
-/// How long the device may hear nothing before it goes to its own safe state: short, since it bounds how long a device
-/// runs unattended after the gateway dies.
-pub const WATCHDOG_TIMEOUT: Duration = Duration::from_secs(30);
+impl StateSettings {
+    /// Settings that read the device's state every `poll`; `None` for a zero period, which would never wait.
+    /// With the watchdog, the polls also keep a serial device server from closing the connection as idle.
+    pub fn new(poll: Duration) -> Option<Self> {
+        (!poll.is_zero()).then_some(Self { poll })
+    }
 
-/// Time between two armings of the watchdog.
-/// Short enough for the device to ride out a 10 s outage: at worst the last arming was 5 s before it and the next
-/// attempt to connect comes 5 s after it, which is 20 s of silence.
-pub const WATCHDOG_REFRESH: Duration = Duration::from_secs(5);
+    /// The time between two readings of the device's state.
+    pub fn poll(&self) -> Duration {
+        self.poll
+    }
+}
 
-/// A driver as the actor runs it: how to connect to its device, read its state and keep its watchdog armed.
+/// A driver as the actor runs it: how to connect to its device and read its state.
+/// The actor keeps the device's watchdog armed through [`CommsWatchdog`], which every driver it runs implements.
 ///
-/// Every method must end by itself when the device does not answer, with
+/// Every method, and [`CommsWatchdog::arm`], must end by itself when the device does not answer, with
 /// [`Unavailable`](CapabilityError::Unavailable), within a bound the driver's requirements state, such as its
 /// transport's timeout for each request it sends: the actor never cancels one, since a command cut off halfway would
 /// leave its reply to be read as the next command's, so this bound is what bounds every delay the actor promises.
@@ -52,12 +61,6 @@ pub trait Driver: Sized + Send + 'static {
         clock: Clock,
     ) -> impl Future<Output = Result<Self, CapabilityError>> + Send;
 
-    /// Arms the device's comms watchdog; does nothing for a device without one.
-    fn arm_watchdog(
-        &mut self,
-        timeout: Duration,
-    ) -> impl Future<Output = Result<(), CapabilityError>> + Send;
-
     /// Reads the state of each capability the device has.
     fn read(
         &mut self,
@@ -69,19 +72,24 @@ pub trait Driver: Sized + Send + 'static {
 pub struct DeviceTask(#[expect(dead_code, reason = "held to stop the actor on drop")] JoinSet<()>);
 
 /// Starts the actor of the device `id`, and returns the handle to it.
+/// `watchdog` must be made from the driver's [`CommsWatchdogLimits`](lab_capabilities::CommsWatchdogLimits).
 /// The device starts [unavailable](Link::Unavailable), and the actor connects at once.
-pub fn spawn<D: Driver>(
+pub fn spawn<D: Driver + CommsWatchdog>(
     id: DeviceId,
     config: D::Config,
+    watchdog: WatchdogSettings,
+    settings: StateSettings,
     clock: Clock,
 ) -> (DeviceHandle, DeviceTask) {
-    let (state, states) = watch::channel(unavailable_state(clock));
+    let (publisher, states) = StatePublisher::new(clock);
     let handle = DeviceHandle::new(id.clone(), D::KIND, D::capabilities(), states);
     let actor = DeviceActor::<D> {
         id,
         config,
+        watchdog,
+        settings,
         clock,
-        state,
+        publisher,
         attempt: 0,
     };
     let mut task = JoinSet::new();
@@ -103,12 +111,42 @@ fn backoff(attempt: u32) -> Duration {
     }
 }
 
-/// The state of a device that is not there: no readings.
-fn unavailable_state(clock: Clock) -> DeviceState {
-    DeviceState {
-        at: clock.timestamp(),
-        link: Link::Unavailable,
-        states: Vec::new(),
+/// The actor's end of the state channel: one method per link the device is published with, each stamped with the time.
+struct StatePublisher {
+    sender: watch::Sender<DeviceState>,
+    clock: Clock,
+}
+
+impl StatePublisher {
+    /// A channel whose device starts unavailable, and the receiver its handles read.
+    fn new(clock: Clock) -> (Self, watch::Receiver<DeviceState>) {
+        let (sender, receiver) = watch::channel(Self::unavailable_state(clock));
+        (Self { sender, clock }, receiver)
+    }
+
+    /// The device answered, with these readings.
+    // Implements: device_actor.state
+    fn connected(&self, states: Vec<CapabilityState>) {
+        self.sender.send_replace(DeviceState {
+            at: self.clock.timestamp(),
+            link: Link::Connected,
+            states,
+        });
+    }
+
+    /// The device is not there: no readings.
+    // Implements: device_actor.state
+    fn unavailable(&self) {
+        self.sender
+            .send_replace(Self::unavailable_state(self.clock));
+    }
+
+    fn unavailable_state(clock: Clock) -> DeviceState {
+        DeviceState {
+            at: clock.timestamp(),
+            link: Link::Unavailable,
+            states: Vec::new(),
+        }
     }
 }
 
@@ -121,32 +159,34 @@ enum Event {
 struct DeviceActor<D: Driver> {
     id: DeviceId,
     config: D::Config,
+    watchdog: WatchdogSettings,
+    settings: StateSettings,
     clock: Clock,
-    state: watch::Sender<DeviceState>,
+    publisher: StatePublisher,
     /// Which attempt to connect comes next, for its [`backoff`].
     attempt: u32,
 }
 
-impl<D: Driver> DeviceActor<D> {
+impl<D: Driver + CommsWatchdog> DeviceActor<D> {
     async fn run(mut self) {
         loop {
             let driver = self.reconnect().await;
             self.serve(driver).await;
-            self.state.send_replace(unavailable_state(self.clock));
+            self.publisher.unavailable();
         }
     }
 
     /// Connects, however many attempts it takes, and publishes the first readings.
-    // Implements: device_actor.reconnect, device_actor.backoff, device_actor.state
+    // Implements: device_actor.reconnect, device_actor.backoff
     async fn reconnect(&mut self) -> D {
         // Why the last attempt failed, so an outage prints each reason once rather than every few seconds.
         let mut reported = String::new();
         loop {
             self.clock.sleep(backoff(self.attempt)).await;
             self.attempt = self.attempt.saturating_add(1);
-            match connect::<D>(&self.config, self.clock).await {
+            match connect::<D>(&self.config, self.watchdog, self.clock).await {
                 Ok((driver, readings)) => {
-                    self.publish(readings);
+                    self.publisher.connected(readings);
                     return driver;
                 }
                 Err(error) => {
@@ -156,17 +196,17 @@ impl<D: Driver> DeviceActor<D> {
                         reported = why;
                     }
                     // Published again at each attempt, so whoever follows the state sees time pass during an outage.
-                    self.state.send_replace(unavailable_state(self.clock));
+                    self.publisher.unavailable();
                 }
             }
         }
     }
 
     /// Polls and keeps the watchdog armed until a call to the driver fails.
-    // Implements: device_actor.watchdog, device_actor.poll, device_actor.state
+    // Implements: device_actor.watchdog, device_actor.poll
     async fn serve(&mut self, mut driver: D) {
-        let mut refresh_at = self.clock.now() + WATCHDOG_REFRESH;
-        let mut poll_at = self.clock.now() + POLL_PERIOD;
+        let mut refresh_at = self.clock.now() + self.watchdog.refresh();
+        let mut poll_at = self.clock.now() + self.settings.poll();
         loop {
             // Only waiting happens in the `select!`: the work below runs to its end, since a driver must not be cut off.
             let event = tokio::select! {
@@ -176,42 +216,35 @@ impl<D: Driver> DeviceActor<D> {
             };
             match event {
                 Event::RefreshWatchdog => {
-                    if driver.arm_watchdog(WATCHDOG_TIMEOUT).await.is_err() {
+                    if driver.arm(self.watchdog.timeout()).await.is_err() {
                         return;
                     }
-                    refresh_at = self.clock.now() + WATCHDOG_REFRESH;
+                    refresh_at = self.clock.now() + self.watchdog.refresh();
                 }
                 Event::Poll => {
                     let Ok(readings) = driver.read().await else {
                         return;
                     };
-                    self.publish(readings);
+                    self.publisher.connected(readings);
                     // The connection works, so the next fault starts its backoff afresh.
                     self.attempt = 1;
-                    poll_at = self.clock.now() + POLL_PERIOD;
+                    poll_at = self.clock.now() + self.settings.poll();
                 }
             }
         }
-    }
-
-    fn publish(&self, states: Vec<CapabilityState>) {
-        self.state.send_replace(DeviceState {
-            at: self.clock.timestamp(),
-            link: Link::Connected,
-            states,
-        });
     }
 }
 
 /// Connects and sets the device up, arms its watchdog and reads its state back: an open connection alone does not show
 /// that the device answers, and it may have been switched off, or gone to its safe state, since it was last read.
 // Implements: device_actor.connect, device_actor.connect_fails
-async fn connect<D: Driver>(
+async fn connect<D: Driver + CommsWatchdog>(
     config: &D::Config,
+    watchdog: WatchdogSettings,
     clock: Clock,
 ) -> Result<(D, Vec<CapabilityState>), CapabilityError> {
     let mut driver = D::connect(config, clock).await?;
-    driver.arm_watchdog(WATCHDOG_TIMEOUT).await?;
+    driver.arm(watchdog.timeout()).await?;
     let readings = driver.read().await?;
     Ok((driver, readings))
 }

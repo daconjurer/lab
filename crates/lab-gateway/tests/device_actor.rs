@@ -10,11 +10,14 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use lab_capabilities::{Capability, CapabilityError, CapabilityState, HeatingLimits, HeatingState};
+use lab_capabilities::{
+    Capability, CapabilityError, CapabilityState, CommsWatchdog, CommsWatchdogLimits,
+    HeatingLimits, HeatingState, Limited, WatchdogSettings,
+};
 use lab_clock::{Clock, ClockTime};
-use lab_gateway::cell::actor::{DeviceTask, Driver, spawn};
+use lab_gateway::cell::actor::{DeviceTask, Driver, StateSettings, spawn};
 use lab_gateway::cell::{DeviceHandle, DeviceState, Link};
-use lab_quantities::{Limits, Temperature};
+use lab_quantities::{Limits, Temperature, Time};
 
 /// How long each call to the fake device takes.
 const CALL: Duration = Duration::from_millis(100);
@@ -38,6 +41,8 @@ struct Device {
     faults: Vec<(&'static str, Fault)>,
     /// While set, connecting takes this long and fails.
     connect_fails_after: Option<Duration>,
+    /// The timeout of every arming of the watchdog, in order.
+    timeouts: Vec<Time>,
 }
 
 type Shared = Arc<Mutex<Device>>;
@@ -92,19 +97,45 @@ impl Driver for FakeDriver {
         Ok(driver)
     }
 
-    async fn arm_watchdog(&mut self, timeout: Duration) -> Result<(), CapabilityError> {
-        assert_eq!(
-            timeout,
-            Duration::from_secs(30),
-            "the watchdog is armed for 30 s"
-        );
-        self.call("arm").await
-    }
-
     async fn read(&mut self) -> Result<Vec<CapabilityState>, CapabilityError> {
         self.call("poll").await?;
         Ok(readings())
     }
+}
+
+impl CommsWatchdog for FakeDriver {
+    async fn arm(&mut self, timeout: Time) -> Result<(), CapabilityError> {
+        lock(&self.device).timeouts.push(timeout);
+        self.call("arm").await
+    }
+}
+
+impl Limited<CommsWatchdogLimits> for FakeDriver {
+    fn limits() -> CommsWatchdogLimits {
+        CommsWatchdogLimits {
+            timeout: Limits {
+                min: time(1.0),
+                max: time(600.0),
+                step: None,
+            },
+        }
+    }
+}
+
+fn time(seconds: f64) -> Time {
+    Time::from_seconds(seconds).expect("a time")
+}
+
+/// Settings that arm the fake's watchdog for `timeout` every `refresh`, and read its state every `poll`.
+fn settings(timeout: f64, refresh: f64, poll: f64) -> (WatchdogSettings, StateSettings) {
+    let watchdog = WatchdogSettings::new(
+        time(timeout),
+        Duration::from_secs_f64(refresh),
+        FakeDriver::limits(),
+    )
+    .expect("settings within the fake's limits");
+    let state = StateSettings::new(Duration::from_secs_f64(poll)).expect("a poll period");
+    (watchdog, state)
 }
 
 fn celsius(value: f64) -> Temperature {
@@ -137,15 +168,24 @@ struct Run {
 }
 
 impl Run {
-    /// Starts the actor of a device whose connections fail after `connect_fails_after`, or work without it.
+    /// Starts the actor of a device whose connections fail after `connect_fails_after`, or work without it, with the
+    /// gateway's usual settings: a 30 s watchdog armed every 5 s, and a poll every second.
     fn start(connect_fails_after: Option<Duration>) -> Self {
+        Self::start_with(connect_fails_after, settings(30.0, 5.0, 1.0))
+    }
+
+    /// [`Run::start`], with these settings.
+    fn start_with(
+        connect_fails_after: Option<Duration>,
+        (watchdog, state): (WatchdogSettings, StateSettings),
+    ) -> Self {
         let clock = Clock::real();
         let device = Arc::new(Mutex::new(Device {
             connect_fails_after,
             ..Device::default()
         }));
         let id = "fake-1".parse().expect("a valid ID");
-        let (handle, task) = spawn::<FakeDriver>(id, Arc::clone(&device), clock);
+        let (handle, task) = spawn::<FakeDriver>(id, Arc::clone(&device), watchdog, state, clock);
         Self {
             clock,
             device,
@@ -258,13 +298,13 @@ async fn a_device_that_fails_any_step_of_connecting_is_never_published_as_connec
     }
 }
 
-/// Verifies: device_actor.watchdog, device_actor.poll, device_actor.state
-#[tokio::test(start_paused = true)]
-async fn the_watchdog_is_armed_every_5_s_and_the_state_read_every_second() {
-    let run = Run::connected().await;
-    run.clock.sleep(seconds(30.0)).await;
-    // Each comes after its period, its own call and at most the other event's call in front of it.
-    for (name, period) in [("arm", seconds(5.0)), ("poll", seconds(1.0))] {
+/// Runs a connected device for 60 s with these settings, and checks the actor kept to them: each arming for `timeout`,
+/// and each arming and poll after its period, its own call and at most the other event's call in front of it.
+async fn keeps_to(timeout: f64, refresh: f64, poll: f64) {
+    let run = Run::start_with(None, settings(timeout, refresh, poll));
+    run.until(Link::Connected).await;
+    run.clock.sleep(seconds(60.0)).await;
+    for (name, period) in [("arm", seconds(refresh)), ("poll", seconds(poll))] {
         let times = run.times(name);
         assert!(times.len() > 5, "{name} ran {} times", times.len());
         for pair in times.windows(2) {
@@ -275,9 +315,26 @@ async fn the_watchdog_is_armed_every_5_s_and_the_state_read_every_second() {
             );
         }
     }
+    let timeouts = lock(&run.device).timeouts.clone();
+    assert!(
+        timeouts.iter().all(|armed| *armed == time(timeout)),
+        "armed with {timeouts:?}"
+    );
     let age = run.clock.timestamp().duration_since(run.handle.state().at);
     let age = age.expect("the state is not in the future");
-    assert!(age <= seconds(1.0) + 2 * CALL, "the state is {age:?} old");
+    assert!(age <= seconds(poll) + 2 * CALL, "the state is {age:?} old");
+}
+
+/// Verifies: device_actor.watchdog, device_actor.poll, device_actor.state
+#[tokio::test(start_paused = true)]
+async fn the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_second() {
+    keeps_to(30.0, 5.0, 1.0).await;
+}
+
+/// Verifies: device_actor.watchdog, device_actor.poll
+#[tokio::test(start_paused = true)]
+async fn the_watchdog_and_the_polls_keep_to_the_settings_they_are_given() {
+    keeps_to(60.0, 10.0, 2.0).await;
 }
 
 /// Verifies: device_actor.state, device_actor.reconnect

@@ -10,7 +10,7 @@ The rest of the gateway sees the device only through its handle.
 
 `actor::spawn` starts the actor and returns two things: the handle, to read the device, and the task, which keeps the actor running.
 The device is published as unavailable until the actor has connected, set it up, armed its watchdog and read it back.
-From then on the actor polls the device every second and re-arms its watchdog every 5 s.
+From then on the actor polls the device and re-arms its watchdog at the periods its settings give, usually every second and every 5 s.
 When any call fails, it publishes the device as unavailable again and reconnects, with a growing wait between attempts.
 
 ```mermaid
@@ -22,7 +22,7 @@ sequenceDiagram
     participant A as Device actor
     participant D as Device
 
-    C->>S: spawn(id, config, clock)
+    C->>S: spawn(id, config, settings, clock)
     S->>W: open it, with the device unavailable
     S->>A: start it, on its own task
     S-->>C: DeviceHandle and DeviceTask
@@ -31,9 +31,9 @@ sequenceDiagram
     A->>D: read the state
     A->>W: publish: connected, with readings
     loop until a call fails
-        A->>D: read the state, every 1 s
+        A->>D: read the state, every poll period
         A->>W: publish it
-        A->>D: arm the watchdog, every 5 s
+        A->>D: arm the watchdog, every refresh
     end
     A->>W: publish: unavailable, no readings
     Note over A,D: reconnect, from step 5

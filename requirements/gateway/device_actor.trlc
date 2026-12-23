@@ -6,6 +6,8 @@ Requirements.Document document {
   intro = '''What the gateway promises whoever commands a device through it, whatever the device: the device actor in `lab-gateway`, module `cell::actor`, which owns a device's driver, and the `DeviceHandle` that reaches it.
     These promises sit above any one device, so they refine nothing.
     Two contracts they rest on are traits' and sit outside these requirements, so they are named where they are used: `Driver`'s, that every call to a driver ends by itself within a bound its device's requirements state, and `CommsWatchdog`'s, that a device whose watchdog is not re-armed in time reaches its own safe state within the timeout plus `WATCHDOG_MARGIN`.
+    Every device the actor runs has a comms watchdog.
+    The periods are the actor's settings, `WatchdogSettings` and `StateSettings`, which the cell's configuration sets for each device; the numbers below are the ones the tests run with, the gateway's usual 30 s watchdog armed every 5 s, and a poll every second.
 
     Tests:
 
@@ -34,22 +36,22 @@ Requirements.Gateway_Requirement state {
 }
 
 Requirements.Gateway_Requirement poll {
-  title     = "a connected device is read every second"
+  title     = "a connected device is read at its poll period"
   shape     = Requirements.Shape.Operation_Contract
   ears      = Requirements.Ears.State_Driven
-  statement = '''While the device is connected, the actor reads its state 1 s after the last reading ended, delayed by at most an arming of the watchdog under way, and publishes it.
+  statement = '''While the device is connected, the actor reads its state its poll period (1 s) after the last reading ended, delayed by at most an arming of the watchdog under way, and publishes it.
     The delay is bounded because the arming ends by itself, by `Driver`'s contract.'''
 }
 
 // Safety: it is what keeps the stirrer from running on after the gateway is gone.
 Requirements.Gateway_Requirement watchdog {
-  title     = "a device with a watchdog is never left unwatched for longer than its timeout"
+  title     = "a device is never left unwatched for longer than its timeout"
   shape     = Requirements.Shape.Operation_Contract
-  ears      = Requirements.Ears.Optional
+  ears      = Requirements.Ears.State_Driven
   category  = Requirements.Category.Safety
   tier      = Requirements.Tier.Invariant
-  statement = '''Where the device has a comms watchdog, the actor arms it for 30 s on connecting, and again every 5 s while it is connected, delayed by at most a reading under way.
-    So when the actor stops, the device reaches its own safe state within 30 s of the last arming plus `WATCHDOG_MARGIN`, by `CommsWatchdog`'s contract.'''
+  statement = '''While the device is connected, the actor arms its comms watchdog for its settings' timeout (30 s) on connecting, and again every refresh (5 s), delayed by at most a reading under way.
+    So when the actor stops, the device reaches its own safe state within the timeout of the last arming plus `WATCHDOG_MARGIN`, by `CommsWatchdog`'s contract.'''
 }
 
 Requirements.Gateway_Requirement reconnect {
@@ -73,6 +75,6 @@ Requirements.Gateway_Requirement outage {
   ears      = Requirements.Ears.Unwanted_Behaviour
   category  = Requirements.Category.Safety
   tier      = Requirements.Tier.Invariant
-  statement = '''If the device stops answering for up to 10 s, then the actor arms its watchdog again within 30 s of the last arming, so the watchdog does not trip.
-    The bound holds while each attempt to connect ends within 5 s, by `Driver`'s contract.'''
+  statement = '''If the device stops answering for up to 10 s, then, with a 30 s timeout armed every 5 s, the actor arms its watchdog again within 30 s of the last arming, so the watchdog does not trip.
+    The bound holds while each attempt to connect ends within 5 s, by `Driver`'s contract; for other settings, the relation between the outage, the timeout and the refresh is for the configuration's validation to check.'''
 }
