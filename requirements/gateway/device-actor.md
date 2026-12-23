@@ -86,7 +86,7 @@ Tests:
 - **Verification tier:** Invariant.
 - **Requirement:** If the device stops answering for up to 10 s, then, with a 30 s timeout armed every 5 s, the actor arms its watchdog again within 30 s of the last arming, so the watchdog does not trip.
   The bound holds while each attempt to connect ends within 5 s, by `Driver`'s contract; for other settings, the relation between the outage, the timeout and the refresh is for the configuration's validation to check.
-- **Verified by:** `a_10_s_outage_keeps_the_watchdog_armed_within_30_s` in `crates/lab-gateway/tests/device_actor.rs`.
+- **Verified by:** `a_10_s_outage_keeps_the_watchdog_armed_within_30_s` in `crates/lab-gateway/tests/device_actor.rs`; `an_offline_device_becomes_unavailable_and_comes_back`, `a_silent_device_becomes_unavailable_and_comes_back` in `crates/lab-gateway/tests/ika_rct_digital.rs`.
 
 <a id="device_actor.whole_requests"></a>
 ## device_actor.whole_requests: a request reaches the device whole, one at a time
@@ -132,7 +132,7 @@ Tests:
 - **Category:** Fault tolerance.
 - **Verification tier:** Invariant.
 - **Requirement:** While the device is recovering, which it is published as for at most its recovery window (5 s) from when the actor found it lost, requests wait, and once the actor reconnects in that time it serves them.
-- **Verified by:** `while_recovering_the_readings_stay_and_commands_wait` in `crates/lab-gateway/tests/device_actor.rs`.
+- **Verified by:** `while_recovering_the_readings_stay_and_commands_wait` in `crates/lab-gateway/tests/device_actor.rs`; `a_dropped_connection_is_ridden_out`, `a_lost_reply_is_ridden_out` in `crates/lab-gateway/tests/ika_rct_digital.rs`.
 
 <a id="device_actor.read_retried"></a>
 ## device_actor.read_retried: a read cut off by a short fault is asked again, once

@@ -9,9 +9,11 @@
 use std::time::Duration;
 
 use lab_capabilities::conformance::{self, Harness};
-use lab_capabilities::{CapabilityError, CapabilityState, HeatingState, StirringState};
+use lab_capabilities::{
+    CapabilityError, CapabilityState, HeatingState, StirringState, WATCHDOG_MARGIN,
+};
 use lab_clock::Clock;
-use lab_gateway::cell::actor::{DeviceTask, RECOVERY_WINDOW, WATCHDOG_TIMEOUT};
+use lab_gateway::cell::actor::DeviceTask;
 use lab_gateway::cell::{Availability, DeviceHandle, DeviceState, HeatingHandle};
 #[cfg(feature = "sim")]
 use lab_gateway::clock::anchored_to;
@@ -237,13 +239,13 @@ async fn rides_out(fault: FaultKind) {
     assert_eq!(run.connections(), 2, "the fault was not met");
 }
 
-/// Verifies: device_actor.short_fault
+/// Verifies: device_actor.recovering
 #[tokio::test]
 async fn a_dropped_connection_is_ridden_out() {
     rides_out(FaultKind::Drop).await;
 }
 
-/// Verifies: device_actor.short_fault
+/// Verifies: device_actor.recovering
 #[tokio::test]
 async fn a_lost_reply_is_ridden_out() {
     rides_out(FaultKind::NoReply).await;
@@ -266,7 +268,7 @@ async fn survives(fault: FaultKind) {
     let state = run.until(Availability::Unavailable).await;
     let waited = run.clock.now() - recovering;
     assert!(
-        waited <= RECOVERY_WINDOW + SCHEDULING,
+        waited <= Duration::from_secs(5) + SCHEDULING,
         "unavailable only after {waited:?}"
     );
     assert_eq!(state.states, []);
@@ -287,13 +289,13 @@ async fn survives(fault: FaultKind) {
     assert_eq!(run.shows("heating"), "on");
 }
 
-/// Verifies: device_actor.refusal, device_actor.reconnect
+/// Verifies: device_actor.refusal, device_actor.reconnect, device_actor.outage
 #[tokio::test]
 async fn an_offline_device_becomes_unavailable_and_comes_back() {
     survives(FaultKind::Offline).await;
 }
 
-/// Verifies: device_actor.refusal, device_actor.reconnect
+/// Verifies: device_actor.refusal, device_actor.reconnect, device_actor.outage
 #[tokio::test]
 async fn a_silent_device_becomes_unavailable_and_comes_back() {
     survives(FaultKind::NoReply).await;
@@ -323,7 +325,7 @@ async fn without_its_actor_a_heating_device_goes_to_its_safe_state() {
         .await
         .expect("the target is set");
     run.task = None;
-    let deadline = run.clock.now() + WATCHDOG_TIMEOUT + SCHEDULING;
+    let deadline = run.clock.now() + Duration::from_secs(30) + WATCHDOG_MARGIN + SCHEDULING;
     while run.shows("er02") == "off" {
         assert!(run.clock.now() < deadline, "the watchdog did not trip");
         run.clock.sleep(Duration::from_millis(200)).await;
