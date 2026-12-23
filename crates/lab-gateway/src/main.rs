@@ -38,7 +38,7 @@ async fn run() -> Result<Infallible, String> {
     // Dropping a task stops its device's actor, so they are kept for the process's life.
     let mut tasks = Vec::new();
     for device in cell.devices {
-        let (handle, task) = device.spawn(clock);
+        let (handle, task) = device.spawn(clock)?;
         eprintln!("lab-gateway: device {} ({})", handle.id(), handle.kind());
         reports.spawn(report_availability(handle));
         tasks.push(task);

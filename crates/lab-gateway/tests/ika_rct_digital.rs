@@ -57,7 +57,11 @@ impl Run {
             "id = \"test\"\n[[device]]\nid = \"{ID}\"\nkind = \"ika_rct_digital\"\naddr = \"{addr}\"\nsensor = \"medium\""
         );
         let mut cell = Cell::from_toml(&cell).expect("the cell is valid");
-        let (device, task) = cell.devices.remove(0).spawn(clock);
+        let (device, task) = cell
+            .devices
+            .remove(0)
+            .spawn(clock)
+            .expect("the demo cell's settings are valid");
         let run = Self {
             clock,
             sim,

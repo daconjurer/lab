@@ -40,6 +40,9 @@ impl Cell {
             if !ids.insert(&device.id) {
                 return Err(format!("two devices have the ID {}", device.id));
             }
+            device
+                .settings()
+                .map_err(|e| format!("device {}: {e}", device.id))?;
         }
         Ok(cell)
     }
@@ -111,6 +114,8 @@ mod tests {
         use super::*;
         use crate::devices::DeviceKind;
         use lab_drivers::ika::rct_digital::TemperatureSensor;
+        use lab_quantities::Time;
+        use std::time::Duration;
 
         /// The error for a cell with these `[[device]]` lines.
         fn refused(device: &str) -> String {
@@ -154,6 +159,59 @@ mod tests {
             }
             let error = refused(&format!("{valid}\n[[device]]\n{valid}"));
             assert_eq!(error, "two devices have the ID rct-1");
+        }
+
+        #[test]
+        fn a_device_s_settings_default_and_are_checked_against_its_driver_s_limits() {
+            let device =
+                "id = \"rct-1\"\nkind = \"ika_rct_digital\"\naddr = \"h:1\"\nsensor = \"plate\"";
+            let settings = |tables: &str| {
+                let mut cell =
+                    Cell::from_toml(&format!("id = \"demo\"\n[[device]]\n{device}\n{tables}"))?;
+                cell.devices.remove(0).settings()
+            };
+            let seconds = |s: f64| Time::from_seconds(s).expect("a time");
+
+            let (watchdog, state) = settings("").expect("the defaults are valid");
+            assert_eq!(watchdog.timeout(), seconds(30.0));
+            assert_eq!(watchdog.refresh(), Duration::from_secs(5));
+            assert_eq!(state.poll(), Duration::from_secs(1));
+            assert_eq!(state.recovery(), Duration::from_secs(5));
+
+            let (watchdog, state) = settings(
+                "[device.watchdog]\ntimeout = 60\nrefresh = 2.5\n[device.state]\npoll = 0.5\nrecovery = 10",
+            )
+            .expect("the settings are valid");
+            assert_eq!(watchdog.timeout(), seconds(60.0));
+            assert_eq!(watchdog.refresh(), Duration::from_millis(2500));
+            assert_eq!(state.poll(), Duration::from_millis(500));
+            assert_eq!(state.recovery(), Duration::from_secs(10));
+
+            for (tables, named) in [
+                // The RCT digital's watchdog takes 20 s to 1500 s.
+                (
+                    "[device.watchdog]\ntimeout = 10",
+                    "device rct-1: the watchdog's timeout",
+                ),
+                (
+                    "[device.watchdog]\ntimeout = 2000",
+                    "device rct-1: the watchdog's timeout",
+                ),
+                ("[device.watchdog]\nrefresh = 30", "not shorter than its"),
+                (
+                    "[device.watchdog]\nrefresh = -1",
+                    "device rct-1: watchdog.refresh",
+                ),
+                ("[device.state]\npoll = 0", "device rct-1: state.poll"),
+                (
+                    "[device.state]\nrecovery = -5",
+                    "device rct-1: state.recovery",
+                ),
+                ("[device.state]\nperiod = 1", "unknown field `period`"),
+            ] {
+                let error = settings(tables).expect_err("the settings are refused");
+                assert!(error.contains(named), "{tables:?} gave: {error}");
+            }
         }
     }
 }

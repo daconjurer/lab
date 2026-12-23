@@ -9,3 +9,11 @@ kind = "ika_rct_digital"
 addr = "127.0.0.1:5001"
 # The sensor the hotplate regulates on: "medium" for an external one, "plate" for its own.
 sensor = "medium"
+# Optional, in seconds, with these defaults; the watchdog's timeout must be within the device's own limits, and its
+# refresh shorter than the timeout.
+# [device.watchdog]
+# timeout = 30
+# refresh = 5
+# [device.state]
+# poll = 1
+# recovery = 5

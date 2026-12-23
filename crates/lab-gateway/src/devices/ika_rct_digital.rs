@@ -2,13 +2,9 @@
 
 use std::time::Duration;
 
-use lab_capabilities::{
-    CapabilityError, CommsWatchdog, CommsWatchdogLimits, HeatingState, Limited, Stateful,
-    StirringState,
-};
+use lab_capabilities::{CapabilityError, HeatingState, Limited, Stateful, StirringState};
 use lab_clock::Clock;
 use lab_drivers::ika::rct_digital::{RctDigitalDeviceClient, RctDigitalDriver, TemperatureSensor};
-use lab_quantities::Time;
 use serde::Deserialize;
 
 use crate::cell::actor::Driver;
@@ -58,13 +54,6 @@ impl Driver for RctDigitalDriver {
             RctDigitalDeviceClient::connect(config.addr.as_str(), IO_TIMEOUT, clock).await?;
         client.set_mode_a().await?;
         Ok(Self::new(client, config.sensor))
-    }
-
-    /// Checks the timeout against the watchdog's limits, as [`Offered`](lab_capabilities::Offered) would: the actor
-    /// arms the watchdog on the driver itself, which offers it to no one.
-    async fn arm_watchdog(&mut self, timeout: Duration) -> Result<(), CapabilityError> {
-        let limits: CommsWatchdogLimits = Self::limits();
-        self.arm(limits.timeout.check(Time::from(timeout))?).await
     }
 
     async fn read(&mut self) -> Result<Vec<CapabilityState>, CapabilityError> {
