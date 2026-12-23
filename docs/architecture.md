@@ -112,6 +112,8 @@ The gateway is meant to be the only way to the devices in a cell, letting one cl
 - **SiLA 2 comes later, beside the cell API.** Each device gets its own SiLA 2 server, as the standard intends, and they all share the same lease.
 - **Some instruments bring their own SiLA 2 server.** The gateway drives those like any other device.
 
+The [device actor page](architecture/device-actor.md) shows how the core runs each device, and how the rest of the gateway reads it.
+
 ## When something fails
 
 Cables come loose, programs crash and two people reach for the same device, so the design starts from what should happen next.

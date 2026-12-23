@@ -1,0 +1,72 @@
+# Device actor
+
+How the gateway's [cell core](../architecture.md#inside-a-cell) runs each device.
+
+Every device in a cell gets an actor: one task that owns the device's driver and its connection.
+Nothing else talks to the device, so its commands never interleave.
+The rest of the gateway sees the device only through its handle.
+
+## How an actor comes to exist
+
+`actor::spawn` starts the actor and returns two things: the handle, to read the device, and the task, which keeps the actor running.
+The device is published as unavailable until the actor has connected, set it up, armed its watchdog and read it back.
+From then on the actor polls the device every second and re-arms its watchdog every 5 s.
+When any call fails, it publishes the device as unavailable again and reconnects, with a growing wait between attempts.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Caller of spawn
+    participant S as actor::spawn
+    participant W as State channel
+    participant A as Device actor
+    participant D as Device
+
+    C->>S: spawn(id, config, clock)
+    S->>W: open it, with the device unavailable
+    S->>A: start it, on its own task
+    S-->>C: DeviceHandle and DeviceTask
+    A->>D: connect and set up
+    A->>D: arm the watchdog
+    A->>D: read the state
+    A->>W: publish: connected, with readings
+    loop until a call fails
+        A->>D: read the state, every 1 s
+        A->>W: publish it
+        A->>D: arm the watchdog, every 5 s
+    end
+    A->>W: publish: unavailable, no readings
+    Note over A,D: reconnect, from step 5
+```
+
+## How a client reads a device
+
+The handle answers from what it holds and from the state channel, so reading never sends anything to the device.
+What the device is and what it can do are fixed when the actor starts, so they are known even while it is unavailable.
+A client that needs every change, not just the latest state, takes its own receiver on the channel.
+
+Dropping the task stops the actor and leaves the device to its own watchdog.
+The handles keep the last state that was published.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant H as DeviceHandle
+    participant W as State channel
+    participant A as Device actor
+
+    C->>H: id, kind, capabilities
+    H-->>C: from the handle
+    A->>W: publish the state
+    C->>H: state
+    H->>W: borrow the latest
+    H-->>C: DeviceState
+    C->>H: states
+    H-->>C: a receiver of its own
+    W-->>C: each new state, as it is published
+    C->>A: drop the DeviceTask
+    Note over A: stops, the device is left to its watchdog
+    C->>H: state
+    H-->>C: the last state published
+```
