@@ -72,3 +72,23 @@ sequenceDiagram
     C->>H: state
     H-->>C: the last state published
 ```
+
+## How the actor handles a device's link
+
+The actor moves the device between two links, and the handle's callers see each one in the state and in how their requests are treated.
+Each transition below names the actor's method that makes it, and the table says what goes on within each link.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Unavailable: spawn
+    Unavailable --> Connected: reconnect
+    Connected --> Unavailable: serve, a call fails
+```
+
+| Link | The actor | The state | A request |
+|---|---|---|---|
+| Unavailable | In `reconnect`: tries `connect` after each `backoff`, and publishes the device as unavailable again after each failed attempt | No readings | Refused at once with `Unavailable` |
+| Connected | In `serve`: polls at its poll period, arms the watchdog every refresh, and carries out requests one at a time | The readings of the last poll, with their time | Carried out, after the request, poll or arming under way |
+
+`connect` sets the device up, arms its watchdog and reads it back, and only then does `reconnect` publish it as connected.
+When any call to the driver fails, `serve` returns and `run` publishes the device as unavailable; a command that was under way fails with `Unavailable`, and is never sent again.
