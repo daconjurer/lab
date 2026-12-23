@@ -202,6 +202,73 @@ pub struct CommsWatchdogLimits {
     pub timeout: Limits<Time>,
 }
 
+/// How a host keeps a [`CommsWatchdog`] armed: the timeout it arms it with, and how often it arms it again.
+///
+/// Made only for a device's limits, so a timeout the device would refuse is refused when the settings are made,
+/// before anything is sent.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WatchdogSettings {
+    timeout: Time,
+    refresh: std::time::Duration,
+}
+
+impl WatchdogSettings {
+    /// Settings for a watchdog with `limits`: `timeout` must be within them, and `refresh` shorter than it, or the
+    /// watchdog would trip between two armings.
+    pub fn new(
+        timeout: Time,
+        refresh: std::time::Duration,
+        limits: CommsWatchdogLimits,
+    ) -> Result<Self, WatchdogSettingsError> {
+        let timeout = limits
+            .timeout
+            .check(timeout)
+            .map_err(WatchdogSettingsError::Timeout)?;
+        if refresh.is_zero() || Time::from(refresh) >= timeout {
+            return Err(WatchdogSettingsError::Refresh { refresh, timeout });
+        }
+        Ok(Self { timeout, refresh })
+    }
+
+    /// The timeout the host arms the watchdog with.
+    pub fn timeout(&self) -> Time {
+        self.timeout
+    }
+
+    /// How long the host waits between two armings.
+    pub fn refresh(&self) -> std::time::Duration {
+        self.refresh
+    }
+}
+
+/// Why [`WatchdogSettings`] were refused.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WatchdogSettingsError {
+    /// The timeout is outside the device's limits, or off their step.
+    Timeout(LimitError<Time>),
+    /// The refresh is zero, or not shorter than the timeout.
+    Refresh {
+        /// The refresh asked for.
+        refresh: std::time::Duration,
+        /// The timeout it must be shorter than.
+        timeout: Time,
+    },
+}
+
+impl fmt::Display for WatchdogSettingsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Timeout(e) => write!(f, "the watchdog's timeout: {e}"),
+            Self::Refresh { refresh, timeout } => write!(
+                f,
+                "the watchdog is armed every {refresh:?}, which is not shorter than its {timeout} timeout"
+            ),
+        }
+    }
+}
+
+impl Error for WatchdogSettingsError {}
+
 /// Reports a state `S`, everything it can tell about one side of itself, in one call.
 ///
 /// A device implements it once per state it has, as a hotplate stirrer for [`HeatingState`] and for [`StirringState`],
@@ -335,4 +402,57 @@ pub trait Stirring {
 
     /// The stirrer's speed, measured now.
     fn speed(&mut self) -> impl Future<Output = Result<RotationalSpeed, CapabilityError>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn seconds(value: f64) -> Time {
+        Time::from_seconds(value).expect("a time")
+    }
+
+    fn limits() -> CommsWatchdogLimits {
+        CommsWatchdogLimits {
+            timeout: Limits {
+                min: seconds(20.0),
+                max: seconds(1500.0),
+                step: None,
+            },
+        }
+    }
+
+    #[test]
+    fn watchdog_settings_keep_the_timeout_within_the_limits_and_the_refresh_below_it() {
+        let settings = WatchdogSettings::new(seconds(30.0), Duration::from_secs(5), limits())
+            .expect("30 s is within 20 s to 1500 s, and 5 s is shorter");
+        assert_eq!(settings.timeout(), seconds(30.0));
+        assert_eq!(settings.refresh(), Duration::from_secs(5));
+
+        let error = WatchdogSettings::new(seconds(10.0), Duration::from_secs(5), limits())
+            .expect_err("10 s is below 20 s");
+        assert!(
+            matches!(error, WatchdogSettingsError::Timeout(_)),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            "the watchdog's timeout: 10 s is outside 20 s to 1500 s"
+        );
+
+        for refresh in [
+            Duration::ZERO,
+            Duration::from_secs(30),
+            Duration::from_secs(40),
+        ] {
+            let error = WatchdogSettings::new(seconds(30.0), refresh, limits())
+                .expect_err("a refresh must be shorter than the timeout, and not zero");
+            assert!(
+                matches!(error, WatchdogSettingsError::Refresh { .. }),
+                "{refresh:?} gave {error:?}"
+            );
+        }
+    }
 }
