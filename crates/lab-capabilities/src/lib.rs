@@ -125,6 +125,10 @@ impl fmt::Display for AnyOffStep {
 /// Reaches the device's own safe state when the host stops talking to it, so a crashed host or a cut link cannot leave
 /// it running; what that state is (for a hotplate stirrer, heating and stirring off) is the device's.
 ///
+/// Once armed, if the host sends nothing for longer than the timeout, the device is in its safe state no later than
+/// [`WATCHDOG_MARGIN`] after the timeout ends; while the host re-arms it within the timeout, it does not trip.
+/// The `watchdog` conformance suite checks both.
+///
 /// The host arms it on every connect and re-arms it well within the timeout; it is not exposed to clients.
 /// A device without one keeps doing what it was last told when the host goes silent, and does not implement this.
 pub trait CommsWatchdog {
@@ -133,6 +137,10 @@ pub trait CommsWatchdog {
     /// device takes may be rounded down, since a shorter timeout is only ever safer.
     fn arm(&mut self, timeout: Time) -> impl Future<Output = Result<(), CapabilityError>> + Send;
 }
+
+/// How late a [`CommsWatchdog`] may reach its safe state after its timeout ends: a device counts its timeout in whole
+/// seconds.
+pub const WATCHDOG_MARGIN: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Declares the absolute limits `L` of one of a device type's capabilities, as [`HeatingLimits`] for its [`Heating`]:
 /// fixed by the type, so known without a device, and so without a connection.

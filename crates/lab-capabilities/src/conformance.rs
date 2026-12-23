@@ -20,7 +20,7 @@ use lab_quantities::{RotationalSpeed, Temperature, Time};
 
 use crate::{
     CapabilityError, CommsWatchdog, CommsWatchdogLimits, Heating, HeatingLimits, HeatingState,
-    Offered, Stateful, Stirring, StirringLimits, StirringState,
+    Offered, Stateful, Stirring, StirringLimits, StirringState, WATCHDOG_MARGIN,
 };
 
 /// What a suite needs that the traits do not offer; the test provides it for the device under test.
@@ -244,7 +244,7 @@ pub async fn stirring_state<D: Stirring + Stateful<StirringState>>(
 }
 
 /// Checks a [`CommsWatchdog`] implementation: timeouts outside its limits are refused, re-arming in time keeps it
-/// from tripping, and silence past the timeout trips it.
+/// from tripping, and silence past the timeout trips it within [`WATCHDOG_MARGIN`].
 pub async fn watchdog<D: CommsWatchdog>(
     device: &mut Offered<CommsWatchdogLimits, D>,
     harness: &mut impl Harness,
@@ -279,11 +279,12 @@ pub async fn watchdog<D: CommsWatchdog>(
         "re-armed every {in_time:?}, yet the {timeout:?} watchdog tripped"
     );
 
-    harness.stay_silent(timeout / 2).await;
+    let late = timeout - in_time + WATCHDOG_MARGIN;
+    harness.stay_silent(late).await;
     assert!(
         harness.watchdog_tripped().await,
-        "silent for {:?} past a {timeout:?} watchdog, yet it did not trip",
-        in_time + timeout / 2
+        "silent for {:?} on a {timeout:?} watchdog, yet it did not trip",
+        in_time + late
     );
 }
 
