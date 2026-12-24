@@ -64,12 +64,12 @@ impl DeviceHandle {
         &self.capabilities
     }
 
-    /// The latest state published; once its publisher is gone, the last one.
+    /// The latest state published; once the actor is stopped, unavailable.
     pub fn state(&self) -> DeviceState {
         self.state.borrow().clone()
     }
 
-    /// The states as they are published, for whoever needs to see each change.
+    /// A receiver that wakes when a new state is published; one that falls behind skips to the latest.
     pub fn states(&self) -> watch::Receiver<DeviceState> {
         self.state.clone()
     }

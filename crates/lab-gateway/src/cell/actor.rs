@@ -89,7 +89,9 @@ pub trait Driver: Sized + Send + 'static {
     fn handle(&mut self, request: Request) -> impl Future<Output = Handled> + Send;
 }
 
-/// A running device actor; dropping it stops the actor, and leaves the device to its watchdog.
+// Implements: device_actor.stopped
+/// A running device actor; dropping it stops the actor, publishes the device as unavailable, and leaves the device to
+/// its watchdog.
 #[derive(Debug)]
 pub struct DeviceTask(#[expect(dead_code, reason = "held to stop the actor on drop")] JoinSet<()>);
 
@@ -147,10 +149,10 @@ async fn supervise<D: Driver + CommsWatchdog>(
             };
             actor.run().await;
         });
-        // The actor runs for ever, so it ended in a panic, which the panic hook has reported.
+        // The actor runs for ever, so it ended in a panic, which the panic hook has reported; dropping its publisher
+        // published the device as unavailable.
         actor.join_next().await;
         eprintln!("lab-gateway: the actor of device {id} panicked; restarting it");
-        publisher.unavailable();
         // Not at once, so an actor that panics every time does not spin.
         attempt = 1;
     }
@@ -172,6 +174,9 @@ fn backoff(attempt: u32) -> Duration {
 
 /// The actor's end of the state channel: one method per availability the device is published with, each stamped with the time.
 /// The supervisor and each actor it starts publish through clones of it.
+///
+/// Dropping a clone publishes the device as unavailable, so whichever goes last, whether the actor stopped or panicked,
+/// leaves no handle reading a device that nothing runs as available.
 #[derive(Clone)]
 struct StatePublisher {
     sender: watch::Sender<DeviceState>,
@@ -218,6 +223,13 @@ impl StatePublisher {
     }
 }
 
+impl Drop for StatePublisher {
+    // Implements: device_actor.stopped_unavailable, device_actor.panic
+    fn drop(&mut self) {
+        self.unavailable();
+    }
+}
+
 /// What the actor does next while the device is available.
 enum Event {
     RefreshWatchdog,
@@ -253,7 +265,7 @@ impl<D: Driver + CommsWatchdog> DeviceActor<'_, D> {
 
     /// Connects, however many attempts it takes, and publishes the first readings.
     /// Meanwhile requests wait until `recover_until`, and are refused from then on.
-    // Implements: device_actor.reconnect, device_actor.backoff, device_actor.recovering, device_actor.refusal
+    // Implements: device_actor.reconnect, device_actor.backoff, device_actor.recovering, device_actor.refusal, device_actor.refused
     async fn reconnect(
         &mut self,
         mut recover_until: Option<ClockTime>,
@@ -305,7 +317,7 @@ impl<D: Driver + CommsWatchdog> DeviceActor<'_, D> {
     }
 
     /// Serves requests, polls and keeps the watchdog armed until the device is lost; returns the read it was lost on.
-    // Implements: device_actor.whole_requests, device_actor.withdrawn_request, device_actor.watchdog, device_actor.poll, device_actor.garbled_replies, device_actor.garbled_echo, device_actor.read_retried
+    // Implements: device_actor.served, device_actor.lost, device_actor.whole_requests, device_actor.withdrawn_request, device_actor.watchdog, device_actor.poll, device_actor.garbled_replies, device_actor.garbled_echo, device_actor.read_retried
     async fn serve(&mut self, mut driver: D, unanswered: Option<Request>) -> Option<Request> {
         if let Some(request) = unanswered
             && let Handled::Lost(request) = driver.handle(request).await

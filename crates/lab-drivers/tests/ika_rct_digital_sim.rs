@@ -16,11 +16,11 @@ use std::time::Duration;
 
 use common::Run;
 use common::ika_rct_digital::start;
-use lab_capabilities::{CapabilityError, Heating, Stirring};
+use lab_capabilities::{CapabilityError, CommsWatchdog, Heating, Stirring};
 use lab_drivers::ika::rct_digital::{
     RctDigitalDeviceClient, RctDigitalDriver, RctDigitalError, TemperatureSensor,
 };
-use lab_quantities::{RotationalSpeed, Temperature};
+use lab_quantities::{RotationalSpeed, Temperature, Time};
 use lab_transport::TransportError;
 use labsim::ika::rct_digital::NAME;
 use labsim::{FaultKind, Span};
@@ -430,4 +430,65 @@ fn starts_or_stops_nothing(actions: &[String]) {
             .any(|action| action.starts_with("START_") || action.starts_with("STOP_")),
         "{actions:?}"
     );
+}
+
+/// Verifies: ika_rct_digital.calls_end
+#[tokio::test]
+async fn every_call_on_a_silent_device_ends_within_the_timeout() {
+    let run = start().await;
+    run.fault(FaultKind::NoReply, Span::For(Duration::from_secs(3600)));
+    let calls = [
+        "temperature",
+        "target_temperature",
+        "set_target_temperature",
+        "stop_heating",
+        "speed",
+        "target_speed",
+        "set_target_speed",
+        "stop_stirring",
+        "arm",
+    ];
+    for call in calls {
+        // A connection of its own, so each call meets the silence rather than a connection an earlier one closed.
+        let client = loop {
+            if let Ok(client) = run.try_connect().await {
+                break client;
+            }
+            run.clock.sleep(Duration::from_millis(200)).await;
+        };
+        let mut device = RctDigitalDriver::new(client, TemperatureSensor::Medium);
+        let before = run.clock.now();
+        let result = match call {
+            "temperature" => device.temperature().await.map(drop),
+            "target_temperature" => device.target_temperature().await.map(drop),
+            "set_target_temperature" => {
+                let target = Temperature::from_whole_celsius(80);
+                device.set_target_temperature(target).await
+            }
+            "stop_heating" => device.stop_heating().await,
+            "speed" => device.speed().await.map(drop),
+            "target_speed" => device.target_speed().await.map(drop),
+            "set_target_speed" => {
+                let target = RotationalSpeed::from_whole_rpm(500);
+                device.set_target_speed(target).await
+            }
+            "stop_stirring" => device.stop_stirring().await,
+            _ => {
+                let timeout = Time::from_seconds(30.0).expect("a time");
+                device.arm(timeout).await
+            }
+        };
+        within_timeout(&run, run.clock.now() - before);
+        if call.starts_with("stop_") {
+            assert!(
+                result.is_ok(),
+                "{call} waits on no reply, yet gave {result:?}"
+            );
+        } else {
+            assert!(
+                matches!(result, Err(CapabilityError::Unavailable(_))),
+                "{call} gave {result:?}"
+            );
+        }
+    }
 }

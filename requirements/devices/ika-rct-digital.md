@@ -56,6 +56,17 @@ Tests:
 - **Refines:** [`line_transport.fails_in_time`](../transports/line.md#line_transport.fails_in_time), [`line_transport.refuses_after_close`](../transports/line.md#line_transport.refuses_after_close), [`line_transport.junk_reply`](../transports/line.md#line_transport.junk_reply).
 - **Verified by:** `unreadable_replies_are_malformed_and_transport_errors_surface` in `crates/lab-drivers/tests/ika_rct_digital.rs`; `a_dropped_connection_fails_the_call_and_a_new_one_works`, `no_reply_times_out_and_a_new_connection_works`, `a_reply_after_the_timeout_times_out_and_a_new_connection_works`, `a_junk_reply_is_malformed_and_the_connection_carries_on`, `an_offline_device_refuses_connections_until_it_is_back`, `arming_the_watchdog_fails_on_no_reply_and_on_a_junk_reply` in `crates/lab-drivers/tests/ika_rct_digital_sim.rs`.
 
+<a id="ika_rct_digital.calls_end"></a>
+## ika_rct_digital.calls_end: every call ends within the timeout when the device goes silent
+
+- **Shape:** Operation contract.
+- **EARS pattern:** Unwanted behaviour.
+- **Requirement:** If the device stops answering, then every call through the capabilities ends within the transport's timeout: its first request without a reply fails with `Timeout` and closes the connection, and every later one fails at once.
+  A call that waits on a reply fails with `CapabilityError::Unavailable`, and a stop, which waits on none, returns once it is sent ([`ika_rct_digital.unconfirmed_write`](#ika_rct_digital.unconfirmed_write)).
+  It is the bound the gateway's `Driver` contract asks of a driver.
+- **Refines:** [`line_transport.fails_in_time`](../transports/line.md#line_transport.fails_in_time), [`line_transport.closes_on_failure`](../transports/line.md#line_transport.closes_on_failure), [`line_transport.refuses_after_close`](../transports/line.md#line_transport.refuses_after_close).
+- **Verified by:** `every_call_on_a_silent_device_ends_within_the_timeout` in `crates/lab-drivers/tests/ika_rct_digital_sim.rs`.
+
 <a id="ika_rct_digital.new_connection"></a>
 ## ika_rct_digital.new_connection: after a fault, a new client works
 

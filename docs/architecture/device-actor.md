@@ -45,10 +45,11 @@ sequenceDiagram
 
 The handle answers from what it holds and from the state channel, so reading never sends anything to the device.
 What the device is and what it can do are fixed when the actor starts, so they are known even while it is unavailable.
-A client that needs every change, not just the latest state, takes its own receiver on the channel.
+A client that follows the device rather than asking for its state takes its own receiver on the channel, which wakes it when a new state is published.
+The channel holds only the latest state, so a client that falls behind skips to it and never sees the states in between.
 
 Dropping the task stops the actor and leaves the device to its own watchdog.
-The handles keep the last state that was published.
+The device is published as unavailable for good, so no handle reads a device that nothing runs as available.
 
 ```mermaid
 sequenceDiagram
@@ -68,9 +69,10 @@ sequenceDiagram
     H-->>C: a receiver of its own
     W-->>C: each new state, as it is published
     C->>A: drop the DeviceTask
+    A->>W: publish: unavailable, no readings
     Note over A: stops, the device is left to its watchdog
     C->>H: state
-    H-->>C: the last state published
+    H-->>C: unavailable
 ```
 
 ## How the actor sets a device's availability
@@ -87,7 +89,10 @@ stateDiagram-v2
     Recovering --> Available: reconnect, within the window
     Recovering --> Unavailable: reconnect, after the window
     Available --> Unavailable: supervise, a panic
+    Unavailable --> [*]: the task is dropped
 ```
+
+Dropping the task, whatever the availability, publishes the device as unavailable and ends the actor: no reconnecting follows.
 
 | Availability | The actor | The state | A request |
 |---|---|---|---|
