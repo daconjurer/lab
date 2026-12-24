@@ -5,16 +5,36 @@ edition.workspace = true
 rust-version.workspace = true
 publish = false
 
-# One feature per server the gateway runs. With none, the gateway's core and the code every server shares build without
-# any protocol, which CI checks.
+# One feature per server the gateway runs and one per driver, named as in `lab-drivers`. With none, the gateway's core and
+# the code every server shares build without any protocol or driver, which CI checks.
+# `sim` runs the gateway on a simulator's clock (`GATEWAY_CLOCK`); a production build leaves it out, and with it labsim.
 [features]
+default = ["ika-rct-digital", "sim"]
+ika-rct-digital = ["lab-drivers/ika-rct-digital"]
+sim = ["dep:labsim"]
 
 [dependencies]
 lab-capabilities = { path = "../lab-capabilities" }
-tokio = { version = "1", features = ["sync"] }
+lab-clock = { path = "../lab-clock" }
+lab-drivers = { path = "../lab-drivers", default-features = false }
+lab-quantities = { path = "../lab-quantities" }
+labsim = { path = "../labsim", optional = true }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync"] }
+toml = "1"
 
 [dev-dependencies]
-lab-quantities = { path = "../lab-quantities" }
+lab-capabilities = { path = "../lab-capabilities", features = ["conformance"] }
+labsim = { path = "../labsim" }
+tokio = { version = "1", features = ["process", "test-util"] }
+
+[[test]]
+name = "binary"
+required-features = ["ika-rct-digital"]
+
+[[test]]
+name = "ika_rct_digital"
+required-features = ["ika-rct-digital"]
 
 [lints]
 workspace = true

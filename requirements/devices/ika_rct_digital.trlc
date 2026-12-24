@@ -55,6 +55,16 @@ Requirements.Device_Requirement faults {
   refines   = [line_transport.fails_in_time, line_transport.refuses_after_close, line_transport.junk_reply]
 }
 
+Requirements.Device_Requirement calls_end {
+  title     = "every call ends within the timeout when the device goes silent"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  statement = '''If the device stops answering, then every call through the capabilities ends within the transport's timeout: its first request without a reply fails with `Timeout` and closes the connection, and every later one fails at once.
+    A call that waits on a reply fails with `CapabilityError::Unavailable`, and a stop, which waits on none, returns once it is sent (`ika_rct_digital.unconfirmed_write`).
+    It is the bound the gateway's `Driver` contract asks of a driver.'''
+  refines   = [line_transport.fails_in_time, line_transport.closes_on_failure, line_transport.refuses_after_close]
+}
+
 Requirements.Device_Requirement new_connection {
   title     = "after a fault, a new client works"
   shape     = Requirements.Shape.Liveness

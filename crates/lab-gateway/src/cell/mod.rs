@@ -2,7 +2,9 @@
 //!
 //! Everything outside the core reaches a device through its [`DeviceHandle`].
 
+pub mod actor;
 mod handle;
+pub mod request;
 
 use std::error::Error;
 use std::fmt;
@@ -11,7 +13,7 @@ use std::time::SystemTime;
 
 use lab_capabilities::CapabilityState;
 
-pub use handle::DeviceHandle;
+pub use handle::{DeviceHandle, HeatingHandle, HeatingRequests, StirringHandle, StirringRequests};
 
 /// The cell's name for a device, as `rct-1`: one or more ASCII letters, digits, `-` and `_`, so it can be part of a
 /// telemetry topic or an API call as it is.
@@ -60,25 +62,36 @@ impl fmt::Display for InvalidDeviceId {
 
 impl Error for InvalidDeviceId {}
 
-/// Whether a device is answering, which an open connection alone does not show.
+/// Whether clients can use a device through its actor: a policy over whether it answers, which an open connection
+/// alone does not show, and not the connection itself, which the transport calls its link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Link {
+pub enum Availability {
     /// The device answers.
-    Connected,
+    Available,
     /// The device stopped answering a moment ago, and the gateway is trying to get it back before failing requests.
     Recovering,
     /// The device is gone; the gateway keeps trying to reconnect, and requests fail at once.
     Unavailable,
 }
 
-/// The latest the gateway knows of a device: a copy, at most one poll old while connected; the device holds the truth.
+impl fmt::Display for Availability {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Available => "available",
+            Self::Recovering => "recovering",
+            Self::Unavailable => "unavailable",
+        })
+    }
+}
+
+/// The latest the gateway knows of a device: a copy, at most one poll old while available; the device holds the truth.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceState {
     /// When the readings were taken, on the cell's clock; without readings, when this state was published.
-    /// It stands still while [recovering](Link::Recovering), so it tells how old the readings are.
+    /// It stands still while [recovering](Availability::Recovering), so it tells how old the readings are.
     pub at: SystemTime,
-    /// Whether the device is answering.
-    pub link: Link,
+    /// Whether clients can use the device.
+    pub availability: Availability,
     /// One state for each of the device's capabilities while it has current readings, and none otherwise.
     pub states: Vec<CapabilityState>,
 }

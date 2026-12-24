@@ -1,13 +1,18 @@
-//! [`DeviceHandle`], the one way to a device from outside the core.
+//! [`DeviceHandle`], the one way to a device from outside the core, and its capabilities, [`Offered`] over its actor.
 
-use lab_capabilities::Capability;
-use tokio::sync::watch;
+use lab_capabilities::{
+    Capability, CapabilityError, Heating, HeatingLimits, Offered, Stirring, StirringLimits,
+};
+use lab_quantities::{RotationalSpeed, Temperature};
+use tokio::sync::{mpsc, oneshot, watch};
 
+use super::request::{HeatingRequest, Request, Responder, StirringRequest, unavailable};
 use super::{DeviceId, DeviceState};
 
 /// A device of the cell, whatever its driver: what it is, what it can do, and its latest state.
 ///
 /// Reading any of it is immediate and sends nothing to the device.
+/// [`heating`](Self::heating) and [`stirring`](Self::stirring) command it and read it directly, through its actor.
 /// Clones are handles to the same device.
 #[derive(Debug, Clone)]
 pub struct DeviceHandle {
@@ -15,22 +20,33 @@ pub struct DeviceHandle {
     kind: &'static str,
     capabilities: Vec<Capability>,
     state: watch::Receiver<DeviceState>,
+    requests: mpsc::Sender<Request>,
 }
 
 impl DeviceHandle {
     /// A handle to the device whose state is published on `state`; `kind` names its driver, as `ika_rct_digital`.
+    ///
+    /// It has no actor behind it, so commands and direct reads fail as [`Unavailable`](CapabilityError::Unavailable);
+    /// [`spawn`](super::actor::spawn) returns one that has.
     pub fn new(
         id: DeviceId,
         kind: &'static str,
         capabilities: Vec<Capability>,
         state: watch::Receiver<DeviceState>,
     ) -> Self {
+        let (requests, _) = mpsc::channel(1);
         Self {
             id,
             kind,
             capabilities,
             state,
+            requests,
         }
+    }
+
+    /// This handle, sending its requests on `requests`.
+    pub(super) fn with_requests(self, requests: mpsc::Sender<Request>) -> Self {
+        Self { requests, ..self }
     }
 
     /// The cell's name for the device.
@@ -48,9 +64,142 @@ impl DeviceHandle {
         &self.capabilities
     }
 
-    /// The latest state published; once its publisher is gone, the last one.
+    /// The latest state published; once the actor is stopped, unavailable.
     pub fn state(&self) -> DeviceState {
         self.state.borrow().clone()
+    }
+
+    /// A receiver that wakes when a new state is published; one that falls behind skips to the latest.
+    pub fn states(&self) -> watch::Receiver<DeviceState> {
+        self.state.clone()
+    }
+
+    /// The device's heating, if it has it, held to the limits its driver declares.
+    pub fn heating(&self) -> Option<HeatingHandle> {
+        let limits = self.limits()?;
+        Some(Offered::with_limits(
+            limits,
+            HeatingRequests(self.requests.clone()),
+        ))
+    }
+
+    /// The device's stirring, if it has it, held to the limits its driver declares.
+    pub fn stirring(&self) -> Option<StirringHandle> {
+        let limits = self.limits()?;
+        Some(Offered::with_limits(
+            limits,
+            StirringRequests(self.requests.clone()),
+        ))
+    }
+
+    /// The limits of the one capability whose limits are `L`, if the device has it: each capability's limits know
+    /// their own variant of [`Capability`], so no capability names another.
+    fn limits<L: TryFrom<Capability>>(&self) -> Option<L> {
+        self.capabilities
+            .iter()
+            .find_map(|&capability| L::try_from(capability).ok())
+    }
+}
+
+/// A device's heating, as its clients use it: [`HeatingRequests`] held to the device's [`HeatingLimits`], so a target
+/// off them never reaches the actor.
+pub type HeatingHandle = Offered<HeatingLimits, HeatingRequests>;
+
+/// A device's stirring, as its clients use it, as [`HeatingHandle`] is for heating.
+pub type StirringHandle = Offered<StirringLimits, StirringRequests>;
+
+/// A device's [`Heating`], carried out by its actor, one request at a time.
+///
+/// While the device is [recovering](super::Availability::Recovering) a request waits for it; once it is
+/// [unavailable](super::Availability::Unavailable) a request fails at once.
+/// A caller that stops waiting before its request starts withdraws it; once started, it runs whole.
+///
+/// It is a clone of its device's one mailbox sender, the same as the device's other capabilities hold, so requests to
+/// every capability of a device queue in one order.
+/// It is the same type for every device: it only sends requests, and which device carries them out, and whether it can,
+/// is decided behind the mailbox by the device's driver.
+#[derive(Debug, Clone)]
+pub struct HeatingRequests(mpsc::Sender<Request>);
+
+/// A device's [`Stirring`], carried out by its actor as [`HeatingRequests`] describes.
+#[derive(Debug, Clone)]
+pub struct StirringRequests(mpsc::Sender<Request>);
+
+/// Sends the request `request` builds around a new [`Responder`], and returns the response the actor sends through it.
+async fn ask<T>(
+    requests: &mpsc::Sender<Request>,
+    request: impl FnOnce(Responder<T>) -> Request,
+) -> Result<T, CapabilityError> {
+    let (responder, response) = oneshot::channel();
+    requests
+        .send(request(responder))
+        .await
+        .map_err(|_| unavailable())?;
+    // The actor drops a request without a response only if it stopped, or panicked while carrying it out.
+    response.await.unwrap_or_else(|_| {
+        Err(CapabilityError::Unavailable(
+            "the device's actor stopped during the request".into(),
+        ))
+    })
+}
+
+impl Heating for HeatingRequests {
+    async fn set_target_temperature(&mut self, target: Temperature) -> Result<(), CapabilityError> {
+        ask(&self.0, |responder| {
+            Request::Heating(HeatingRequest::SetTarget(target, responder))
+        })
+        .await
+    }
+
+    async fn stop_heating(&mut self) -> Result<(), CapabilityError> {
+        ask(&self.0, |responder| {
+            Request::Heating(HeatingRequest::Stop(responder))
+        })
+        .await
+    }
+
+    async fn target_temperature(&mut self) -> Result<Temperature, CapabilityError> {
+        ask(&self.0, |responder| {
+            Request::Heating(HeatingRequest::Target(responder))
+        })
+        .await
+    }
+
+    async fn temperature(&mut self) -> Result<Temperature, CapabilityError> {
+        ask(&self.0, |responder| {
+            Request::Heating(HeatingRequest::Temperature(responder))
+        })
+        .await
+    }
+}
+
+impl Stirring for StirringRequests {
+    async fn set_target_speed(&mut self, target: RotationalSpeed) -> Result<(), CapabilityError> {
+        ask(&self.0, |responder| {
+            Request::Stirring(StirringRequest::SetTarget(target, responder))
+        })
+        .await
+    }
+
+    async fn stop_stirring(&mut self) -> Result<(), CapabilityError> {
+        ask(&self.0, |responder| {
+            Request::Stirring(StirringRequest::Stop(responder))
+        })
+        .await
+    }
+
+    async fn target_speed(&mut self) -> Result<RotationalSpeed, CapabilityError> {
+        ask(&self.0, |responder| {
+            Request::Stirring(StirringRequest::Target(responder))
+        })
+        .await
+    }
+
+    async fn speed(&mut self) -> Result<RotationalSpeed, CapabilityError> {
+        ask(&self.0, |responder| {
+            Request::Stirring(StirringRequest::Speed(responder))
+        })
+        .await
     }
 }
 
@@ -58,23 +207,25 @@ impl DeviceHandle {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use lab_capabilities::{CapabilityState, HeatingState};
+    use lab_capabilities::{CapabilityState, HeatingLimits, HeatingState};
     use lab_quantities::{Limits, Temperature};
 
     use super::*;
-    use crate::cell::Link;
+    use crate::cell::Availability;
 
     #[test]
     fn a_handle_tells_what_the_device_is_and_its_latest_state() {
         let celsius = Temperature::from_whole_celsius;
-        let capabilities = vec![Capability::Heating(Limits {
-            min: celsius(25),
-            max: celsius(310),
-            step: Some(celsius(1)),
+        let capabilities = vec![Capability::Heating(HeatingLimits {
+            target: Limits {
+                min: celsius(25),
+                max: celsius(310),
+                step: Some(celsius(1)),
+            },
         })];
         let unavailable = DeviceState {
             at: SystemTime::UNIX_EPOCH,
-            link: Link::Unavailable,
+            availability: Availability::Unavailable,
             states: Vec::new(),
         };
         let (publisher, state) = watch::channel(unavailable.clone());
@@ -87,17 +238,17 @@ mod tests {
         assert_eq!(handle.capabilities(), &capabilities);
         assert_eq!(handle.state(), unavailable);
 
-        let connected = DeviceState {
+        let available = DeviceState {
             at: SystemTime::UNIX_EPOCH + Duration::from_secs(1),
-            link: Link::Connected,
+            availability: Availability::Available,
             states: vec![CapabilityState::Heating(HeatingState {
                 target: celsius(80),
                 temperature: celsius(22),
             })],
         };
-        publisher.send_replace(connected.clone());
+        publisher.send_replace(available.clone());
         drop(publisher);
-        assert_eq!(handle.state(), connected);
-        assert_eq!(clone.state(), connected);
+        assert_eq!(handle.state(), available);
+        assert_eq!(clone.state(), available);
     }
 }

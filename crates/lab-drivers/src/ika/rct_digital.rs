@@ -8,8 +8,8 @@
 //!
 //! [`RctDigitalDeviceClient`] has one method per command, taking and returning bare values in the device's units
 //! (°C, rpm, seconds); [`RctDigitalDriver`] implements the lab capabilities on it ([`Heating`], [`Stirring`],
-//! [`CommsWatchdog`]), and is the one place where those values become quantities, with limits derived from the
-//! spec's ranges.
+//! [`CommsWatchdog`]), and is the one place where those values become quantities; it declares each capability's
+//! limits ([`Limited`]) from the spec's ranges, and [`Offered`](lab_capabilities::Offered) holds it to them.
 //!
 //! What the device does for the lab, and the tests that verify it, are recorded in
 //! `requirements/devices/ika-rct-digital.md`.
@@ -19,7 +19,8 @@ use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use lab_capabilities::{
-    CapabilityError, CommsWatchdog, Heating, HeatingState, Stateful, Stirring, StirringState,
+    CapabilityError, CommsWatchdog, CommsWatchdogLimits, Heating, HeatingLimits, HeatingState,
+    Limited, Stateful, Stirring, StirringLimits, StirringState,
 };
 use lab_clock::Clock;
 use lab_device_specs::ika::rct_digital::{
@@ -220,6 +221,8 @@ pub enum TemperatureSensor {
 ///
 /// It neither connects nor reconnects: whoever owns the device builds a new one on every connection, after what the
 /// capabilities do not cover, such as [`RctDigitalDeviceClient::set_mode_a`].
+/// It takes values within the limits it declares ([`Limited`]), and on their step, as
+/// [`Offered`](lab_capabilities::Offered) checks; the spec's ranges stay checked by the client, as a last guard.
 /// Setting a target sends the setpoint, reads it back, and only then sends the start command: NAMUR writes have no
 /// reply, so the read-back is what shows the device took it.
 /// A setpoint the device does not hold fails the call with [`CapabilityError::Device`], and nothing is started; a
@@ -242,47 +245,54 @@ impl RctDigitalDriver {
     }
 }
 
-// The limits are free functions so the unit tests below can check them without a connected device; the driver
-// itself goes through the trait methods, which return them unchanged.
-
-/// The targets [`Heating`] accepts: the spec's `TEMPERATURE_SETPOINT` in whole °C, from standard ambient up, since the
-/// device cannot cool.
-fn temperature_limits() -> Limits<Temperature> {
-    let celsius = Temperature::from_whole_celsius;
-    let lowest = celsius(*TEMPERATURE_SETPOINT.start());
-    Limits {
-        min: if lowest < Temperature::STANDARD_AMBIENT {
-            Temperature::STANDARD_AMBIENT
-        } else {
-            lowest
-        },
-        max: celsius(*TEMPERATURE_SETPOINT.end()),
-        step: Some(celsius(1)),
+impl Limited<HeatingLimits> for RctDigitalDriver {
+    /// The spec's `TEMPERATURE_SETPOINT` in whole °C, from standard ambient up, since the device cannot cool.
+    fn limits() -> HeatingLimits {
+        let celsius = Temperature::from_whole_celsius;
+        let lowest = celsius(*TEMPERATURE_SETPOINT.start());
+        HeatingLimits {
+            target: Limits {
+                min: if lowest < Temperature::STANDARD_AMBIENT {
+                    Temperature::STANDARD_AMBIENT
+                } else {
+                    lowest
+                },
+                max: celsius(*TEMPERATURE_SETPOINT.end()),
+                step: Some(celsius(1)),
+            },
+        }
     }
 }
 
-/// The speeds [`Stirring`] accepts: the spec's `SPEED_SETPOINT`, in whole rpm.
-fn speed_limits() -> Limits<RotationalSpeed> {
-    let rpm = RotationalSpeed::from_whole_rpm;
-    Limits {
-        min: rpm(*SPEED_SETPOINT.start()),
-        max: rpm(*SPEED_SETPOINT.end()),
-        step: Some(rpm(1)),
+impl Limited<StirringLimits> for RctDigitalDriver {
+    /// The spec's `SPEED_SETPOINT`, in whole rpm.
+    fn limits() -> StirringLimits {
+        let rpm = RotationalSpeed::from_whole_rpm;
+        StirringLimits {
+            target: Limits {
+                min: rpm(*SPEED_SETPOINT.start()),
+                max: rpm(*SPEED_SETPOINT.end()),
+                step: Some(rpm(1)),
+            },
+        }
     }
 }
 
-/// The timeouts [`CommsWatchdog`] accepts: the spec's `WATCHDOG`, in seconds; a fractional timeout is rounded down, so
-/// it has no step.
-fn timeout_limits() -> Limits<Time> {
-    let seconds = Time::from_whole_seconds;
-    Limits {
-        min: seconds(*WATCHDOG.start()),
-        max: seconds(*WATCHDOG.end()),
-        step: None,
+impl Limited<CommsWatchdogLimits> for RctDigitalDriver {
+    /// The spec's `WATCHDOG`, in seconds; a fractional timeout is rounded down, so it has no step.
+    fn limits() -> CommsWatchdogLimits {
+        let seconds = Time::from_whole_seconds;
+        CommsWatchdogLimits {
+            timeout: Limits {
+                min: seconds(*WATCHDOG.start()),
+                max: seconds(*WATCHDOG.end()),
+                step: None,
+            },
+        }
     }
 }
 
-/// A value its limits accepted, in whole device units: on a step of one within a `u16` range, so rounding only takes
+/// A value its limits accept, in whole device units: on a step of one within a `u16` range, so rounding only takes
 /// away conversion noise, and the cast cannot overflow.
 fn whole(value: f64) -> u16 {
     value.round() as u16
@@ -314,7 +324,8 @@ impl From<RctDigitalError> for CapabilityError {
     /// A broken or timed-out connection is [`Unavailable`](Self::Unavailable): the transport has closed its connection, and a new
     /// connection is the owner's to make.
     /// A reply that makes no sense is [`Device`](Self::Device), and so is an argument the spec refuses, which the
-    /// limits should have caught first: a bug between the limits and the spec, not the caller's mistake.
+    /// limits should have caught first: a bug between the limits and the spec, or a value that bypassed
+    /// [`Offered`](lab_capabilities::Offered).
     fn from(error: RctDigitalError) -> Self {
         match error {
             RctDigitalError::Transport(
@@ -337,13 +348,9 @@ impl Stateful<HeatingState> for RctDigitalDriver {
 }
 
 impl Heating for RctDigitalDriver {
-    fn temperature_limits(&self) -> Limits<Temperature> {
-        temperature_limits()
-    }
-
     // Implements: ika_rct_digital.writes, ika_rct_digital.temperature_held
     async fn set_target_temperature(&mut self, target: Temperature) -> Result<(), CapabilityError> {
-        let celsius = whole(self.temperature_limits().check(target)?.as_celsius());
+        let celsius = whole(target.as_celsius());
         self.client.set_temperature_setpoint(celsius).await?;
         held(celsius, self.client.temperature_setpoint().await?)?;
         Ok(self.client.start_heating().await?)
@@ -379,13 +386,9 @@ impl Stateful<StirringState> for RctDigitalDriver {
 }
 
 impl Stirring for RctDigitalDriver {
-    fn speed_limits(&self) -> Limits<RotationalSpeed> {
-        speed_limits()
-    }
-
     // Implements: ika_rct_digital.writes, ika_rct_digital.speed_held
     async fn set_target_speed(&mut self, target: RotationalSpeed) -> Result<(), CapabilityError> {
-        let rpm = whole(self.speed_limits().check(target)?.as_rpm());
+        let rpm = whole(target.as_rpm());
         self.client.set_speed_setpoint(rpm).await?;
         held(rpm, self.client.speed_setpoint().await?)?;
         Ok(self.client.start_stirring().await?)
@@ -408,14 +411,9 @@ impl Stirring for RctDigitalDriver {
 }
 
 impl CommsWatchdog for RctDigitalDriver {
-    fn timeout_limits(&self) -> Limits<Time> {
-        timeout_limits()
-    }
-
     /// Rounds a fractional timeout down to whole seconds, since a shorter timeout is only ever safer.
     // Implements: ika_rct_digital.watchdog_trips
     async fn arm(&mut self, timeout: Time) -> Result<(), CapabilityError> {
-        let timeout = self.timeout_limits().check(timeout)?;
         // Seconds are the quantity's base unit, so there is no conversion noise to floor across.
         let seconds = timeout.as_seconds().floor() as u16;
         Ok(self.client.arm_watchdog(seconds).await?)
@@ -434,17 +432,23 @@ mod tests {
         Temperature::from_celsius(value).expect("a temperature")
     }
 
+    fn temperature_limits() -> Limits<Temperature> {
+        <RctDigitalDriver as Limited<HeatingLimits>>::limits().target
+    }
+
     #[test]
     fn limits_come_from_the_spec_with_heating_from_standard_ambient() {
+        let speed: StirringLimits = RctDigitalDriver::limits();
+        let watchdog: CommsWatchdogLimits = RctDigitalDriver::limits();
         assert_eq!(
             temperature_limits().to_string(),
             "25 °C to 310 °C in steps of 1 °C"
         );
         assert_eq!(
-            speed_limits().to_string(),
+            speed.target.to_string(),
             "0 rpm to 1500 rpm in steps of 1 rpm"
         );
-        assert_eq!(timeout_limits().to_string(), "20 s to 1500 s");
+        assert_eq!(watchdog.timeout.to_string(), "20 s to 1500 s");
     }
 
     #[test]

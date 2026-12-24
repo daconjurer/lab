@@ -29,10 +29,13 @@ rust-lint:
     cargo clippy -p lab-gateway --no-default-features --all-targets -- -D warnings
 
 # nextest does not run doc tests, so cargo does.
+# The gateway is run again as production builds it, without `sim`: it must refuse a simulator's clock and have no labsim.
 # Runs the Rust tests.
 rust-test:
     cargo nextest run --workspace
     cargo test --workspace --doc
+    cargo nextest run -p lab-gateway --no-default-features --features ika-rct-digital
+    cargo tree -p lab-gateway --no-default-features --features ika-rct-digital -e normal | awk '/labsim/ { print; found = 1 } END { exit found }'
 
 # The Python checks CI runs.
 python: (python-lint "false") (python-format "1") python-types python-test
@@ -78,11 +81,11 @@ trace online="": (requirements "1")
     if [ "$tests" -ne 0 ] && [ "$tests" -ne 100 ]; then
         exit "$tests"
     fi
-    for level in transport assumption device; do
+    for level in transport assumption device gateway; do
         uv run lobster-trlc --config "trlc-$level.yaml" --out "req-$level.lobster"
     done
-    uv run lab-rust-trace tests ../target/nextest/default/junit.xml ../crates/lab-transport=tests-transport.lobster ../crates/lab-drivers=tests-device.lobster
-    uv run lab-rust-trace code ../crates/lab-drivers=code-device.lobster
+    uv run lab-rust-trace tests ../target/nextest/default/junit.xml ../crates/lab-transport=tests-transport.lobster ../crates/lab-drivers=tests-device.lobster ../crates/lab-gateway=tests-gateway.lobster
+    uv run lab-rust-trace code ../crates/lab-drivers=code-device.lobster ../crates/lab-gateway=code-gateway.lobster
     uv run lobster-report --lobster-config lobster.yaml --out report.lobster
     html=report.lobster
     if [ -n "{{ online }}" ]; then
