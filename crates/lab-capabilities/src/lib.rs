@@ -347,6 +347,31 @@ pub enum Capability {
     Stirring(StirringLimits),
 }
 
+/// The heating limits of a [`Capability`], to find one in a device's list without naming the other capabilities; any
+/// other capability comes back as the error.
+impl TryFrom<Capability> for HeatingLimits {
+    type Error = Capability;
+
+    fn try_from(capability: Capability) -> Result<Self, Capability> {
+        match capability {
+            Capability::Heating(limits) => Ok(limits),
+            other => Err(other),
+        }
+    }
+}
+
+/// The stirring limits of a [`Capability`], as for [`HeatingLimits`].
+impl TryFrom<Capability> for StirringLimits {
+    type Error = Capability;
+
+    fn try_from(capability: Capability) -> Result<Self, Capability> {
+        match capability {
+            Capability::Stirring(limits) => Ok(limits),
+            other => Err(other),
+        }
+    }
+}
+
 /// The state of one of a device's [capabilities](Capability), as the device reported it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CapabilityState {
@@ -375,6 +400,8 @@ pub trait Heating {
 
     /// Stops adding heat; the device keeps its target, which the next
     /// [`set_target_temperature`](Self::set_target_temperature) replaces.
+    /// `Ok` means the stop was sent: a device whose writes get no reply, such as one that speaks NAMUR, cannot confirm
+    /// that it took it.
     fn stop_heating(&mut self) -> impl Future<Output = Result<(), CapabilityError>> + Send;
 
     /// The target the device holds, whether or not it is heating.
@@ -399,6 +426,8 @@ pub trait Stirring {
 
     /// Stops stirring; the device keeps its target speed, which the next
     /// [`set_target_speed`](Self::set_target_speed) replaces.
+    /// `Ok` means the stop was sent: a device whose writes get no reply, such as one that speaks NAMUR, cannot confirm
+    /// that it took it.
     fn stop_stirring(&mut self) -> impl Future<Output = Result<(), CapabilityError>> + Send;
 
     /// The target speed the device holds, whether or not it is stirring.

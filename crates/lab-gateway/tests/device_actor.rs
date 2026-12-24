@@ -11,13 +11,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use lab_capabilities::{
-    Capability, CapabilityError, CapabilityState, CommsWatchdog, CommsWatchdogLimits,
+    Capability, CapabilityError, CapabilityState, CommsWatchdog, CommsWatchdogLimits, Heating,
     HeatingLimits, HeatingState, Limited, WatchdogSettings,
 };
 use lab_clock::{Clock, ClockTime};
 use lab_gateway::cell::actor::{DeviceTask, Driver, StateSettings, spawn};
-use lab_gateway::cell::{DeviceHandle, DeviceState, Link};
+use lab_gateway::cell::request::{Handled, Request};
+use lab_gateway::cell::{DeviceHandle, DeviceState, HeatingHandle, Link};
 use lab_quantities::{Limits, Temperature, Time};
+use tokio::task::JoinSet;
 
 /// How long each call to the fake device takes.
 const CALL: Duration = Duration::from_millis(100);
@@ -43,6 +45,7 @@ struct Device {
     connect_fails_after: Option<Duration>,
     /// The timeout of every arming of the watchdog, in order.
     timeouts: Vec<Time>,
+    target: Option<Temperature>,
 }
 
 type Shared = Arc<Mutex<Device>>;
@@ -101,6 +104,16 @@ impl Driver for FakeDriver {
         self.call("poll").await?;
         Ok(readings())
     }
+
+    async fn handle(&mut self, request: Request) -> Handled {
+        match request {
+            Request::Heating(request) => request.run(self).await,
+            Request::Stirring(_) => {
+                request.refuse();
+                Handled::Answered
+            }
+        }
+    }
 }
 
 impl CommsWatchdog for FakeDriver {
@@ -136,6 +149,28 @@ fn settings(timeout: f64, refresh: f64, poll: f64) -> (WatchdogSettings, StateSe
     .expect("settings within the fake's limits");
     let state = StateSettings::new(Duration::from_secs_f64(poll)).expect("a poll period");
     (watchdog, state)
+}
+
+impl Heating for FakeDriver {
+    async fn set_target_temperature(&mut self, target: Temperature) -> Result<(), CapabilityError> {
+        self.call("set").await?;
+        lock(&self.device).target = Some(target);
+        Ok(())
+    }
+
+    async fn stop_heating(&mut self) -> Result<(), CapabilityError> {
+        self.call("stop").await
+    }
+
+    async fn target_temperature(&mut self) -> Result<Temperature, CapabilityError> {
+        self.call("target").await?;
+        Ok(lock(&self.device).target.unwrap_or(celsius(0.0)))
+    }
+
+    async fn temperature(&mut self) -> Result<Temperature, CapabilityError> {
+        self.call("temperature").await?;
+        Ok(celsius(21.0))
+    }
 }
 
 fn celsius(value: f64) -> Temperature {
@@ -210,6 +245,10 @@ impl Run {
             .clone()
     }
 
+    fn heating(&self) -> HeatingHandle {
+        self.handle.heating().expect("the fake can heat")
+    }
+
     fn fault(&self, call: &'static str, fault: Fault) {
         lock(&self.device).faults.push((call, fault));
     }
@@ -253,6 +292,17 @@ impl Run {
     }
 }
 
+fn assert_unavailable<T: std::fmt::Debug>(result: Result<T, CapabilityError>) {
+    assert!(
+        matches!(result, Err(CapabilityError::Unavailable(_))),
+        "got {result:?}"
+    );
+}
+
+fn assert_reads(result: Result<Temperature, CapabilityError>, expected: f64) {
+    assert_eq!(result.expect("the read is answered"), celsius(expected));
+}
+
 fn assert_near(actual: Duration, expected: Duration) {
     assert!(
         actual.abs_diff(expected) <= TICK,
@@ -275,6 +325,7 @@ async fn connecting_arms_the_watchdog_and_publishes_the_readings() {
     assert_eq!(run.calls(), ["connect", "arm", "poll"]);
     assert_eq!(run.handle.kind(), "fake");
     assert_eq!(run.handle.capabilities(), [Capability::Heating(limits())]);
+    assert!(run.handle.stirring().is_none(), "the fake cannot stir");
 }
 
 /// Verifies: device_actor.connect_fails
@@ -350,6 +401,59 @@ async fn a_lost_device_is_unavailable_without_readings_until_it_is_connected_aga
     assert_eq!(state.states, readings());
 }
 
+#[tokio::test(start_paused = true)]
+async fn requests_reach_the_device_and_are_answered() {
+    let run = Run::connected().await;
+    let mut heating = run.heating();
+    heating
+        .set_target_temperature(celsius(60.0))
+        .await
+        .expect("the target is set");
+    assert_reads(heating.target_temperature().await, 60.0);
+    assert_reads(heating.temperature().await, 21.0);
+    heating.stop_heating().await.expect("heating stops");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_target_off_the_limits_is_refused_before_it_reaches_the_actor() {
+    let run = Run::connected().await;
+    let result = run.heating().set_target_temperature(celsius(400.0)).await;
+    assert!(
+        matches!(result, Err(CapabilityError::OutOfRange(_))),
+        "{result:?}"
+    );
+    assert_eq!(
+        run.times("set").len(),
+        0,
+        "the refused target reached the device"
+    );
+}
+
+/// Verifies: device_actor.command_not_resent
+#[tokio::test(start_paused = true)]
+async fn a_command_in_flight_fails_at_once_and_is_never_sent_again() {
+    let run = Run::connected().await;
+    run.fault("set", Fault::Lost);
+    let asked = run.clock.now();
+    assert_unavailable(run.heating().set_target_temperature(celsius(60.0)).await);
+    assert_near(run.clock.now() - asked, CALL);
+    run.until(Link::Connected).await;
+    run.clock.sleep(seconds(60.0)).await;
+    assert_eq!(run.times("set").len(), 1);
+}
+
+/// Verifies: device_actor.refusal
+#[tokio::test(start_paused = true)]
+async fn while_unavailable_requests_fail_at_once() {
+    let run = Run::start(Some(seconds(30.0)));
+    // In the middle of an attempt to connect.
+    run.clock.sleep(seconds(10.0)).await;
+    let asked = run.clock.now();
+    assert_unavailable(run.heating().set_target_temperature(celsius(60.0)).await);
+    assert_unavailable(run.heating().temperature().await);
+    assert_near(run.clock.now() - asked, Duration::ZERO);
+}
+
 /// Verifies: device_actor.backoff, device_actor.reconnect
 #[tokio::test(start_paused = true)]
 async fn attempts_to_connect_back_off_and_show_time_passing_until_the_device_returns() {
@@ -367,8 +471,67 @@ async fn attempts_to_connect_back_off_and_show_time_passing_until_the_device_ret
     );
 
     run.connections_fail_after(None);
-    let state = run.until(Link::Connected).await;
-    assert_eq!(state.states, readings());
+    run.until(Link::Connected).await;
+    assert_reads(run.heating().temperature().await, 21.0);
+}
+
+/// Verifies: device_actor.watchdog, device_actor.poll
+#[tokio::test(start_paused = true)]
+async fn a_flood_of_requests_holds_up_neither_the_watchdog_nor_the_polls() {
+    let run = Run::connected().await;
+    let mut clients = JoinSet::new();
+    for _ in 0..16 {
+        let mut heating = run.heating();
+        clients.spawn(async move { while heating.temperature().await.is_ok() {} });
+    }
+    run.clock.sleep(seconds(60.0)).await;
+    // Each comes after its period, its own call and at most the request and the other event in front of it.
+    for (name, period) in [("arm", seconds(5.0)), ("poll", seconds(1.0))] {
+        let times = run.times(name);
+        assert!(times.len() > 10, "{name} ran {} times", times.len());
+        for pair in times.windows(2) {
+            let gap = pair[1] - pair[0];
+            assert!(gap <= period + 3 * CALL + TICK, "{name} waited {gap:?}");
+        }
+    }
+    assert!(run.times("temperature").len() > 100, "the flood was served");
+}
+
+/// Verifies: device_actor.withdrawn_request
+#[tokio::test(start_paused = true)]
+async fn a_request_withdrawn_before_it_starts_never_reaches_the_device() {
+    let run = Run::connected().await;
+    let mut first = run.heating();
+    let busy = tokio::spawn(async move { first.temperature().await });
+    run.clock.sleep(CALL / 2).await;
+    let mut second = run.heating();
+    let waited = run
+        .clock
+        .timeout(CALL / 4, second.set_target_temperature(celsius(60.0)))
+        .await;
+    assert!(
+        waited.is_err(),
+        "the device was busy with the first request"
+    );
+    busy.await.expect("the read ends").expect("the read works");
+    run.clock.sleep(seconds(10.0)).await;
+    assert_eq!(run.times("set"), []);
+}
+
+/// Verifies: device_actor.whole_requests
+#[tokio::test(start_paused = true)]
+async fn a_request_that_started_runs_whole_without_its_caller() {
+    let run = Run::connected().await;
+    let mut heating = run.heating();
+    let waited = run
+        .clock
+        .timeout(CALL / 2, heating.set_target_temperature(celsius(60.0)))
+        .await;
+    assert!(
+        waited.is_err(),
+        "the call takes longer than its caller waits"
+    );
+    assert_reads(heating.target_temperature().await, 60.0);
 }
 
 /// Verifies: device_actor.outage
@@ -400,10 +563,12 @@ async fn dropping_the_task_stops_the_actor() {
     let Run {
         clock,
         device,
-        handle: _,
+        handle,
         task,
     } = Run::connected().await;
     drop(task);
+    let mut heating = handle.heating().expect("the fake can heat");
+    assert_unavailable(heating.temperature().await);
     let calls = lock(&device).calls.len();
     clock.sleep(seconds(60.0)).await;
     assert_eq!(lock(&device).calls.len(), calls);

@@ -1,21 +1,24 @@
 //! The device actor: the one task that owns a device's driver and its connection.
 //!
-//! It reads the device's state at the period its [`StateSettings`] give and publishes it; keeps its comms watchdog
-//! armed, as its [`WatchdogSettings`] say; and reconnects when the device stops answering.
+//! It carries out the requests of the device's handles one at a time, in order; reads the device's state at the period
+//! its [`StateSettings`] give and publishes it; keeps its comms watchdog armed, as its [`WatchdogSettings`] say; and reconnects when the device stops answering.
 //! Every timer runs on the clock it is given.
 //!
 //! A device whose driver fails is [unavailable](Link::Unavailable), with no readings, until the actor connects to it
-//! again; the actor keeps reconnecting for as long as it takes.
+//! again, and requests fail at once meanwhile, so a command never lands long after it was asked for; the actor keeps
+//! reconnecting for as long as it takes.
 
+use std::pin::pin;
 use std::time::Duration;
 
 use lab_capabilities::{
     Capability, CapabilityError, CapabilityState, CommsWatchdog, WatchdogSettings,
 };
 use lab_clock::Clock;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 
+use super::request::{Handled, Request};
 use super::{DeviceHandle, DeviceId, DeviceState, Link};
 
 /// How the actor keeps the published state current.
@@ -37,7 +40,10 @@ impl StateSettings {
     }
 }
 
-/// A driver as the actor runs it: how to connect to its device and read its state.
+/// Requests waiting for the actor; a caller waits to add one more.
+const MAILBOX: usize = 8;
+
+/// A driver as the actor runs it: how to connect to its device, and which of its capabilities each request goes to.
 /// The actor keeps the device's watchdog armed through [`CommsWatchdog`], which every driver it runs implements.
 ///
 /// Every method, and [`CommsWatchdog::arm`], must end by itself when the device does not answer, with
@@ -65,6 +71,9 @@ pub trait Driver: Sized + Send + 'static {
     fn read(
         &mut self,
     ) -> impl Future<Output = Result<Vec<CapabilityState>, CapabilityError>> + Send;
+
+    /// Carries out one request and answers it; one for a capability the device lacks is refused.
+    fn handle(&mut self, request: Request) -> impl Future<Output = Handled> + Send;
 }
 
 /// A running device actor; dropping it stops the actor, and leaves the device to its watchdog.
@@ -82,7 +91,9 @@ pub fn spawn<D: Driver + CommsWatchdog>(
     clock: Clock,
 ) -> (DeviceHandle, DeviceTask) {
     let (publisher, states) = StatePublisher::new(clock);
-    let handle = DeviceHandle::new(id.clone(), D::KIND, D::capabilities(), states);
+    let (sender, requests) = mpsc::channel(MAILBOX);
+    let handle =
+        DeviceHandle::new(id.clone(), D::KIND, D::capabilities(), states).with_requests(sender);
     let actor = DeviceActor::<D> {
         id,
         config,
@@ -90,6 +101,7 @@ pub fn spawn<D: Driver + CommsWatchdog>(
         settings,
         clock,
         publisher,
+        requests,
         attempt: 0,
     };
     let mut task = JoinSet::new();
@@ -154,6 +166,7 @@ impl StatePublisher {
 enum Event {
     RefreshWatchdog,
     Poll,
+    Request(Request),
 }
 
 struct DeviceActor<D: Driver> {
@@ -163,6 +176,7 @@ struct DeviceActor<D: Driver> {
     settings: StateSettings,
     clock: Clock,
     publisher: StatePublisher,
+    requests: mpsc::Receiver<Request>,
     /// Which attempt to connect comes next, for its [`backoff`].
     attempt: u32,
 }
@@ -176,15 +190,27 @@ impl<D: Driver + CommsWatchdog> DeviceActor<D> {
         }
     }
 
-    /// Connects, however many attempts it takes, and publishes the first readings.
-    // Implements: device_actor.reconnect, device_actor.backoff
+    /// Connects, however many attempts it takes, and publishes the first readings; meanwhile requests are refused.
+    // Implements: device_actor.reconnect, device_actor.backoff, device_actor.refusal
     async fn reconnect(&mut self) -> D {
         // Why the last attempt failed, so an outage prints each reason once rather than every few seconds.
         let mut reported = String::new();
         loop {
-            self.clock.sleep(backoff(self.attempt)).await;
+            let (clock, config, watchdog) = (self.clock, self.config.clone(), self.watchdog);
+            let wait = backoff(self.attempt);
             self.attempt = self.attempt.saturating_add(1);
-            match connect::<D>(&self.config, self.watchdog, self.clock).await {
+            let mut connecting = pin!(async move {
+                clock.sleep(wait).await;
+                connect::<D>(&config, watchdog, clock).await
+            });
+            let connected = loop {
+                tokio::select! {
+                    biased;
+                    connected = &mut connecting => break connected,
+                    Some(request) = self.requests.recv() => request.refuse(),
+                }
+            };
+            match connected {
                 Ok((driver, readings)) => {
                     self.publisher.connected(readings);
                     return driver;
@@ -202,17 +228,19 @@ impl<D: Driver + CommsWatchdog> DeviceActor<D> {
         }
     }
 
-    /// Polls and keeps the watchdog armed until a call to the driver fails.
-    // Implements: device_actor.watchdog, device_actor.poll
+    /// Serves requests, polls and keeps the watchdog armed until a call to the driver fails.
+    // Implements: device_actor.whole_requests, device_actor.withdrawn_request, device_actor.watchdog, device_actor.poll
     async fn serve(&mut self, mut driver: D) {
         let mut refresh_at = self.clock.now() + self.watchdog.refresh();
         let mut poll_at = self.clock.now() + self.settings.poll();
         loop {
             // Only waiting happens in the `select!`: the work below runs to its end, since a driver must not be cut off.
+            // The watchdog and the poll come first, so no number of requests can hold them up.
             let event = tokio::select! {
                 biased;
                 () = self.clock.sleep_until(refresh_at) => Event::RefreshWatchdog,
                 () = self.clock.sleep_until(poll_at) => Event::Poll,
+                Some(request) = self.requests.recv() => Event::Request(request),
             };
             match event {
                 Event::RefreshWatchdog => {
@@ -229,6 +257,17 @@ impl<D: Driver + CommsWatchdog> DeviceActor<D> {
                     // The connection works, so the next fault starts its backoff afresh.
                     self.attempt = 1;
                     poll_at = self.clock.now() + self.settings.poll();
+                }
+                // Withdrawn by its caller, which may already have done something else about it.
+                Event::Request(request) if request.is_abandoned() => {}
+                Event::Request(request) => {
+                    if let Handled::Lost(request) = driver.handle(request).await {
+                        // A read the device was lost on fails as well: there is no device to ask it again.
+                        if let Some(request) = request {
+                            request.refuse();
+                        }
+                        return;
+                    }
                 }
             }
         }
