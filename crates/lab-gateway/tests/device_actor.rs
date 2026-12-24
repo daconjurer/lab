@@ -1,4 +1,5 @@
-//! The actor against a fake driver, which can lose the device on demand, as no simulator can make a driver do.
+//! The actor against a fake driver, which can hang, panic and lose the device on demand, as no simulator can make a
+//! driver do.
 //! Tokio's time is paused: it jumps to the next timer once every task waits, so a test's times are exact (to the
 //! millisecond timers run at) and its outages take no real time.
 
@@ -32,6 +33,9 @@ const TICK: Duration = Duration::from_millis(5);
 enum Fault {
     /// The device stops answering: `Unavailable`.
     Lost,
+    /// The reply makes no sense: `Device`.
+    Garbled,
+    Panic,
 }
 
 /// The fake device, shared by its driver and the test.
@@ -71,6 +75,8 @@ impl FakeDriver {
         match fault {
             None => Ok(()),
             Some(Fault::Lost) => Err(CapabilityError::Unavailable("lost".into())),
+            Some(Fault::Garbled) => Err(CapabilityError::Device("garbled".into())),
+            Some(Fault::Panic) => panic!("the fake driver panics, as the test asked"),
         }
     }
 }
@@ -139,7 +145,8 @@ fn time(seconds: f64) -> Time {
     Time::from_seconds(seconds).expect("a time")
 }
 
-/// Settings that arm the fake's watchdog for `timeout` every `refresh`, and read its state every `poll`.
+/// Settings that arm the fake's watchdog for `timeout` every `refresh`, read its state every `poll`, and wait the
+/// gateway's usual 5 s for it once it is lost.
 fn settings(timeout: f64, refresh: f64, poll: f64) -> (WatchdogSettings, StateSettings) {
     let watchdog = WatchdogSettings::new(
         time(timeout),
@@ -147,7 +154,8 @@ fn settings(timeout: f64, refresh: f64, poll: f64) -> (WatchdogSettings, StateSe
         FakeDriver::limits(),
     )
     .expect("settings within the fake's limits");
-    let state = StateSettings::new(Duration::from_secs_f64(poll)).expect("a poll period");
+    let state = StateSettings::new(Duration::from_secs_f64(poll), Duration::from_secs(5))
+        .expect("a poll period");
     (watchdog, state)
 }
 
@@ -429,6 +437,28 @@ async fn a_target_off_the_limits_is_refused_before_it_reaches_the_actor() {
     );
 }
 
+/// Verifies: device_actor.read_retried
+#[tokio::test(start_paused = true)]
+async fn a_read_in_flight_is_asked_again_after_a_short_fault() {
+    let run = Run::connected().await;
+    run.fault("temperature", Fault::Lost);
+    let asked = run.clock.now();
+    assert_reads(run.heating().temperature().await, 21.0);
+    // The lost call, the first backoff, then connect, arm, poll and the read again.
+    assert_near(run.clock.now() - asked, seconds(0.5) + 5 * CALL);
+    assert_eq!(run.times("temperature").len(), 2);
+}
+
+/// Verifies: device_actor.read_retried
+#[tokio::test(start_paused = true)]
+async fn a_read_that_loses_the_device_twice_fails() {
+    let run = Run::connected().await;
+    run.fault("temperature", Fault::Lost);
+    run.fault("temperature", Fault::Lost);
+    assert_unavailable(run.heating().temperature().await);
+    assert_eq!(run.times("temperature").len(), 2);
+}
+
 /// Verifies: device_actor.command_not_resent
 #[tokio::test(start_paused = true)]
 async fn a_command_in_flight_fails_at_once_and_is_never_sent_again() {
@@ -440,6 +470,43 @@ async fn a_command_in_flight_fails_at_once_and_is_never_sent_again() {
     run.until(Link::Connected).await;
     run.clock.sleep(seconds(60.0)).await;
     assert_eq!(run.times("set").len(), 1);
+}
+
+/// Verifies: device_actor.recovering, device_actor.state
+#[tokio::test(start_paused = true)]
+async fn while_recovering_the_readings_stay_and_commands_wait() {
+    let run = Run::connected().await;
+    let before = run.handle.state();
+    run.fault("poll", Fault::Lost);
+    let recovering = run.until(Link::Recovering).await;
+    assert_eq!(recovering.states, before.states);
+    assert_eq!(recovering.at, before.at, "the readings are not new");
+    run.heating()
+        .set_target_temperature(celsius(60.0))
+        .await
+        .expect("the command waits for the device");
+    assert_eq!(run.handle.state().link, Link::Connected);
+    assert_eq!(run.times("set").len(), 1);
+}
+
+/// Verifies: device_actor.refusal, device_actor.state
+#[tokio::test(start_paused = true)]
+async fn waiting_requests_are_refused_when_the_window_ends_even_during_an_attempt() {
+    let run = Run::connected().await;
+    run.connections_fail_after(Some(seconds(30.0)));
+    run.fault("temperature", Fault::Lost);
+    let asked = run.clock.now();
+    let mut reader = run.heating();
+    let read = tokio::spawn(async move { reader.temperature().await });
+    run.until(Link::Recovering).await;
+    assert_unavailable(run.heating().set_target_temperature(celsius(60.0)).await);
+    assert_near(run.clock.now() - asked, CALL + seconds(5.0));
+    assert_unavailable(read.await.expect("the read ends"));
+    assert_near(run.clock.now() - asked, CALL + seconds(5.0));
+    let state = run.handle.state();
+    assert_eq!(state.link, Link::Unavailable);
+    assert_eq!(state.states, [], "an old reading cannot pass for a new one");
+    assert_eq!(run.times("set"), [], "the command never reached the device");
 }
 
 /// Verifies: device_actor.refusal
@@ -473,6 +540,35 @@ async fn attempts_to_connect_back_off_and_show_time_passing_until_the_device_ret
     run.connections_fail_after(None);
     run.until(Link::Connected).await;
     assert_reads(run.heating().temperature().await, 21.0);
+}
+
+/// Verifies: device_actor.garbled_replies
+#[tokio::test(start_paused = true)]
+async fn one_garbled_poll_is_ridden_out_and_three_in_a_row_drop_the_connection() {
+    let run = Run::connected().await;
+    run.fault("poll", Fault::Garbled);
+    run.fault("poll", Fault::Garbled);
+    run.clock.sleep(seconds(10.0)).await;
+    assert_eq!(run.times("connect").len(), 1);
+
+    for _ in 0..3 {
+        run.fault("poll", Fault::Garbled);
+    }
+    run.until(Link::Recovering).await;
+    run.until(Link::Connected).await;
+    assert_eq!(run.times("connect").len(), 2);
+}
+
+/// Verifies: device_actor.garbled_echo
+#[tokio::test(start_paused = true)]
+async fn a_garbled_watchdog_echo_is_armed_again_soon() {
+    let run = Run::connected().await;
+    run.fault("arm", Fault::Garbled);
+    run.clock.sleep(seconds(7.0)).await;
+    let armed = run.times("arm");
+    assert_eq!(armed.len(), 3);
+    assert_near(armed[2] - armed[1], CALL + seconds(1.0));
+    assert_eq!(run.times("connect").len(), 1);
 }
 
 /// Verifies: device_actor.watchdog, device_actor.poll
@@ -544,7 +640,7 @@ async fn a_10_s_outage_keeps_the_watchdog_armed_within_30_s() {
         run.clock.sleep(seconds(12.3)).await;
         run.connections_fail_after(Some(seconds(attempt)));
         run.fault("poll", Fault::Lost);
-        run.until(Link::Unavailable).await;
+        run.until(Link::Recovering).await;
         run.clock.sleep(seconds(10.0)).await;
         run.connections_fail_after(None);
         run.until(Link::Connected).await;
@@ -556,6 +652,20 @@ async fn a_10_s_outage_keeps_the_watchdog_armed_within_30_s() {
             "with attempts of {attempt} s, the watchdog went {longest:?} without arming"
         );
     }
+}
+
+/// Verifies: device_actor.panic
+#[tokio::test(start_paused = true)]
+async fn after_a_panic_the_same_handle_works_again() {
+    let run = Run::connected().await;
+    run.fault("set", Fault::Panic);
+    assert_unavailable(run.heating().set_target_temperature(celsius(60.0)).await);
+    let state = run.until(Link::Unavailable).await;
+    assert_eq!(state.states, []);
+    assert_unavailable(run.heating().temperature().await);
+    run.until(Link::Connected).await;
+    assert_reads(run.heating().temperature().await, 21.0);
+    assert_eq!(run.times("set").len(), 1);
 }
 
 #[tokio::test(start_paused = true)]

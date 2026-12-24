@@ -9,7 +9,7 @@ Comms-loss safety has two layers, and `device_actor.watchdog` and `device_actor.
 While the gateway runs, it watches every device, and the run's safe policy decides, in context, what each one does when a device or the client is lost; that layer is planned in VS-735.
 When the gateway itself is gone, only a device's own comms watchdog can act, with one fixed safe state, and the actor keeps it armed.
 Until the first layer exists, the actor runs only devices with a comms watchdog: `spawn` requires `CommsWatchdog`, so the compiler checks it.
-The periods are the actor's settings, `WatchdogSettings` and `StateSettings`, which the cell's configuration sets for each device; the numbers below are the ones the tests run with, the gateway's usual 30 s watchdog armed every 5 s, and a poll every second.
+The periods are the actor's settings, `WatchdogSettings` and `StateSettings`, which the cell's configuration sets for each device; the numbers below are the ones the tests run with, the gateway's usual 30 s watchdog armed every 5 s, a poll every second, and a 5 s recovery window.
 
 Tests:
 
@@ -36,8 +36,8 @@ Tests:
 
 - **Shape:** State invariant.
 - **EARS pattern:** Ubiquitous.
-- **Requirement:** Every state the actor publishes carries the time it was taken, and the state of an unavailable device has no readings.
-- **Verified by:** `connecting_arms_the_watchdog_and_publishes_the_readings`, `the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_second`, `a_lost_device_is_unavailable_without_readings_until_it_is_connected_again` in `crates/lab-gateway/tests/device_actor.rs`.
+- **Requirement:** Every state the actor publishes carries the time its readings were taken: a recovering device keeps its last readings, with the time they were taken, and an unavailable device has none.
+- **Verified by:** `connecting_arms_the_watchdog_and_publishes_the_readings`, `the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_second`, `a_lost_device_is_unavailable_without_readings_until_it_is_connected_again`, `while_recovering_the_readings_stay_and_commands_wait`, `waiting_requests_are_refused_when_the_window_ends_even_during_an_attempt` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.poll"></a>
 ## device_actor.poll: a connected device is read at its poll period
@@ -64,7 +64,7 @@ Tests:
 
 - **Shape:** Liveness/Procedural.
 - **EARS pattern:** none.
-- **Ongoing condition:** the device is unavailable, and the actor keeps trying to connect to it.
+- **Ongoing condition:** the device is recovering or unavailable, and the actor keeps trying to connect to it.
 - **Eventually:** once the device answers again, the actor connects to it ([`device_actor.connect`](#device_actor.connect)) and serves requests, however long it was gone.
 - **Verified by:** `a_lost_device_is_unavailable_without_readings_until_it_is_connected_again`, `attempts_to_connect_back_off_and_show_time_passing_until_the_device_returns` in `crates/lab-gateway/tests/device_actor.rs`.
 
@@ -73,7 +73,7 @@ Tests:
 
 - **Shape:** Operation contract.
 - **EARS pattern:** State-driven.
-- **Requirement:** While the device is unavailable, the actor tries to connect at once at startup, then waits 0.5, 1, 2, 4 and then 5 s between attempts, and publishes the device as unavailable again at each failed attempt.
+- **Requirement:** While the device is recovering or unavailable, the actor tries to connect at once at startup, then waits 0.5, 1, 2, 4 and then 5 s between attempts, and publishes the device as unavailable again at each failed attempt.
 - **Verified by:** `attempts_to_connect_back_off_and_show_time_passing_until_the_device_returns` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.outage"></a>
@@ -114,11 +114,61 @@ Tests:
 - **Verified by:** `a_command_in_flight_fails_at_once_and_is_never_sent_again` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.refusal"></a>
-## device_actor.refusal: no request waits for a lost device to come back
+## device_actor.refusal: no request waits longer than the recovery window for a lost device
 
 - **Shape:** Operation contract.
 - **EARS pattern:** Unwanted behaviour.
 - **Category:** Fault tolerance.
 - **Verification tier:** Invariant.
-- **Requirement:** If the device is lost, then the actor refuses every waiting request with `CapabilityError::Unavailable`, and every later one at once, until the device is back.
-- **Verified by:** `while_unavailable_requests_fail_at_once` in `crates/lab-gateway/tests/device_actor.rs`.
+- **Requirement:** If the actor has not reconnected its recovery window (5 s) after it found the device lost, even in the middle of an attempt to connect, then it publishes the device as unavailable and refuses every waiting request with `CapabilityError::Unavailable`, and every later one at once, until the device is back.
+- **Verified by:** `waiting_requests_are_refused_when_the_window_ends_even_during_an_attempt`, `while_unavailable_requests_fail_at_once` in `crates/lab-gateway/tests/device_actor.rs`.
+
+<a id="device_actor.recovering"></a>
+## device_actor.recovering: requests wait out a short fault
+
+- **Shape:** Operation contract.
+- **EARS pattern:** State-driven.
+- **Category:** Fault tolerance.
+- **Verification tier:** Invariant.
+- **Requirement:** While the device is recovering, which it is published as for at most its recovery window (5 s) from when the actor found it lost, requests wait, and once the actor reconnects in that time it serves them.
+- **Verified by:** `while_recovering_the_readings_stay_and_commands_wait` in `crates/lab-gateway/tests/device_actor.rs`.
+
+<a id="device_actor.read_retried"></a>
+## device_actor.read_retried: a read cut off by a short fault is asked again, once
+
+- **Shape:** Operation contract.
+- **EARS pattern:** Unwanted behaviour.
+- **Category:** Fault tolerance.
+- **Verification tier:** Invariant.
+- **Requirement:** If the device is lost during a read and the actor reconnects while it is recovering, then it asks the read again, once: a read that loses the device a second time fails with `CapabilityError::Unavailable`.
+- **Verified by:** `a_read_in_flight_is_asked_again_after_a_short_fault`, `a_read_that_loses_the_device_twice_fails` in `crates/lab-gateway/tests/device_actor.rs`.
+
+<a id="device_actor.garbled_replies"></a>
+## device_actor.garbled_replies: replies that make no sense cost the connection only when they persist
+
+- **Shape:** Operation contract.
+- **EARS pattern:** Unwanted behaviour.
+- **Category:** Fault tolerance.
+- **Verification tier:** Invariant.
+- **Requirement:** If a reading of the state fails because a reply makes no sense, then the actor keeps the connection; if three in a row do, then it drops the connection and recovers the device as if it had stopped answering.
+- **Verified by:** `one_garbled_poll_is_ridden_out_and_three_in_a_row_drop_the_connection` in `crates/lab-gateway/tests/device_actor.rs`.
+
+<a id="device_actor.garbled_echo"></a>
+## device_actor.garbled_echo: a watchdog arming that makes no sense is tried again soon
+
+- **Shape:** Operation contract.
+- **EARS pattern:** Unwanted behaviour.
+- **Category:** Safety.
+- **Verification tier:** Invariant.
+- **Requirement:** If the device's answer to an arming of its watchdog makes no sense, then the actor keeps the connection and arms the watchdog again its poll period (1 s) later, since the device may not have taken it.
+- **Verified by:** `a_garbled_watchdog_echo_is_armed_again_soon` in `crates/lab-gateway/tests/device_actor.rs`.
+
+<a id="device_actor.panic"></a>
+## device_actor.panic: a panic costs one request, not the device
+
+- **Shape:** Operation contract.
+- **EARS pattern:** Unwanted behaviour.
+- **Category:** Fault tolerance.
+- **Verification tier:** Invariant.
+- **Requirement:** If the actor panics during a request, then that request fails with `CapabilityError::Unavailable`, the device is published as unavailable, and a new actor connects to it and serves the same handles.
+- **Verified by:** `after_a_panic_the_same_handle_works_again` in `crates/lab-gateway/tests/device_actor.rs`.
