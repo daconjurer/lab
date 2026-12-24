@@ -18,7 +18,7 @@ use lab_capabilities::{
 use lab_clock::{Clock, ClockTime};
 use lab_gateway::cell::actor::{DeviceTask, Driver, StateSettings, spawn};
 use lab_gateway::cell::request::{Handled, Request};
-use lab_gateway::cell::{DeviceHandle, DeviceState, HeatingHandle, Link};
+use lab_gateway::cell::{Availability, DeviceHandle, DeviceState, HeatingHandle};
 use lab_quantities::{Limits, Temperature, Time};
 use tokio::task::JoinSet;
 
@@ -237,17 +237,17 @@ impl Run {
         }
     }
 
-    /// Starts the actor of a working device, and waits until it is connected.
-    async fn connected() -> Self {
+    /// Starts the actor of a working device, and waits until it is available.
+    async fn available() -> Self {
         let run = Self::start(None);
-        run.until(Link::Connected).await;
+        run.until(Availability::Available).await;
         run
     }
 
-    async fn until(&self, link: Link) -> DeviceState {
+    async fn until(&self, availability: Availability) -> DeviceState {
         self.handle
             .states()
-            .wait_for(|state| state.link == link)
+            .wait_for(|state| state.availability == availability)
             .await
             .expect("the actor runs")
             .clone()
@@ -265,18 +265,18 @@ impl Run {
         lock(&self.device).connect_fails_after = after;
     }
 
-    /// Every link the device is published with, in order, from now on.
-    fn record_links(&self) -> Arc<Mutex<Vec<Link>>> {
-        let links = Arc::new(Mutex::new(Vec::new()));
+    /// Every availability the device is published with, in order, from now on.
+    fn record_availabilities(&self) -> Arc<Mutex<Vec<Availability>>> {
+        let availabilities = Arc::new(Mutex::new(Vec::new()));
         let mut states = self.handle.states();
-        let record = Arc::clone(&links);
+        let record = Arc::clone(&availabilities);
         tokio::spawn(async move {
             loop {
-                let link = states.borrow_and_update().link;
+                let availability = states.borrow_and_update().availability;
                 {
-                    let mut links = record.lock().unwrap_or_else(PoisonError::into_inner);
-                    if links.last() != Some(&link) {
-                        links.push(link);
+                    let mut availabilities = record.lock().unwrap_or_else(PoisonError::into_inner);
+                    if availabilities.last() != Some(&availability) {
+                        availabilities.push(availability);
                     }
                 }
                 if states.changed().await.is_err() {
@@ -284,7 +284,7 @@ impl Run {
                 }
             }
         });
-        links
+        availabilities
     }
 
     /// The names of the calls that reached the driver, in order.
@@ -326,8 +326,8 @@ fn seconds(value: f64) -> Duration {
 #[tokio::test(start_paused = true)]
 async fn connecting_arms_the_watchdog_and_publishes_the_readings() {
     let run = Run::start(None);
-    assert_eq!(run.handle.state().link, Link::Unavailable);
-    let state = run.until(Link::Connected).await;
+    assert_eq!(run.handle.state().availability, Availability::Unavailable);
+    let state = run.until(Availability::Available).await;
     assert_eq!(state.states, readings());
     assert_eq!(state.at, run.clock.timestamp());
     assert_eq!(run.calls(), ["connect", "arm", "poll"]);
@@ -338,30 +338,32 @@ async fn connecting_arms_the_watchdog_and_publishes_the_readings() {
 
 /// Verifies: device_actor.connect_fails
 #[tokio::test(start_paused = true)]
-async fn a_device_that_fails_any_step_of_connecting_is_never_published_as_connected() {
+async fn a_device_that_fails_any_step_of_connecting_is_never_published_as_available() {
     let steps = ["connect", "arm", "poll"];
     for (failing, step) in steps.iter().enumerate() {
         let run = Run::start(None);
         run.fault(step, Fault::Lost);
-        let links = run.record_links();
-        run.until(Link::Connected).await;
+        let availabilities = run.record_availabilities();
+        run.until(Availability::Available).await;
         let mut expected = steps[..=failing].to_vec();
         expected.extend(steps);
         assert_eq!(run.calls(), expected, "{step} failed");
-        let links = links.lock().unwrap_or_else(PoisonError::into_inner);
+        let availabilities = availabilities
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         assert_eq!(
-            *links,
-            [Link::Unavailable, Link::Connected],
+            *availabilities,
+            [Availability::Unavailable, Availability::Available],
             "{step} failed"
         );
     }
 }
 
-/// Runs a connected device for 60 s with these settings, and checks the actor kept to them: each arming for `timeout`,
+/// Runs an available device for 60 s with these settings, and checks the actor kept to them: each arming for `timeout`,
 /// and each arming and poll after its period, its own call and at most the other event's call in front of it.
 async fn keeps_to(timeout: f64, refresh: f64, poll: f64) {
     let run = Run::start_with(None, settings(timeout, refresh, poll));
-    run.until(Link::Connected).await;
+    run.until(Availability::Available).await;
     run.clock.sleep(seconds(60.0)).await;
     for (name, period) in [("arm", seconds(refresh)), ("poll", seconds(poll))] {
         let times = run.times(name);
@@ -398,20 +400,20 @@ async fn the_watchdog_and_the_polls_keep_to_the_settings_they_are_given() {
 
 /// Verifies: device_actor.state, device_actor.reconnect
 #[tokio::test(start_paused = true)]
-async fn a_lost_device_is_unavailable_without_readings_until_it_is_connected_again() {
-    let run = Run::connected().await;
+async fn a_lost_device_is_unavailable_without_readings_until_it_is_available_again() {
+    let run = Run::available().await;
     run.connections_fail_after(Some(seconds(2.0)));
     run.fault("poll", Fault::Lost);
-    let state = run.until(Link::Unavailable).await;
+    let state = run.until(Availability::Unavailable).await;
     assert_eq!(state.states, [], "an old reading cannot pass for a new one");
     run.connections_fail_after(None);
-    let state = run.until(Link::Connected).await;
+    let state = run.until(Availability::Available).await;
     assert_eq!(state.states, readings());
 }
 
 #[tokio::test(start_paused = true)]
 async fn requests_reach_the_device_and_are_answered() {
-    let run = Run::connected().await;
+    let run = Run::available().await;
     let mut heating = run.heating();
     heating
         .set_target_temperature(celsius(60.0))
@@ -424,7 +426,7 @@ async fn requests_reach_the_device_and_are_answered() {
 
 #[tokio::test(start_paused = true)]
 async fn a_target_off_the_limits_is_refused_before_it_reaches_the_actor() {
-    let run = Run::connected().await;
+    let run = Run::available().await;
     let result = run.heating().set_target_temperature(celsius(400.0)).await;
     assert!(
         matches!(result, Err(CapabilityError::OutOfRange(_))),
@@ -440,7 +442,7 @@ async fn a_target_off_the_limits_is_refused_before_it_reaches_the_actor() {
 /// Verifies: device_actor.read_retried
 #[tokio::test(start_paused = true)]
 async fn a_read_in_flight_is_asked_again_after_a_short_fault() {
-    let run = Run::connected().await;
+    let run = Run::available().await;
     run.fault("temperature", Fault::Lost);
     let asked = run.clock.now();
     assert_reads(run.heating().temperature().await, 21.0);
@@ -452,7 +454,7 @@ async fn a_read_in_flight_is_asked_again_after_a_short_fault() {
 /// Verifies: device_actor.read_retried
 #[tokio::test(start_paused = true)]
 async fn a_read_that_loses_the_device_twice_fails() {
-    let run = Run::connected().await;
+    let run = Run::available().await;
     run.fault("temperature", Fault::Lost);
     run.fault("temperature", Fault::Lost);
     assert_unavailable(run.heating().temperature().await);
@@ -462,12 +464,12 @@ async fn a_read_that_loses_the_device_twice_fails() {
 /// Verifies: device_actor.command_not_resent
 #[tokio::test(start_paused = true)]
 async fn a_command_in_flight_fails_at_once_and_is_never_sent_again() {
-    let run = Run::connected().await;
+    let run = Run::available().await;
     run.fault("set", Fault::Lost);
     let asked = run.clock.now();
     assert_unavailable(run.heating().set_target_temperature(celsius(60.0)).await);
     assert_near(run.clock.now() - asked, CALL);
-    run.until(Link::Connected).await;
+    run.until(Availability::Available).await;
     run.clock.sleep(seconds(60.0)).await;
     assert_eq!(run.times("set").len(), 1);
 }
@@ -475,36 +477,36 @@ async fn a_command_in_flight_fails_at_once_and_is_never_sent_again() {
 /// Verifies: device_actor.recovering, device_actor.state
 #[tokio::test(start_paused = true)]
 async fn while_recovering_the_readings_stay_and_commands_wait() {
-    let run = Run::connected().await;
+    let run = Run::available().await;
     let before = run.handle.state();
     run.fault("poll", Fault::Lost);
-    let recovering = run.until(Link::Recovering).await;
+    let recovering = run.until(Availability::Recovering).await;
     assert_eq!(recovering.states, before.states);
     assert_eq!(recovering.at, before.at, "the readings are not new");
     run.heating()
         .set_target_temperature(celsius(60.0))
         .await
         .expect("the command waits for the device");
-    assert_eq!(run.handle.state().link, Link::Connected);
+    assert_eq!(run.handle.state().availability, Availability::Available);
     assert_eq!(run.times("set").len(), 1);
 }
 
 /// Verifies: device_actor.refusal, device_actor.state
 #[tokio::test(start_paused = true)]
 async fn waiting_requests_are_refused_when_the_window_ends_even_during_an_attempt() {
-    let run = Run::connected().await;
+    let run = Run::available().await;
     run.connections_fail_after(Some(seconds(30.0)));
     run.fault("temperature", Fault::Lost);
     let asked = run.clock.now();
     let mut reader = run.heating();
     let read = tokio::spawn(async move { reader.temperature().await });
-    run.until(Link::Recovering).await;
+    run.until(Availability::Recovering).await;
     assert_unavailable(run.heating().set_target_temperature(celsius(60.0)).await);
     assert_near(run.clock.now() - asked, CALL + seconds(5.0));
     assert_unavailable(read.await.expect("the read ends"));
     assert_near(run.clock.now() - asked, CALL + seconds(5.0));
     let state = run.handle.state();
-    assert_eq!(state.link, Link::Unavailable);
+    assert_eq!(state.availability, Availability::Unavailable);
     assert_eq!(state.states, [], "an old reading cannot pass for a new one");
     assert_eq!(run.times("set"), [], "the command never reached the device");
 }
@@ -538,14 +540,14 @@ async fn attempts_to_connect_back_off_and_show_time_passing_until_the_device_ret
     );
 
     run.connections_fail_after(None);
-    run.until(Link::Connected).await;
+    run.until(Availability::Available).await;
     assert_reads(run.heating().temperature().await, 21.0);
 }
 
 /// Verifies: device_actor.garbled_replies
 #[tokio::test(start_paused = true)]
 async fn one_garbled_poll_is_ridden_out_and_three_in_a_row_drop_the_connection() {
-    let run = Run::connected().await;
+    let run = Run::available().await;
     run.fault("poll", Fault::Garbled);
     run.fault("poll", Fault::Garbled);
     run.clock.sleep(seconds(10.0)).await;
@@ -554,15 +556,15 @@ async fn one_garbled_poll_is_ridden_out_and_three_in_a_row_drop_the_connection()
     for _ in 0..3 {
         run.fault("poll", Fault::Garbled);
     }
-    run.until(Link::Recovering).await;
-    run.until(Link::Connected).await;
+    run.until(Availability::Recovering).await;
+    run.until(Availability::Available).await;
     assert_eq!(run.times("connect").len(), 2);
 }
 
 /// Verifies: device_actor.garbled_echo
 #[tokio::test(start_paused = true)]
 async fn a_garbled_watchdog_echo_is_armed_again_soon() {
-    let run = Run::connected().await;
+    let run = Run::available().await;
     run.fault("arm", Fault::Garbled);
     run.clock.sleep(seconds(7.0)).await;
     let armed = run.times("arm");
@@ -574,7 +576,7 @@ async fn a_garbled_watchdog_echo_is_armed_again_soon() {
 /// Verifies: device_actor.watchdog, device_actor.poll
 #[tokio::test(start_paused = true)]
 async fn a_flood_of_requests_holds_up_neither_the_watchdog_nor_the_polls() {
-    let run = Run::connected().await;
+    let run = Run::available().await;
     let mut clients = JoinSet::new();
     for _ in 0..16 {
         let mut heating = run.heating();
@@ -596,7 +598,7 @@ async fn a_flood_of_requests_holds_up_neither_the_watchdog_nor_the_polls() {
 /// Verifies: device_actor.withdrawn_request
 #[tokio::test(start_paused = true)]
 async fn a_request_withdrawn_before_it_starts_never_reaches_the_device() {
-    let run = Run::connected().await;
+    let run = Run::available().await;
     let mut first = run.heating();
     let busy = tokio::spawn(async move { first.temperature().await });
     run.clock.sleep(CALL / 2).await;
@@ -617,7 +619,7 @@ async fn a_request_withdrawn_before_it_starts_never_reaches_the_device() {
 /// Verifies: device_actor.whole_requests
 #[tokio::test(start_paused = true)]
 async fn a_request_that_started_runs_whole_without_its_caller() {
-    let run = Run::connected().await;
+    let run = Run::available().await;
     let mut heating = run.heating();
     let waited = run
         .clock
@@ -635,15 +637,15 @@ async fn a_request_that_started_runs_whole_without_its_caller() {
 async fn a_10_s_outage_keeps_the_watchdog_armed_within_30_s() {
     // Attempts to connect refused at once, and ones that take up to the 5 s `Driver`'s contract allows.
     for attempt in [0.0, 2.0, 5.0] {
-        let run = Run::connected().await;
+        let run = Run::available().await;
         // Off the 5 s and 1 s periods, so the outage starts between two armings.
         run.clock.sleep(seconds(12.3)).await;
         run.connections_fail_after(Some(seconds(attempt)));
         run.fault("poll", Fault::Lost);
-        run.until(Link::Recovering).await;
+        run.until(Availability::Recovering).await;
         run.clock.sleep(seconds(10.0)).await;
         run.connections_fail_after(None);
-        run.until(Link::Connected).await;
+        run.until(Availability::Available).await;
         let arms = run.times("arm");
         let longest = arms.windows(2).map(|pair| pair[1] - pair[0]).max();
         let longest = longest.expect("the watchdog was armed before and after the outage");
@@ -657,13 +659,13 @@ async fn a_10_s_outage_keeps_the_watchdog_armed_within_30_s() {
 /// Verifies: device_actor.panic
 #[tokio::test(start_paused = true)]
 async fn after_a_panic_the_same_handle_works_again() {
-    let run = Run::connected().await;
+    let run = Run::available().await;
     run.fault("set", Fault::Panic);
     assert_unavailable(run.heating().set_target_temperature(celsius(60.0)).await);
-    let state = run.until(Link::Unavailable).await;
+    let state = run.until(Availability::Unavailable).await;
     assert_eq!(state.states, []);
     assert_unavailable(run.heating().temperature().await);
-    run.until(Link::Connected).await;
+    run.until(Availability::Available).await;
     assert_reads(run.heating().temperature().await, 21.0);
     assert_eq!(run.times("set").len(), 1);
 }
@@ -675,7 +677,7 @@ async fn dropping_the_task_stops_the_actor() {
         device,
         handle,
         task,
-    } = Run::connected().await;
+    } = Run::available().await;
     drop(task);
     let mut heating = handle.heating().expect("the fake can heat");
     assert_unavailable(heating.temperature().await);

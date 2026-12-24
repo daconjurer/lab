@@ -31,7 +31,7 @@ sequenceDiagram
     A->>D: connect and set up
     A->>D: arm the watchdog
     A->>D: read the state
-    A->>W: publish: connected, with readings
+    A->>W: publish: available, with readings
     loop until a call fails
         A->>D: read the state, every poll period
         A->>W: publish it
@@ -73,32 +73,33 @@ sequenceDiagram
     H-->>C: the last state published
 ```
 
-## How the actor handles a device's link
+## How the actor sets a device's availability
 
-The actor moves the device between three links, and the handle's callers see each one in the state and in how their requests are treated.
-Each transition below names the actor's method that makes it, and the table says what goes on within each link.
+The actor moves the device between three states of availability, and the handle's callers see each one in the state and in how their requests are treated.
+Each transition below names the actor's method that makes it, and the table says what goes on within each.
+Availability is not the connection, which the transport calls the device's link: a device whose connection is lost stays recovering, and its requests wait, until its recovery window ends.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Unavailable: spawn
-    Unavailable --> Connected: reconnect
-    Connected --> Recovering: serve, the device is lost
-    Recovering --> Connected: reconnect, within the window
+    Unavailable --> Available: reconnect
+    Available --> Recovering: serve, the device is lost
+    Recovering --> Available: reconnect, within the window
     Recovering --> Unavailable: reconnect, after the window
-    Connected --> Unavailable: supervise, a panic
+    Available --> Unavailable: supervise, a panic
 ```
 
-| Link | The actor | The state | A request |
+| Availability | The actor | The state | A request |
 |---|---|---|---|
 | Unavailable | In `reconnect`: tries `connect` after each `backoff`, and publishes the device as unavailable again after each failed attempt | No readings | Refused at once with `Unavailable` |
-| Connected | In `serve`: polls at its poll period, arms the watchdog every refresh, and carries out requests one at a time | The readings of the last poll, with their time | Carried out, after the request, poll or arming under way |
+| Available | In `serve`: polls at its poll period, arms the watchdog every refresh, and carries out requests one at a time | The readings of the last poll, with their time | Carried out, after the request, poll or arming under way |
 | Recovering | In `reconnect`, for at most its recovery window (usually 5 s) from when `serve` found the device lost: tries `connect` as when unavailable | The last readings, with the time they were taken | Waits in the mailbox, and is carried out once the device is back |
 
-`connect` sets the device up, arms its watchdog and reads it back, and only then does `reconnect` publish it as connected.
+`connect` sets the device up, arms its watchdog and reads it back, and only then does `reconnect` publish it as available.
 
 The device is lost when a call to the driver fails with `Unavailable`, or when three polls in a row get a reply that makes no sense; one such reply alone keeps the connection, and an arming it garbles is tried again after a poll period.
 Then `serve` returns, and `run` opens the recovery window and publishes the device as recovering.
 
 - **Back within the window:** `serve` first asks again the read the device was lost on, once; a command that was under way has already failed with `Unavailable`, and is never sent again.
 - **Not back when the window ends,** even in the middle of an attempt to connect: `reconnect` publishes the device as unavailable, refuses the read it held and every request waiting, and refuses every later one at once.
-- **A panic, in any link:** `supervise` publishes the device as unavailable, and starts a new actor on the same channels, so the handles keep working; only the request under way is lost.
+- **A panic, whatever the availability:** `supervise` publishes the device as unavailable, and starts a new actor on the same channels, so the handles keep working; only the request under way is lost.

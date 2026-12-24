@@ -18,14 +18,14 @@ Requirements.Document document {
 }
 
 Requirements.Gateway_Requirement connect {
-  title     = "a device is connected only once it answers, set up and watched"
+  title     = "a device is available only once it answers, set up and watched"
   shape     = Requirements.Shape.Operation_Contract
   ears      = Requirements.Ears.Event_Driven
-  statement = "When a connection to the device opens, the actor sends the device's setup, arms its comms watchdog and reads its state back, in that order, and only then publishes the device as connected, with those readings, and serves requests."
+  statement = "When a connection to the device opens, the actor sends the device's setup, arms its comms watchdog and reads its state back, in that order, and only then publishes the device as available, with those readings, and serves requests."
 }
 
 Requirements.Gateway_Requirement connect_fails {
-  title     = "a device that fails to connect is never published as connected"
+  title     = "a device that fails to connect is never published as available"
   shape     = Requirements.Shape.Operation_Contract
   ears      = Requirements.Ears.Unwanted_Behaviour
   statement = "If connecting, the setup, the arming of the watchdog or the first reading fails, then the device stays unavailable, and the actor tries again from connecting."
@@ -39,10 +39,10 @@ Requirements.Gateway_Requirement state {
 }
 
 Requirements.Gateway_Requirement poll {
-  title     = "a connected device is read at its poll period"
+  title     = "an available device is read at its poll period"
   shape     = Requirements.Shape.Operation_Contract
   ears      = Requirements.Ears.State_Driven
-  statement = '''While the device is connected, the actor reads its state its poll period (1 s) after the last reading ended, delayed by at most the request and the arming of the watchdog under way, however many requests wait, and publishes it.
+  statement = '''While the device is available, the actor reads its state its poll period (1 s) after the last reading ended, delayed by at most the request and the arming of the watchdog under way, however many requests wait, and publishes it.
     The delay is bounded because each of those ends by itself, by `Driver`'s contract.'''
 }
 
@@ -53,12 +53,12 @@ Requirements.Gateway_Requirement watchdog {
   ears      = Requirements.Ears.State_Driven
   category  = Requirements.Category.Safety
   tier      = Requirements.Tier.Invariant
-  statement = '''While the device is connected, the actor arms its comms watchdog for its settings' timeout (30 s) on connecting, and again every refresh (5 s), delayed by at most the request or the reading under way, however many requests wait.
+  statement = '''While the device is available, the actor arms its comms watchdog for its settings' timeout (30 s) on connecting, and again every refresh (5 s), delayed by at most the request or the reading under way, however many requests wait.
     So when the actor stops, the device reaches its own safe state within the timeout of the last arming plus `WATCHDOG_MARGIN`, by `CommsWatchdog`'s contract.'''
 }
 
 Requirements.Gateway_Requirement reconnect {
-  title      = "a device that comes back is connected again"
+  title      = "a device that comes back is available again"
   shape      = Requirements.Shape.Liveness
   ongoing    = "the device is recovering or unavailable, and the actor keeps trying to connect to it."
   eventually = "once the device answers again, the actor connects to it (`device_actor.connect`) and serves requests, however long it was gone."

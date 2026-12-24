@@ -16,20 +16,20 @@ Tests:
 - `crates/lab-gateway/tests/device_actor.rs`: the actor and its handle over a scripted driver, on a virtual clock.
 
 <a id="device_actor.connect"></a>
-## device_actor.connect: a device is connected only once it answers, set up and watched
+## device_actor.connect: a device is available only once it answers, set up and watched
 
 - **Shape:** Operation contract.
 - **EARS pattern:** Event-driven.
-- **Requirement:** When a connection to the device opens, the actor sends the device's setup, arms its comms watchdog and reads its state back, in that order, and only then publishes the device as connected, with those readings, and serves requests.
+- **Requirement:** When a connection to the device opens, the actor sends the device's setup, arms its comms watchdog and reads its state back, in that order, and only then publishes the device as available, with those readings, and serves requests.
 - **Verified by:** `connecting_arms_the_watchdog_and_publishes_the_readings` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.connect_fails"></a>
-## device_actor.connect_fails: a device that fails to connect is never published as connected
+## device_actor.connect_fails: a device that fails to connect is never published as available
 
 - **Shape:** Operation contract.
 - **EARS pattern:** Unwanted behaviour.
 - **Requirement:** If connecting, the setup, the arming of the watchdog or the first reading fails, then the device stays unavailable, and the actor tries again from connecting.
-- **Verified by:** `a_device_that_fails_any_step_of_connecting_is_never_published_as_connected` in `crates/lab-gateway/tests/device_actor.rs`.
+- **Verified by:** `a_device_that_fails_any_step_of_connecting_is_never_published_as_available` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.state"></a>
 ## device_actor.state: the published state never passes an old reading for a current one
@@ -37,14 +37,14 @@ Tests:
 - **Shape:** State invariant.
 - **EARS pattern:** Ubiquitous.
 - **Requirement:** Every state the actor publishes carries the time its readings were taken: a recovering device keeps its last readings, with the time they were taken, and an unavailable device has none.
-- **Verified by:** `connecting_arms_the_watchdog_and_publishes_the_readings`, `the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_second`, `a_lost_device_is_unavailable_without_readings_until_it_is_connected_again`, `while_recovering_the_readings_stay_and_commands_wait`, `waiting_requests_are_refused_when_the_window_ends_even_during_an_attempt` in `crates/lab-gateway/tests/device_actor.rs`.
+- **Verified by:** `connecting_arms_the_watchdog_and_publishes_the_readings`, `the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_second`, `a_lost_device_is_unavailable_without_readings_until_it_is_available_again`, `while_recovering_the_readings_stay_and_commands_wait`, `waiting_requests_are_refused_when_the_window_ends_even_during_an_attempt` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.poll"></a>
-## device_actor.poll: a connected device is read at its poll period
+## device_actor.poll: an available device is read at its poll period
 
 - **Shape:** Operation contract.
 - **EARS pattern:** State-driven.
-- **Requirement:** While the device is connected, the actor reads its state its poll period (1 s) after the last reading ended, delayed by at most the request and the arming of the watchdog under way, however many requests wait, and publishes it.
+- **Requirement:** While the device is available, the actor reads its state its poll period (1 s) after the last reading ended, delayed by at most the request and the arming of the watchdog under way, however many requests wait, and publishes it.
   The delay is bounded because each of those ends by itself, by `Driver`'s contract.
 - **Verified by:** `the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_second`, `the_watchdog_and_the_polls_keep_to_the_settings_they_are_given`, `a_flood_of_requests_holds_up_neither_the_watchdog_nor_the_polls` in `crates/lab-gateway/tests/device_actor.rs`.
 
@@ -55,18 +55,18 @@ Tests:
 - **EARS pattern:** State-driven.
 - **Category:** Safety.
 - **Verification tier:** Invariant.
-- **Requirement:** While the device is connected, the actor arms its comms watchdog for its settings' timeout (30 s) on connecting, and again every refresh (5 s), delayed by at most the request or the reading under way, however many requests wait.
+- **Requirement:** While the device is available, the actor arms its comms watchdog for its settings' timeout (30 s) on connecting, and again every refresh (5 s), delayed by at most the request or the reading under way, however many requests wait.
   So when the actor stops, the device reaches its own safe state within the timeout of the last arming plus `WATCHDOG_MARGIN`, by `CommsWatchdog`'s contract.
 - **Verified by:** `the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_second`, `the_watchdog_and_the_polls_keep_to_the_settings_they_are_given`, `a_flood_of_requests_holds_up_neither_the_watchdog_nor_the_polls` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.reconnect"></a>
-## device_actor.reconnect: a device that comes back is connected again
+## device_actor.reconnect: a device that comes back is available again
 
 - **Shape:** Liveness/Procedural.
 - **EARS pattern:** none.
 - **Ongoing condition:** the device is recovering or unavailable, and the actor keeps trying to connect to it.
 - **Eventually:** once the device answers again, the actor connects to it ([`device_actor.connect`](#device_actor.connect)) and serves requests, however long it was gone.
-- **Verified by:** `a_lost_device_is_unavailable_without_readings_until_it_is_connected_again`, `attempts_to_connect_back_off_and_show_time_passing_until_the_device_returns` in `crates/lab-gateway/tests/device_actor.rs`.
+- **Verified by:** `a_lost_device_is_unavailable_without_readings_until_it_is_available_again`, `attempts_to_connect_back_off_and_show_time_passing_until_the_device_returns` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.backoff"></a>
 ## device_actor.backoff: attempts to connect back off, and the state shows time passing

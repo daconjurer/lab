@@ -110,8 +110,8 @@ pub type StirringHandle = Offered<StirringLimits, StirringRequests>;
 
 /// A device's [`Heating`], carried out by its actor, one request at a time.
 ///
-/// While the device is [recovering](super::Link::Recovering) a request waits for it; once it is
-/// [unavailable](super::Link::Unavailable) a request fails at once.
+/// While the device is [recovering](super::Availability::Recovering) a request waits for it; once it is
+/// [unavailable](super::Availability::Unavailable) a request fails at once.
 /// A caller that stops waiting before its request starts withdraws it; once started, it runs whole.
 ///
 /// It is a clone of its device's one mailbox sender, the same as the device's other capabilities hold, so requests to
@@ -211,7 +211,7 @@ mod tests {
     use lab_quantities::{Limits, Temperature};
 
     use super::*;
-    use crate::cell::Link;
+    use crate::cell::Availability;
 
     #[test]
     fn a_handle_tells_what_the_device_is_and_its_latest_state() {
@@ -225,7 +225,7 @@ mod tests {
         })];
         let unavailable = DeviceState {
             at: SystemTime::UNIX_EPOCH,
-            link: Link::Unavailable,
+            availability: Availability::Unavailable,
             states: Vec::new(),
         };
         let (publisher, state) = watch::channel(unavailable.clone());
@@ -238,17 +238,17 @@ mod tests {
         assert_eq!(handle.capabilities(), &capabilities);
         assert_eq!(handle.state(), unavailable);
 
-        let connected = DeviceState {
+        let available = DeviceState {
             at: SystemTime::UNIX_EPOCH + Duration::from_secs(1),
-            link: Link::Connected,
+            availability: Availability::Available,
             states: vec![CapabilityState::Heating(HeatingState {
                 target: celsius(80),
                 temperature: celsius(22),
             })],
         };
-        publisher.send_replace(connected.clone());
+        publisher.send_replace(available.clone());
         drop(publisher);
-        assert_eq!(handle.state(), connected);
-        assert_eq!(clone.state(), connected);
+        assert_eq!(handle.state(), available);
+        assert_eq!(clone.state(), available);
     }
 }

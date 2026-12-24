@@ -4,9 +4,9 @@
 //! its [`StateSettings`] give and publishes it; keeps its comms watchdog armed, as its [`WatchdogSettings`] say; and reconnects when the device stops answering.
 //! Every timer runs on the clock it is given.
 //!
-//! A device that stops answering is [recovering](Link::Recovering) for its [`StateSettings`]' recovery window: requests wait for it, so a
+//! A device that stops answering is [recovering](Availability::Recovering) for its [`StateSettings`]' recovery window: requests wait for it, so a
 //! short fault reaches no caller but the one whose command it interrupted.
-//! After that it is [unavailable](Link::Unavailable) and requests fail at once, so a command never lands long after it
+//! After that it is [unavailable](Availability::Unavailable) and requests fail at once, so a command never lands long after it
 //! was asked for; the actor keeps reconnecting for as long as it takes.
 
 use std::pin::pin;
@@ -21,7 +21,7 @@ use tokio::sync::{Mutex, mpsc, watch};
 use tokio::task::JoinSet;
 
 use super::request::{Handled, Request};
-use super::{DeviceHandle, DeviceId, DeviceState, Link};
+use super::{Availability, DeviceHandle, DeviceId, DeviceState};
 
 /// How the actor keeps the published state current, and how long it waits for a lost device.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -95,7 +95,7 @@ pub struct DeviceTask(#[expect(dead_code, reason = "held to stop the actor on dr
 
 /// Starts the actor of the device `id`, and returns the handle to it.
 /// `watchdog` must be made from the driver's [`CommsWatchdogLimits`](lab_capabilities::CommsWatchdogLimits).
-/// The device starts [unavailable](Link::Unavailable), and the actor connects at once.
+/// The device starts [unavailable](Availability::Unavailable), and the actor connects at once.
 pub fn spawn<D: Driver + CommsWatchdog>(
     id: DeviceId,
     config: D::Config,
@@ -170,7 +170,7 @@ fn backoff(attempt: u32) -> Duration {
     }
 }
 
-/// The actor's end of the state channel: one method per link the device is published with, each stamped with the time.
+/// The actor's end of the state channel: one method per availability the device is published with, each stamped with the time.
 /// The supervisor and each actor it starts publish through clones of it.
 #[derive(Clone)]
 struct StatePublisher {
@@ -187,10 +187,10 @@ impl StatePublisher {
 
     /// The device answered, with these readings.
     // Implements: device_actor.state
-    fn connected(&self, states: Vec<CapabilityState>) {
+    fn available(&self, states: Vec<CapabilityState>) {
         self.sender.send_replace(DeviceState {
             at: self.clock.timestamp(),
-            link: Link::Connected,
+            availability: Availability::Available,
             states,
         });
     }
@@ -199,7 +199,7 @@ impl StatePublisher {
     // Implements: device_actor.state
     fn recovering(&self) {
         self.sender
-            .send_modify(|state| state.link = Link::Recovering);
+            .send_modify(|state| state.availability = Availability::Recovering);
     }
 
     /// The device is not there: no readings.
@@ -212,13 +212,13 @@ impl StatePublisher {
     fn unavailable_state(clock: Clock) -> DeviceState {
         DeviceState {
             at: clock.timestamp(),
-            link: Link::Unavailable,
+            availability: Availability::Unavailable,
             states: Vec::new(),
         }
     }
 }
 
-/// What the actor does next while connected.
+/// What the actor does next while the device is available.
 enum Event {
     RefreshWatchdog,
     Poll,
@@ -286,7 +286,7 @@ impl<D: Driver + CommsWatchdog> DeviceActor<'_, D> {
             };
             match connected {
                 Ok((driver, readings)) => {
-                    self.publisher.connected(readings);
+                    self.publisher.available(readings);
                     return driver;
                 }
                 Err(error) => {
@@ -348,7 +348,7 @@ impl<D: Driver + CommsWatchdog> DeviceActor<'_, D> {
                         return None;
                     }
                     if let Ok(readings) = readings {
-                        self.publisher.connected(readings);
+                        self.publisher.available(readings);
                         bad_polls = 0;
                         // The connection works, so the next fault starts its backoff afresh.
                         self.attempt = 1;
