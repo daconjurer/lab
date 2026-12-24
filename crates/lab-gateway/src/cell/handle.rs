@@ -52,6 +52,11 @@ impl DeviceHandle {
     pub fn state(&self) -> DeviceState {
         self.state.borrow().clone()
     }
+
+    /// The states as they are published, for whoever needs to see each change.
+    pub fn states(&self) -> watch::Receiver<DeviceState> {
+        self.state.clone()
+    }
 }
 
 #[cfg(test)]

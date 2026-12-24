@@ -17,8 +17,19 @@ use crate::{
 ///
 /// An `Offered` owns its device, so it offers one capability of it: a device that has several is offered once per
 /// capability, through as many handles as it takes to reach it, as the gateway does through its device actor.
+///
+/// The limits must be valid for the device ([`LimitsOf`]), so a device that cannot heat is never offered with heating
+/// limits, not even as a type:
+///
+/// ```compile_fail,E0277
+/// use lab_capabilities::{HeatingLimits, Offered};
+///
+/// struct Thermometer;
+///
+/// fn offer(_: Offered<HeatingLimits, Thermometer>) {}
+/// ```
 #[derive(Debug, Clone)]
-pub struct Offered<L, D> {
+pub struct Offered<L: LimitsOf<D>, D> {
     limits: L,
     device: D,
 }

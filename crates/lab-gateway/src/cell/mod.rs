@@ -2,6 +2,7 @@
 //!
 //! Everything outside the core reaches a device through its [`DeviceHandle`].
 
+pub mod actor;
 mod handle;
 
 use std::error::Error;

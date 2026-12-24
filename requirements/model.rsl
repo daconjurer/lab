@@ -91,6 +91,8 @@ checks Requirement {
 
 type Transport_Requirement extends Requirement {}
 
+type Gateway_Requirement extends Requirement {}
+
 type Device_Requirement extends Requirement {
   relies_on  optional Assumption [1 .. *]
   standalone optional String
