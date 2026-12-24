@@ -293,13 +293,13 @@ async fn survives(fault: FaultKind) {
     assert_eq!(run.shows("heating"), "on");
 }
 
-/// Verifies: device_actor.refusal, device_actor.reconnect, device_actor.outage
+/// Verifies: device_actor.refusal, device_actor.refused, device_actor.reconnect, device_actor.outage
 #[tokio::test]
 async fn an_offline_device_becomes_unavailable_and_comes_back() {
     survives(FaultKind::Offline).await;
 }
 
-/// Verifies: device_actor.refusal, device_actor.reconnect, device_actor.outage
+/// Verifies: device_actor.refusal, device_actor.refused, device_actor.reconnect, device_actor.outage
 #[tokio::test]
 async fn a_silent_device_becomes_unavailable_and_comes_back() {
     survives(FaultKind::NoReply).await;

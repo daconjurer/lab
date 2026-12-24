@@ -21,7 +21,7 @@ Tests:
 
 - **Shape:** Operation contract.
 - **EARS pattern:** Event-driven.
-- **Requirement:** When a connection to the device opens, the actor sends the device's setup, arms its comms watchdog and reads its state back, in that order, and only then publishes the device as available, with those readings, and serves requests.
+- **Requirement:** When a connection to the device opens, the actor sends the device's setup, arms its comms watchdog and reads its state back, in that order, and only then publishes the device as available, with those readings.
 - **Verified by:** `connecting_arms_the_watchdog_and_publishes_the_readings` in `crates/lab-gateway/tests/device_actor.rs`; `connecting_sets_the_device_up_and_reads_it_back` in `crates/lab-gateway/tests/ika_rct_digital.rs`.
 
 <a id="device_actor.connect_fails"></a>
@@ -121,8 +121,36 @@ Tests:
 - **EARS pattern:** Unwanted behaviour.
 - **Category:** Fault tolerance.
 - **Verification tier:** Invariant.
-- **Requirement:** If the actor has not reconnected its recovery window (5 s) after it found the device lost, even in the middle of an attempt to connect, then it publishes the device as unavailable and refuses every waiting request with `CapabilityError::Unavailable`, and every later one at once, until the device is back.
-- **Verified by:** `waiting_requests_are_refused_when_the_window_ends_even_during_an_attempt`, `while_unavailable_requests_fail_at_once` in `crates/lab-gateway/tests/device_actor.rs`; `an_offline_device_becomes_unavailable_and_comes_back`, `a_silent_device_becomes_unavailable_and_comes_back` in `crates/lab-gateway/tests/ika_rct_digital.rs`.
+- **Requirement:** If the actor has not reconnected its recovery window (5 s) after it found the device lost, even in the middle of an attempt to connect, then it publishes the device as unavailable and refuses every waiting request with `CapabilityError::Unavailable`.
+- **Verified by:** `waiting_requests_are_refused_when_the_window_ends_even_during_an_attempt` in `crates/lab-gateway/tests/device_actor.rs`; `an_offline_device_becomes_unavailable_and_comes_back`, `a_silent_device_becomes_unavailable_and_comes_back` in `crates/lab-gateway/tests/ika_rct_digital.rs`.
+
+<a id="device_actor.refused"></a>
+## device_actor.refused: an unavailable device refuses requests at once
+
+- **Shape:** Operation contract.
+- **EARS pattern:** State-driven.
+- **Category:** Fault tolerance.
+- **Verification tier:** Invariant.
+- **Requirement:** While the device is unavailable, whether the actor has yet to connect to it for the first time or its recovery window has ended, every request fails at once with `CapabilityError::Unavailable` and sends nothing to the device.
+- **Verified by:** `while_unavailable_requests_fail_at_once` in `crates/lab-gateway/tests/device_actor.rs`; `an_offline_device_becomes_unavailable_and_comes_back`, `a_silent_device_becomes_unavailable_and_comes_back` in `crates/lab-gateway/tests/ika_rct_digital.rs`.
+
+<a id="device_actor.served"></a>
+## device_actor.served: an available device carries out requests
+
+- **Shape:** Operation contract.
+- **EARS pattern:** State-driven.
+- **Requirement:** While the device is available, the actor carries out every request it receives on the device, and answers it with the driver's result.
+- **Verified by:** `requests_reach_the_device_and_are_answered` in `crates/lab-gateway/tests/device_actor.rs`.
+
+<a id="device_actor.lost"></a>
+## device_actor.lost: a device that stops answering is recovering, not available
+
+- **Shape:** Operation contract.
+- **EARS pattern:** Unwanted behaviour.
+- **Category:** Fault tolerance.
+- **Verification tier:** Invariant.
+- **Requirement:** If a call to the driver fails with `CapabilityError::Unavailable` while the device is available, then the actor drops the connection, publishes the device as recovering, and opens its recovery window.
+- **Verified by:** `while_recovering_the_readings_stay_and_commands_wait`, `a_device_lost_on_any_call_is_recovering` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.recovering"></a>
 ## device_actor.recovering: requests wait out a short fault
@@ -151,7 +179,7 @@ Tests:
 - **EARS pattern:** Unwanted behaviour.
 - **Category:** Fault tolerance.
 - **Verification tier:** Invariant.
-- **Requirement:** If a reading of the state fails because a reply makes no sense, then the actor keeps the connection; if three in a row do, then it drops the connection and recovers the device as if it had stopped answering.
+- **Requirement:** If a reading of the state fails because a reply makes no sense, then the actor keeps the connection; if three in a row do, then it drops the connection and recovers the device as if it had stopped answering ([`device_actor.lost`](#device_actor.lost)).
 - **Verified by:** `one_garbled_poll_is_ridden_out_and_three_in_a_row_drop_the_connection` in `crates/lab-gateway/tests/device_actor.rs`; `garbage_once_keeps_the_connection_and_garbage_for_long_drops_it` in `crates/lab-gateway/tests/ika_rct_digital.rs`.
 
 <a id="device_actor.garbled_echo"></a>
@@ -165,11 +193,29 @@ Tests:
 - **Verified by:** `a_garbled_watchdog_echo_is_armed_again_soon` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.panic"></a>
-## device_actor.panic: a panic costs one request, not the device
+## device_actor.panic: a panic costs at most one request, not the device
 
 - **Shape:** Operation contract.
 - **EARS pattern:** Unwanted behaviour.
 - **Category:** Fault tolerance.
 - **Verification tier:** Invariant.
-- **Requirement:** If the actor panics during a request, then that request fails with `CapabilityError::Unavailable`, the device is published as unavailable, and a new actor connects to it and serves the same handles.
-- **Verified by:** `after_a_panic_the_same_handle_works_again` in `crates/lab-gateway/tests/device_actor.rs`.
+- **Requirement:** If the actor panics, whatever its availability and during any call to the driver, then the request under way, if any, fails with `CapabilityError::Unavailable`, the device is published as unavailable, and a new actor connects to it and serves the same handles.
+- **Verified by:** `a_panic_outside_a_request_restarts_the_actor`, `after_a_panic_the_same_handle_works_again` in `crates/lab-gateway/tests/device_actor.rs`.
+
+<a id="device_actor.stopped"></a>
+## device_actor.stopped: a stopped actor leaves the device to its watchdog
+
+- **Shape:** Operation contract.
+- **EARS pattern:** Event-driven.
+- **Category:** Safety.
+- **Verification tier:** Invariant.
+- **Requirement:** When the actor's task is dropped, whatever its availability, the actor sends the device nothing more and never connects to it again, so the device is left to its comms watchdog.
+- **Verified by:** `dropping_the_task_stops_the_actor` in `crates/lab-gateway/tests/device_actor.rs`.
+
+<a id="device_actor.stopped_unavailable"></a>
+## device_actor.stopped_unavailable: a device whose actor is stopped is never read as available
+
+- **Shape:** Operation contract.
+- **EARS pattern:** Event-driven.
+- **Requirement:** When the actor's task is dropped, the device is published as unavailable, with no readings, for good, and every request through its handles fails with `CapabilityError::Unavailable`.
+- **Verified by:** `dropping_the_task_stops_the_actor` in `crates/lab-gateway/tests/device_actor.rs`.

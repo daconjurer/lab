@@ -411,6 +411,7 @@ async fn a_lost_device_is_unavailable_without_readings_until_it_is_available_aga
     assert_eq!(state.states, readings());
 }
 
+/// Verifies: device_actor.served
 #[tokio::test(start_paused = true)]
 async fn requests_reach_the_device_and_are_answered() {
     let run = Run::available().await;
@@ -474,7 +475,7 @@ async fn a_command_in_flight_fails_at_once_and_is_never_sent_again() {
     assert_eq!(run.times("set").len(), 1);
 }
 
-/// Verifies: device_actor.recovering, device_actor.state
+/// Verifies: device_actor.recovering, device_actor.lost, device_actor.state
 #[tokio::test(start_paused = true)]
 async fn while_recovering_the_readings_stay_and_commands_wait() {
     let run = Run::available().await;
@@ -511,7 +512,7 @@ async fn waiting_requests_are_refused_when_the_window_ends_even_during_an_attemp
     assert_eq!(run.times("set"), [], "the command never reached the device");
 }
 
-/// Verifies: device_actor.refusal
+/// Verifies: device_actor.refused
 #[tokio::test(start_paused = true)]
 async fn while_unavailable_requests_fail_at_once() {
     let run = Run::start(Some(seconds(30.0)));
@@ -656,6 +657,66 @@ async fn a_10_s_outage_keeps_the_watchdog_armed_within_30_s() {
     }
 }
 
+/// Verifies: device_actor.lost
+#[tokio::test(start_paused = true)]
+async fn a_device_lost_on_any_call_is_recovering() {
+    for call in ["poll", "arm", "temperature"] {
+        let run = Run::available().await;
+        let availabilities = run.record_availabilities();
+        run.fault(call, Fault::Lost);
+        // A read for the request to lose the device on; the polls and the armings come by themselves.
+        let mut reader = run.heating();
+        let read = tokio::spawn(async move { reader.temperature().await });
+        run.until(Availability::Recovering).await;
+        run.until(Availability::Available).await;
+        read.await
+            .expect("the read ends")
+            .expect("the read is asked again");
+        let availabilities = availabilities
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(
+            *availabilities,
+            [
+                Availability::Available,
+                Availability::Recovering,
+                Availability::Available
+            ],
+            "lost on {call}"
+        );
+    }
+}
+
+/// Verifies: device_actor.panic
+#[tokio::test(start_paused = true)]
+async fn a_panic_outside_a_request_restarts_the_actor() {
+    // While connecting, and once available, from a poll and from an arming.
+    for (available, call) in [(false, "connect"), (true, "poll"), (true, "arm")] {
+        let run = if available {
+            Run::available().await
+        } else {
+            Run::start(None)
+        };
+        let availabilities = run.record_availabilities();
+        run.fault(call, Fault::Panic);
+        run.until(Availability::Unavailable).await;
+        run.until(Availability::Available).await;
+        assert_eq!(
+            run.times("connect").len(),
+            2,
+            "a new actor connected after {call}"
+        );
+        assert_reads(run.heating().temperature().await, 21.0);
+        assert!(
+            availabilities
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .ends_with(&[Availability::Unavailable, Availability::Available]),
+            "panicked in {call}"
+        );
+    }
+}
+
 /// Verifies: device_actor.panic
 #[tokio::test(start_paused = true)]
 async fn after_a_panic_the_same_handle_works_again() {
@@ -670,6 +731,7 @@ async fn after_a_panic_the_same_handle_works_again() {
     assert_eq!(run.times("set").len(), 1);
 }
 
+/// Verifies: device_actor.stopped, device_actor.stopped_unavailable
 #[tokio::test(start_paused = true)]
 async fn dropping_the_task_stops_the_actor() {
     let Run {
@@ -678,7 +740,15 @@ async fn dropping_the_task_stops_the_actor() {
         handle,
         task,
     } = Run::available().await;
+    let mut states = handle.states();
     drop(task);
+    let state = states
+        .wait_for(|state| state.availability == Availability::Unavailable)
+        .await
+        .expect("the stopped actor published the device as unavailable")
+        .clone();
+    assert_eq!(state.states, []);
+    assert_eq!(handle.state(), state);
     let mut heating = handle.heating().expect("the fake can heat");
     assert_unavailable(heating.temperature().await);
     let calls = lock(&device).calls.len();
