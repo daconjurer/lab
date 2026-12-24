@@ -76,13 +76,7 @@ impl DeviceHandle {
 
     /// The device's heating, if it has it, held to the limits its driver declares.
     pub fn heating(&self) -> Option<HeatingHandle> {
-        let limits = self
-            .capabilities
-            .iter()
-            .find_map(|capability| match capability {
-                Capability::Heating(limits) => Some(*limits),
-                Capability::Stirring(_) => None,
-            })?;
+        let limits = self.limits()?;
         Some(Offered::with_limits(
             limits,
             HeatingRequests(self.requests.clone()),
@@ -91,17 +85,19 @@ impl DeviceHandle {
 
     /// The device's stirring, if it has it, held to the limits its driver declares.
     pub fn stirring(&self) -> Option<StirringHandle> {
-        let limits = self
-            .capabilities
-            .iter()
-            .find_map(|capability| match capability {
-                Capability::Stirring(limits) => Some(*limits),
-                Capability::Heating(_) => None,
-            })?;
+        let limits = self.limits()?;
         Some(Offered::with_limits(
             limits,
             StirringRequests(self.requests.clone()),
         ))
+    }
+
+    /// The limits of the one capability whose limits are `L`, if the device has it: each capability's limits know
+    /// their own variant of [`Capability`], so no capability names another.
+    fn limits<L: TryFrom<Capability>>(&self) -> Option<L> {
+        self.capabilities
+            .iter()
+            .find_map(|&capability| L::try_from(capability).ok())
     }
 }
 

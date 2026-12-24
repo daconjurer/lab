@@ -347,6 +347,31 @@ pub enum Capability {
     Stirring(StirringLimits),
 }
 
+/// The heating limits of a [`Capability`], to find one in a device's list without naming the other capabilities; any
+/// other capability comes back as the error.
+impl TryFrom<Capability> for HeatingLimits {
+    type Error = Capability;
+
+    fn try_from(capability: Capability) -> Result<Self, Capability> {
+        match capability {
+            Capability::Heating(limits) => Ok(limits),
+            other => Err(other),
+        }
+    }
+}
+
+/// The stirring limits of a [`Capability`], as for [`HeatingLimits`].
+impl TryFrom<Capability> for StirringLimits {
+    type Error = Capability;
+
+    fn try_from(capability: Capability) -> Result<Self, Capability> {
+        match capability {
+            Capability::Stirring(limits) => Ok(limits),
+            other => Err(other),
+        }
+    }
+}
+
 /// The state of one of a device's [capabilities](Capability), as the device reported it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CapabilityState {
