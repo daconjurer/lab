@@ -131,6 +131,12 @@ impl fmt::Display for AnyOffStep {
 ///
 /// The host arms it on every connect and re-arms it well within the timeout; it is not exposed to clients.
 /// A device without one keeps doing what it was last told when the host goes silent, and does not implement this.
+///
+/// It is the backstop for when the host itself is gone, and it knows no context: one safe state, whatever the device
+/// was doing.
+/// While the host runs, what it does about a lost link or a lost client is the run's safe policy, which knows the
+/// context, and may as well hold a device as stop it; that is the host's, not this trait's, and covers every device,
+/// with or without a watchdog of its own.
 pub trait CommsWatchdog {
     /// Arms the watchdog with `timeout`, or re-arms it: the host must call this again within `timeout`.
     /// The timeout is within the [`CommsWatchdogLimits`] of the device, as [`Offered`] checks; one finer than the

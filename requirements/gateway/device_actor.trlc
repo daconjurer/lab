@@ -6,7 +6,10 @@ Requirements.Document document {
   intro = '''What the gateway promises whoever commands a device through it, whatever the device: the device actor in `lab-gateway`, module `cell::actor`, which owns a device's driver, and the `DeviceHandle` that reaches it.
     These promises sit above any one device, so they refine nothing.
     Two contracts they rest on are traits' and sit outside these requirements, so they are named where they are used: `Driver`'s, that every call to a driver ends by itself within a bound its device's requirements state, and `CommsWatchdog`'s, that a device whose watchdog is not re-armed in time reaches its own safe state within the timeout plus `WATCHDOG_MARGIN`.
-    Every device the actor runs has a comms watchdog.
+    Comms-loss safety has two layers, and `device_actor.watchdog` and `device_actor.outage` serve the second.
+    While the gateway runs, it watches every device, and the run's safe policy decides, in context, what each one does when a device or the client is lost; that layer is planned in VS-735.
+    When the gateway itself is gone, only a device's own comms watchdog can act, with one fixed safe state, and the actor keeps it armed.
+    Until the first layer exists, the actor runs only devices with a comms watchdog: `spawn` requires `CommsWatchdog`, so the compiler checks it.
     The periods are the actor's settings, `WatchdogSettings` and `StateSettings`, which the cell's configuration sets for each device; the numbers below are the ones the tests run with, the gateway's usual 30 s watchdog armed every 5 s, and a poll every second.
 
     Tests:
