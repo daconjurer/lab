@@ -26,7 +26,11 @@ toml = "1"
 [dev-dependencies]
 lab-capabilities = { path = "../lab-capabilities", features = ["conformance"] }
 labsim = { path = "../labsim" }
-tokio = { version = "1", features = ["test-util"] }
+tokio = { version = "1", features = ["process", "test-util"] }
+
+[[test]]
+name = "binary"
+required-features = ["ika-rct-digital"]
 
 [[test]]
 name = "ika_rct_digital"
