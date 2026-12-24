@@ -6,7 +6,7 @@ use lab_capabilities::{
 use lab_quantities::{RotationalSpeed, Temperature};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use super::request::{HeatingRequest, Reply, Request, StirringRequest, unavailable};
+use super::request::{HeatingRequest, Request, Responder, StirringRequest, unavailable};
 use super::{DeviceId, DeviceState};
 
 /// A device of the cell, whatever its driver: what it is, what it can do, and its latest state.
@@ -113,6 +113,11 @@ pub type StirringHandle = Offered<StirringLimits, StirringRequests>;
 /// While the device is [recovering](super::Link::Recovering) a request waits for it; once it is
 /// [unavailable](super::Link::Unavailable) a request fails at once.
 /// A caller that stops waiting before its request starts withdraws it; once started, it runs whole.
+///
+/// It is a clone of its device's one mailbox sender, the same as the device's other capabilities hold, so requests to
+/// every capability of a device queue in one order.
+/// It is the same type for every device: it only sends requests, and which device carries them out, and whether it can,
+/// is decided behind the mailbox by the device's driver.
 #[derive(Debug, Clone)]
 pub struct HeatingRequests(mpsc::Sender<Request>);
 
@@ -120,18 +125,18 @@ pub struct HeatingRequests(mpsc::Sender<Request>);
 #[derive(Debug, Clone)]
 pub struct StirringRequests(mpsc::Sender<Request>);
 
-/// Sends the request `request` builds around a new reply channel, and waits for its answer.
+/// Sends the request `request` builds around a new [`Responder`], and returns the response the actor sends through it.
 async fn ask<T>(
     requests: &mpsc::Sender<Request>,
-    request: impl FnOnce(Reply<T>) -> Request,
+    request: impl FnOnce(Responder<T>) -> Request,
 ) -> Result<T, CapabilityError> {
-    let (reply, answer) = oneshot::channel();
+    let (responder, response) = oneshot::channel();
     requests
-        .send(request(reply))
+        .send(request(responder))
         .await
         .map_err(|_| unavailable())?;
-    // The actor drops a request unanswered only if it stopped, or panicked while carrying it out.
-    answer.await.unwrap_or_else(|_| {
+    // The actor drops a request without a response only if it stopped, or panicked while carrying it out.
+    response.await.unwrap_or_else(|_| {
         Err(CapabilityError::Unavailable(
             "the device's actor stopped during the request".into(),
         ))
@@ -140,29 +145,29 @@ async fn ask<T>(
 
 impl Heating for HeatingRequests {
     async fn set_target_temperature(&mut self, target: Temperature) -> Result<(), CapabilityError> {
-        ask(&self.0, |reply| {
-            Request::Heating(HeatingRequest::SetTarget(target, reply))
+        ask(&self.0, |responder| {
+            Request::Heating(HeatingRequest::SetTarget(target, responder))
         })
         .await
     }
 
     async fn stop_heating(&mut self) -> Result<(), CapabilityError> {
-        ask(&self.0, |reply| {
-            Request::Heating(HeatingRequest::Stop(reply))
+        ask(&self.0, |responder| {
+            Request::Heating(HeatingRequest::Stop(responder))
         })
         .await
     }
 
     async fn target_temperature(&mut self) -> Result<Temperature, CapabilityError> {
-        ask(&self.0, |reply| {
-            Request::Heating(HeatingRequest::Target(reply))
+        ask(&self.0, |responder| {
+            Request::Heating(HeatingRequest::Target(responder))
         })
         .await
     }
 
     async fn temperature(&mut self) -> Result<Temperature, CapabilityError> {
-        ask(&self.0, |reply| {
-            Request::Heating(HeatingRequest::Temperature(reply))
+        ask(&self.0, |responder| {
+            Request::Heating(HeatingRequest::Temperature(responder))
         })
         .await
     }
@@ -170,29 +175,29 @@ impl Heating for HeatingRequests {
 
 impl Stirring for StirringRequests {
     async fn set_target_speed(&mut self, target: RotationalSpeed) -> Result<(), CapabilityError> {
-        ask(&self.0, |reply| {
-            Request::Stirring(StirringRequest::SetTarget(target, reply))
+        ask(&self.0, |responder| {
+            Request::Stirring(StirringRequest::SetTarget(target, responder))
         })
         .await
     }
 
     async fn stop_stirring(&mut self) -> Result<(), CapabilityError> {
-        ask(&self.0, |reply| {
-            Request::Stirring(StirringRequest::Stop(reply))
+        ask(&self.0, |responder| {
+            Request::Stirring(StirringRequest::Stop(responder))
         })
         .await
     }
 
     async fn target_speed(&mut self) -> Result<RotationalSpeed, CapabilityError> {
-        ask(&self.0, |reply| {
-            Request::Stirring(StirringRequest::Target(reply))
+        ask(&self.0, |responder| {
+            Request::Stirring(StirringRequest::Target(responder))
         })
         .await
     }
 
     async fn speed(&mut self) -> Result<RotationalSpeed, CapabilityError> {
-        ask(&self.0, |reply| {
-            Request::Stirring(StirringRequest::Speed(reply))
+        ask(&self.0, |responder| {
+            Request::Stirring(StirringRequest::Speed(responder))
         })
         .await
     }

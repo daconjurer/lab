@@ -1,13 +1,20 @@
-//! What a handle asks its device's actor to do: one capability operation, with the channel its answer goes back on.
+//! What a handle asks its device's actor to do: one capability operation, with the [`Responder`] its response goes
+//! back through.
+//!
+//! A request and its response are the gateway's own, between a handle and the actor; what the device sends on the wire
+//! is its reply, which a request's response may or may not carry.
 
 use lab_capabilities::{CapabilityError, Heating, Stirring};
 use lab_quantities::{RotationalSpeed, Temperature};
 use tokio::sync::oneshot;
 
-/// Where the answer to a request goes.
-pub type Reply<T> = oneshot::Sender<Result<T, CapabilityError>>;
+/// Where the response to a request goes: the actor sends it once, and the handle that asked returns it.
+///
+/// It is the sending end of a `oneshot` channel, which travels to the actor inside the request; the caller keeps the
+/// receiving end.
+pub type Responder<T> = oneshot::Sender<Result<T, CapabilityError>>;
 
-/// One capability operation and where to answer it: never a wire command, so an operation that takes several runs whole.
+/// One capability operation and its [`Responder`]: never a wire command, so an operation that takes several runs whole.
 #[derive(Debug)]
 pub enum Request {
     /// An operation of [`Heating`].
@@ -20,26 +27,26 @@ pub enum Request {
 #[derive(Debug)]
 pub enum HeatingRequest {
     /// [`Heating::set_target_temperature`], a command.
-    SetTarget(Temperature, Reply<()>),
+    SetTarget(Temperature, Responder<()>),
     /// [`Heating::stop_heating`], a command.
-    Stop(Reply<()>),
+    Stop(Responder<()>),
     /// [`Heating::target_temperature`], a read.
-    Target(Reply<Temperature>),
+    Target(Responder<Temperature>),
     /// [`Heating::temperature`], a read.
-    Temperature(Reply<Temperature>),
+    Temperature(Responder<Temperature>),
 }
 
 /// The operations of [`Stirring`].
 #[derive(Debug)]
 pub enum StirringRequest {
     /// [`Stirring::set_target_speed`], a command.
-    SetTarget(RotationalSpeed, Reply<()>),
+    SetTarget(RotationalSpeed, Responder<()>),
     /// [`Stirring::stop_stirring`], a command.
-    Stop(Reply<()>),
+    Stop(Responder<()>),
     /// [`Stirring::target_speed`], a read.
-    Target(Reply<RotationalSpeed>),
+    Target(Responder<RotationalSpeed>),
     /// [`Stirring::speed`], a read.
-    Speed(Reply<RotationalSpeed>),
+    Speed(Responder<RotationalSpeed>),
 }
 
 /// How a request ended.
@@ -57,73 +64,90 @@ pub enum Handled {
 impl Request {
     /// Answers with [`Unavailable`](CapabilityError::Unavailable), without reaching the device.
     pub fn refuse(self) {
-        // A caller that gave up has dropped its end, and needs no answer.
+        // A caller that gave up has dropped its end, and needs no response.
         match self {
-            Self::Heating(HeatingRequest::SetTarget(_, reply) | HeatingRequest::Stop(reply))
-            | Self::Stirring(StirringRequest::SetTarget(_, reply) | StirringRequest::Stop(reply)) =>
-            {
-                let _ = reply.send(Err(unavailable()));
+            Self::Heating(
+                HeatingRequest::SetTarget(_, responder) | HeatingRequest::Stop(responder),
+            )
+            | Self::Stirring(
+                StirringRequest::SetTarget(_, responder) | StirringRequest::Stop(responder),
+            ) => {
+                let _ = responder.send(Err(unavailable()));
             }
-            Self::Heating(HeatingRequest::Target(reply) | HeatingRequest::Temperature(reply)) => {
-                let _ = reply.send(Err(unavailable()));
+            Self::Heating(
+                HeatingRequest::Target(responder) | HeatingRequest::Temperature(responder),
+            ) => {
+                let _ = responder.send(Err(unavailable()));
             }
-            Self::Stirring(StirringRequest::Target(reply) | StirringRequest::Speed(reply)) => {
-                let _ = reply.send(Err(unavailable()));
+            Self::Stirring(
+                StirringRequest::Target(responder) | StirringRequest::Speed(responder),
+            ) => {
+                let _ = responder.send(Err(unavailable()));
             }
         }
     }
 
-    /// Whether the caller gave up waiting for the answer.
+    /// Whether the caller gave up waiting for the response.
     pub fn is_abandoned(&self) -> bool {
         match self {
-            Self::Heating(HeatingRequest::SetTarget(_, reply) | HeatingRequest::Stop(reply))
-            | Self::Stirring(StirringRequest::SetTarget(_, reply) | StirringRequest::Stop(reply)) => {
-                reply.is_closed()
-            }
-            Self::Heating(HeatingRequest::Target(reply) | HeatingRequest::Temperature(reply)) => {
-                reply.is_closed()
-            }
-            Self::Stirring(StirringRequest::Target(reply) | StirringRequest::Speed(reply)) => {
-                reply.is_closed()
-            }
+            Self::Heating(
+                HeatingRequest::SetTarget(_, responder) | HeatingRequest::Stop(responder),
+            )
+            | Self::Stirring(
+                StirringRequest::SetTarget(_, responder) | StirringRequest::Stop(responder),
+            ) => responder.is_closed(),
+            Self::Heating(
+                HeatingRequest::Target(responder) | HeatingRequest::Temperature(responder),
+            ) => responder.is_closed(),
+            Self::Stirring(
+                StirringRequest::Target(responder) | StirringRequest::Speed(responder),
+            ) => responder.is_closed(),
         }
     }
 }
 
 impl HeatingRequest {
-    /// Carries the operation out on `device` and answers it.
+    /// Carries the operation out on `device` and sends its response.
     pub async fn run<D: Heating + Send>(self, device: &mut D) -> Handled {
         let again = Request::Heating;
         match self {
-            Self::SetTarget(target, reply) => {
-                answer_command(device.set_target_temperature(target).await, reply)
+            Self::SetTarget(target, responder) => {
+                respond_to_command(device.set_target_temperature(target).await, responder)
             }
-            Self::Stop(reply) => answer_command(device.stop_heating().await, reply),
-            Self::Target(reply) => answer_read(device.target_temperature().await, reply, |reply| {
-                again(Self::Target(reply))
-            }),
-            Self::Temperature(reply) => answer_read(device.temperature().await, reply, |reply| {
-                again(Self::Temperature(reply))
-            }),
+            Self::Stop(responder) => respond_to_command(device.stop_heating().await, responder),
+            Self::Target(responder) => {
+                respond_to_read(device.target_temperature().await, responder, |responder| {
+                    again(Self::Target(responder))
+                })
+            }
+            Self::Temperature(responder) => {
+                respond_to_read(device.temperature().await, responder, |responder| {
+                    again(Self::Temperature(responder))
+                })
+            }
         }
     }
 }
 
 impl StirringRequest {
-    /// Carries the operation out on `device` and answers it.
+    /// Carries the operation out on `device` and sends its response.
     pub async fn run<D: Stirring + Send>(self, device: &mut D) -> Handled {
         let again = Request::Stirring;
         match self {
-            Self::SetTarget(target, reply) => {
-                answer_command(device.set_target_speed(target).await, reply)
+            Self::SetTarget(target, responder) => {
+                respond_to_command(device.set_target_speed(target).await, responder)
             }
-            Self::Stop(reply) => answer_command(device.stop_stirring().await, reply),
-            Self::Target(reply) => answer_read(device.target_speed().await, reply, |reply| {
-                again(Self::Target(reply))
-            }),
-            Self::Speed(reply) => answer_read(device.speed().await, reply, |reply| {
-                again(Self::Speed(reply))
-            }),
+            Self::Stop(responder) => respond_to_command(device.stop_stirring().await, responder),
+            Self::Target(responder) => {
+                respond_to_read(device.target_speed().await, responder, |responder| {
+                    again(Self::Target(responder))
+                })
+            }
+            Self::Speed(responder) => {
+                respond_to_read(device.speed().await, responder, |responder| {
+                    again(Self::Speed(responder))
+                })
+            }
         }
     }
 }
@@ -134,9 +158,9 @@ pub(super) fn unavailable() -> CapabilityError {
 }
 
 // Implements: device_actor.command_not_resent
-fn answer_command(result: Result<(), CapabilityError>, reply: Reply<()>) -> Handled {
+fn respond_to_command(result: Result<(), CapabilityError>, responder: Responder<()>) -> Handled {
     let lost = matches!(result, Err(CapabilityError::Unavailable(_)));
-    let _ = reply.send(result);
+    let _ = responder.send(result);
     if lost {
         Handled::Lost(None)
     } else {
@@ -144,14 +168,14 @@ fn answer_command(result: Result<(), CapabilityError>, reply: Reply<()>) -> Hand
     }
 }
 
-fn answer_read<T>(
+fn respond_to_read<T>(
     result: Result<T, CapabilityError>,
-    reply: Reply<T>,
-    again: impl FnOnce(Reply<T>) -> Request,
+    responder: Responder<T>,
+    again: impl FnOnce(Responder<T>) -> Request,
 ) -> Handled {
     if matches!(result, Err(CapabilityError::Unavailable(_))) {
-        return Handled::Lost(Some(again(reply)));
+        return Handled::Lost(Some(again(responder)));
     }
-    let _ = reply.send(result);
+    let _ = responder.send(result);
     Handled::Answered
 }
