@@ -3,6 +3,7 @@
 //! It holds no state of its own: every call reads the core through the devices' handles.
 
 use std::collections::BTreeMap;
+use std::error::Error;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use lab_capabilities::{Capability, HEATING_VERSION, STIRRING_VERSION};
@@ -17,14 +18,21 @@ use crate::cell::{Availability, DeviceHandle, DeviceId};
 /// The port the cell API listens on unless configured otherwise.
 pub const DEFAULT_PORT: u16 = 50051;
 
-/// The server's certificate chain and private key, both PEM.
+/// The server's side of TLS: its certificate chain and private key, checked to make a server.
 ///
 /// It has no `Debug`, so the key cannot reach a log by accident.
-pub struct Tls {
-    /// The server's certificate, then any intermediates.
-    pub certificate: Vec<u8>,
-    /// The private key of the certificate.
-    pub key: Vec<u8>,
+pub struct Tls(ServerTlsConfig);
+
+impl Tls {
+    /// The server's `certificate`, then any intermediates, and its `key`, both PEM; fails, saying why, unless they
+    /// make a TLS server, so a bad file stops the gateway before [`serve`] runs.
+    pub fn from_pem(certificate: Vec<u8>, key: Vec<u8>) -> Result<Self, String> {
+        let config = ServerTlsConfig::new().identity(Identity::from_pem(certificate, key));
+        Server::builder()
+            .tls_config(config.clone())
+            .map_err(|e| with_sources(&e))?;
+        Ok(Self(config))
+    }
 }
 
 /// Where the cell API listens: `address` and `port`, the values of `GATEWAY_CELL_API_ADDR` and
@@ -51,22 +59,35 @@ pub fn listen_address(address: Option<&str>, port: Option<&str>) -> Result<Socke
 /// in flight then finish before it returns, and the listener is closed.
 ///
 /// There is no plaintext mode: a connection that does not complete a TLS handshake with `tls` gets no answer.
+/// The error says why the server stopped.
 pub async fn serve(
     listener: TcpListener,
     tls: Tls,
     cell: String,
     devices: BTreeMap<DeviceId, DeviceHandle>,
     shutdown: impl Future<Output = ()>,
-) -> Result<(), tonic::transport::Error> {
-    let identity = Identity::from_pem(tls.certificate, tls.key);
+) -> Result<(), String> {
     Server::builder()
-        .tls_config(ServerTlsConfig::new().identity(identity))?
+        .tls_config(tls.0)
+        .map_err(|e| with_sources(&e))?
         .add_service(proto::cell_server::CellServer::new(CellService {
             cell,
             devices,
         }))
         .serve_with_incoming_shutdown(TcpIncoming::from(listener), shutdown)
         .await
+        .map_err(|e| with_sources(&e))
+}
+
+/// `error` and each error under it, since `tonic`'s own say only which part failed.
+fn with_sources(error: &(dyn Error + 'static)) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(error) = source {
+        text = format!("{text}: {error}");
+        source = error.source();
+    }
+    text
 }
 
 /// The `Cell` service.

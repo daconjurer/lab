@@ -8,25 +8,22 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::error::Error;
 use std::net::SocketAddr;
 use std::time::{Duration, SystemTime};
 
 use lab_capabilities::{Capability, HeatingLimits};
 use lab_clock::Clock;
 use lab_gateway::cell::{Availability, DeviceHandle, DeviceId, DeviceState};
-use lab_gateway::servers::cell_api::proto::cell_client::CellClient;
-use lab_gateway::servers::cell_api::proto::{self, DescribeRequest};
+use lab_gateway::servers::cell_api::proto;
 use lab_gateway::servers::cell_api::{Tls, serve};
 use lab_quantities::{Limits, Temperature};
 use tokio::net::TcpListener;
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
-use tonic::transport::{Certificate, ClientTlsConfig, Endpoint};
 
-use common::Pki;
+use common::{Pki, describe};
 
-/// Generous real time for a connection or a call, so slow CI machines do not flake, and a refusal cannot hang.
+/// Generous real time for the server to stop, so slow CI machines do not flake.
 const EVENTUALLY: Duration = Duration::from_secs(10);
 
 /// The name the server's certificate is for, and that clients dial.
@@ -38,7 +35,7 @@ struct Running {
     /// Publishes the device's state, as its actor would.
     publisher: watch::Sender<DeviceState>,
     stop: oneshot::Sender<()>,
-    server: JoinHandle<Result<(), tonic::transport::Error>>,
+    server: JoinHandle<Result<(), String>>,
 }
 
 fn state(availability: Availability) -> DeviceState {
@@ -64,10 +61,11 @@ async fn start(pki: &Pki) -> Running {
         },
     });
     let handle = DeviceHandle::new(id.clone(), "ika_rct_digital", vec![heating], states);
-    let tls = Tls {
-        certificate: pki.certificate.clone().into_bytes(),
-        key: pki.key.clone().into_bytes(),
-    };
+    let tls = Tls::from_pem(
+        pki.certificate.clone().into_bytes(),
+        pki.key.clone().into_bytes(),
+    )
+    .expect("the certificate and key make a server");
     let (stop, stopped) = oneshot::channel::<()>();
     let server = tokio::spawn(serve(
         listener,
@@ -85,31 +83,6 @@ async fn start(pki: &Pki) -> Running {
         stop,
         server,
     }
-}
-
-/// Calls `Describe` at `addr`, over TLS trusting `ca` and dialling `name`, or in plaintext without either.
-async fn describe(
-    addr: SocketAddr,
-    tls: Option<(&str, &str)>,
-) -> Result<proto::CellDescription, Box<dyn Error>> {
-    let call = async {
-        let scheme = if tls.is_some() { "https" } else { "http" };
-        let mut endpoint = Endpoint::from_shared(format!("{scheme}://{addr}"))?;
-        if let Some((ca, name)) = tls {
-            endpoint = endpoint.tls_config(
-                ClientTlsConfig::new()
-                    .ca_certificate(Certificate::from_pem(ca))
-                    .domain_name(name),
-            )?;
-        }
-        let mut client = CellClient::new(endpoint.connect().await?);
-        let response = client.describe(DescribeRequest {}).await?;
-        response
-            .into_inner()
-            .cell
-            .ok_or_else(|| "a response without a cell".into())
-    };
-    Clock::real().timeout(EVENTUALLY, call).await?
 }
 
 fn availability(cell: &proto::CellDescription) -> proto::Availability {
@@ -185,6 +158,26 @@ async fn clients_that_do_not_complete_the_tls_handshake_are_refused_and_the_serv
     describe(running.addr, Some((&pki.ca, NAME)))
         .await
         .expect("a trusted client is still served");
+}
+
+#[test]
+fn a_certificate_and_key_that_do_not_make_a_server_are_refused() {
+    let pki = Pki::new(&[NAME]);
+    let other = Pki::new(&[NAME]);
+    let tls = |certificate: &str, key: &str| {
+        Tls::from_pem(certificate.as_bytes().to_vec(), key.as_bytes().to_vec()).map(|_| ())
+    };
+
+    assert_eq!(tls(&pki.certificate, &pki.key), Ok(()));
+    for (certificate, key) in [
+        ("", pki.key.as_str()),
+        (pki.certificate.as_str(), ""),
+        (pki.key.as_str(), pki.certificate.as_str()),
+        (pki.certificate.as_str(), other.key.as_str()),
+    ] {
+        let error = tls(certificate, key).expect_err("not a server's certificate and key");
+        assert!(error.len() > "transport error".len(), "{error}");
+    }
 }
 
 #[tokio::test]
