@@ -15,6 +15,7 @@ The cells, their devices and the simulator are in Rust:
 | [`crates/lab-capabilities`](https://github.com/daconjurer/lab/tree/main/crates/lab-capabilities) | Working | What a device can do, as traits such as `Heating` and `Stirring`, each with a conformance suite. |
 | [`crates/lab-quantities`](https://github.com/daconjurer/lab/tree/main/crates/lab-quantities) | Working | One type per quantity, so a temperature cannot be passed where a speed is expected. |
 | [`crates/lab-gateway`](https://github.com/daconjurer/lab/tree/main/crates/lab-gateway) | Started | Looks after one cell's devices, lease, runs and safe state, and serves them over gRPC. |
+| [`proto/lab/cell/v1`](https://github.com/daconjurer/lab/tree/main/proto/lab/cell/v1) | Started | The cell API as gRPC services, which the gateway serves and its clients are generated from. |
 | `crates/lab-runner` | Planned | Runs recipes in one cell through its gateway, and keeps the run history. |
 
 The workflows that send recipes to the cells are in Python:
