@@ -1,0 +1,86 @@
+// The cell API: what a lab cell's gateway serves to the clients that run it, over TLS.
+//
+// Conventions every message of the package follows:
+// - Units are in the field names, since a double carries none.
+// - A field is optional wherever a zero and an absent value differ.
+// - Every enum starts with _UNSPECIFIED = 0, which the server never sends.
+// - Every call has its own request and response message, so either can grow without breaking the other calls.
+// - A deleted field is reserved, by number and by name.
+// - A message about a capability ends in Capability, which leaves the capability's own name to its service.
+syntax = "proto3";
+
+package lab.cell.v1;
+
+// The cell itself.
+service Cell {
+  // What the cell is and what its devices can do, answered from the gateway's memory, whether or not the devices are
+  // available.
+  rpc Describe(DescribeRequest) returns (DescribeResponse);
+}
+
+message DescribeRequest {}
+
+message DescribeResponse {
+  CellDescription cell = 1;
+}
+
+// A cell, as it advertises itself.
+message CellDescription {
+  // The cell's name.
+  string id = 1;
+  // Every device the cell runs, ordered by ID.
+  repeated DeviceDescription devices = 2;
+}
+
+// One device of a cell.
+message DeviceDescription {
+  // The cell's name for the device, as "rct-1".
+  string id = 1;
+  // The kind of device, as "ika_rct_digital".
+  string kind = 2;
+  // Whether clients can use the device now; everything else is fixed while the gateway runs.
+  Availability availability = 3;
+  // What the device can do, with its limits, whether or not it is available.
+  Capabilities capabilities = 4;
+}
+
+// Whether clients can use a device.
+enum Availability {
+  AVAILABILITY_UNSPECIFIED = 0;
+  // The device answers.
+  AVAILABILITY_AVAILABLE = 1;
+  // The device stopped answering a moment ago, and the gateway is trying to get it back before failing requests.
+  AVAILABILITY_RECOVERING = 2;
+  // The device is gone: requests fail at once while the gateway keeps trying to reconnect.
+  AVAILABILITY_UNAVAILABLE = 3;
+}
+
+// Each capability the device has; unset for each it lacks.
+message Capabilities {
+  HeatingCapability heating = 1;
+  StirringCapability stirring = 2;
+}
+
+// Heating: adds heat to bring a load up to a target temperature and hold it there.
+message HeatingCapability {
+  // The version of the heating contract the device follows.
+  uint32 version = 1;
+  // The lowest target it accepts.
+  double min_celsius = 2;
+  // The highest target it accepts.
+  double max_celsius = 3;
+  // The resolution it sets targets to, counted from the minimum; unset, any value in the range.
+  optional double step_celsius = 4;
+}
+
+// Stirring: turns a stirrer at a target speed.
+message StirringCapability {
+  // The version of the stirring contract the device follows.
+  uint32 version = 1;
+  // The lowest target speed it accepts.
+  double min_rpm = 2;
+  // The highest target speed it accepts.
+  double max_rpm = 3;
+  // The resolution it sets speeds to, counted from the minimum; unset, any value in the range.
+  optional double step_rpm = 4;
+}
