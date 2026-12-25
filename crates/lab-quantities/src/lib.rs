@@ -65,6 +65,20 @@ impl fmt::Display for InvalidQuantity {
 
 impl std::error::Error for InvalidQuantity {}
 
+/// `value` rounded to nine decimals, which drops the noise a conversion through SI base units leaves in its last digits
+/// (1500 rpm reads back as 1500.0000000000002), so a value made in the lab's unit reads back as itself and makes the
+/// same quantity again; nine decimals is far finer than any instrument resolves.
+/// A value too large for nine decimals in an `f64`, past about 9 million, is returned as it is.
+fn without_noise(value: f64) -> f64 {
+    const SCALE: f64 = 1e9;
+    let scaled = value * SCALE;
+    if scaled.abs() < 2f64.powi(f64::MANTISSA_DIGITS as i32) {
+        scaled.round() / SCALE
+    } else {
+        value
+    }
+}
+
 /// Writes `value` to at most six decimals, without trailing zeros, then the unit's symbol: conversions through SI
 /// base units leave noise in the last digits (80 °C reads back as 80.00000000000006).
 fn write_value(f: &mut fmt::Formatter<'_>, value: f64, symbol: &str) -> fmt::Result {
@@ -121,7 +135,7 @@ macro_rules! quantity {
 
             #[doc = concat!("The ", $what, " in ", $symbol, ".")]
             pub fn $get(&self) -> f64 {
-                self.0.get::<$unit>()
+                without_noise(self.0.get::<$unit>())
             }
         }
 
@@ -370,6 +384,25 @@ mod tests {
         assert!((celsius(80.0).as_kelvin() - 353.15).abs() < 1e-9);
         assert!((celsius(100.0).as_fahrenheit() - 212.0).abs() < 1e-9);
         assert!((celsius(-40.0).as_fahrenheit() + 40.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_value_in_the_labs_unit_reads_back_as_itself() {
+        for whole in 0..=u16::MAX {
+            let value = f64::from(whole);
+            let speed = RotationalSpeed::from_whole_rpm(whole);
+            assert_eq!(speed.as_rpm(), value);
+            assert_eq!(RotationalSpeed::from_rpm(speed.as_rpm()), Ok(speed));
+            let temperature = Temperature::from_whole_celsius(whole);
+            assert_eq!(temperature.as_celsius(), value);
+            assert_eq!(Time::from_whole_seconds(whole).as_seconds(), value);
+        }
+        assert_eq!(celsius(-273.15).as_celsius(), -273.15);
+        assert_eq!(celsius(0.1).as_celsius(), 0.1);
+        assert_eq!(
+            RotationalSpeed::from_rpm(1e7).expect("a speed").as_rpm(),
+            1e7
+        );
     }
 
     #[test]
