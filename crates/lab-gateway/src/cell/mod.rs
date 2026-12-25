@@ -3,6 +3,7 @@
 //! Everything outside the core reaches a device through its [`DeviceHandle`].
 
 pub mod actor;
+pub mod description;
 mod handle;
 pub mod request;
 

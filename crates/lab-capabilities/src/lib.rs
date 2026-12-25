@@ -381,6 +381,13 @@ pub enum CapabilityState {
     Stirring(StirringState),
 }
 
+/// The version of the [`Heating`] contract, which a cell advertises beside the device's limits: raised on any change
+/// to the trait that a client could tell.
+pub const HEATING_VERSION: u32 = 1;
+
+/// The version of the [`Stirring`] contract, as [`HEATING_VERSION`] is for heating.
+pub const STIRRING_VERSION: u32 = 1;
+
 /// Adds heat to bring a load up to a target temperature and hold it there; it cannot remove heat.
 ///
 /// A target below the current temperature is accepted: the device stops adding heat and the load cools by itself, at
