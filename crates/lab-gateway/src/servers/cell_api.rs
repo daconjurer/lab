@@ -1,9 +1,90 @@
-//! The cell API: the gRPC service in `proto/lab/cell/v1`, translated onto the gateway's core.
+//! The cell API: the gRPC service in `proto/lab/cell/v1`, translated onto the gateway's core, and served only over TLS.
+//!
+//! It holds no state of its own: every call reads the core through the devices' handles.
+
+use std::collections::BTreeMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use lab_capabilities::{Capability, HEATING_VERSION, STIRRING_VERSION};
+use tokio::net::TcpListener;
+use tonic::transport::server::TcpIncoming;
+use tonic::transport::{Identity, Server, ServerTlsConfig};
+use tonic::{Request, Response, Status};
 
-use crate::cell::Availability;
-use crate::cell::description::CellDescription;
+use crate::cell::description::{CellDescription, describe};
+use crate::cell::{Availability, DeviceHandle, DeviceId};
+
+/// The port the cell API listens on unless configured otherwise.
+pub const DEFAULT_PORT: u16 = 50051;
+
+/// The server's certificate chain and private key, both PEM.
+///
+/// It has no `Debug`, so the key cannot reach a log by accident.
+pub struct Tls {
+    /// The server's certificate, then any intermediates.
+    pub certificate: Vec<u8>,
+    /// The private key of the certificate.
+    pub key: Vec<u8>,
+}
+
+/// Where the cell API listens: `address` and `port`, the values of `GATEWAY_CELL_API_ADDR` and
+/// `GATEWAY_CELL_API_PORT`, each defaulting to loopback and [`DEFAULT_PORT`], so only a deliberate setting exposes it.
+///
+/// The address must be an IP, so a typo cannot turn into a name lookup; the error names the variable at fault.
+pub fn listen_address(address: Option<&str>, port: Option<&str>) -> Result<SocketAddr, String> {
+    let ip = match address {
+        Some(address) => address
+            .parse()
+            .map_err(|_| format!("GATEWAY_CELL_API_ADDR: {address:?} is not an IP address"))?,
+        None => IpAddr::V4(Ipv4Addr::LOCALHOST),
+    };
+    let port = match port {
+        Some(port) => port
+            .parse()
+            .map_err(|_| format!("GATEWAY_CELL_API_PORT: {port:?} is not a port"))?,
+        None => DEFAULT_PORT,
+    };
+    Ok(SocketAddr::new(ip, port))
+}
+
+/// Serves the cell API of the cell `cell`, with `devices`, on `listener` over TLS, until `shutdown` completes; calls
+/// in flight then finish before it returns, and the listener is closed.
+///
+/// There is no plaintext mode: a connection that does not complete a TLS handshake with `tls` gets no answer.
+pub async fn serve(
+    listener: TcpListener,
+    tls: Tls,
+    cell: String,
+    devices: BTreeMap<DeviceId, DeviceHandle>,
+    shutdown: impl Future<Output = ()>,
+) -> Result<(), tonic::transport::Error> {
+    let identity = Identity::from_pem(tls.certificate, tls.key);
+    Server::builder()
+        .tls_config(ServerTlsConfig::new().identity(identity))?
+        .add_service(proto::cell_server::CellServer::new(CellService {
+            cell,
+            devices,
+        }))
+        .serve_with_incoming_shutdown(TcpIncoming::from(listener), shutdown)
+        .await
+}
+
+/// The `Cell` service.
+struct CellService {
+    cell: String,
+    devices: BTreeMap<DeviceId, DeviceHandle>,
+}
+
+#[tonic::async_trait]
+impl proto::cell_server::Cell for CellService {
+    async fn describe(
+        &self,
+        _: Request<proto::DescribeRequest>,
+    ) -> Result<Response<proto::DescribeResponse>, Status> {
+        let cell = to_proto(&describe(&self.cell, &self.devices));
+        Ok(Response::new(proto::DescribeResponse { cell: Some(cell) }))
+    }
+}
 
 /// The types generated from the protos, for the server and for Rust clients.
 #[allow(
@@ -167,6 +248,29 @@ mod tests {
         let capabilities = sent.devices[0].capabilities.expect("capabilities");
         assert_eq!(capabilities.heating, None);
         assert!(capabilities.stirring.is_some());
+    }
+
+    #[test]
+    fn the_cell_api_listens_on_loopback_unless_configured_otherwise() {
+        let address = |address, port| listen_address(address, port);
+        assert_eq!(
+            address(None, None),
+            Ok("127.0.0.1:50051".parse().expect("an address"))
+        );
+        assert_eq!(
+            address(Some("0.0.0.0"), None),
+            Ok("0.0.0.0:50051".parse().expect("an address"))
+        );
+        assert_eq!(
+            address(Some("::1"), Some("7000")),
+            Ok("[::1]:7000".parse().expect("an address"))
+        );
+        let error = address(Some("localhost"), None).expect_err("a name, not an IP");
+        assert!(error.starts_with("GATEWAY_CELL_API_ADDR:"), "{error}");
+        for port in ["70000", "-1", "http"] {
+            let error = address(None, Some(port)).expect_err("not a port");
+            assert!(error.starts_with("GATEWAY_CELL_API_PORT:"), "{error}");
+        }
     }
 
     #[test]
