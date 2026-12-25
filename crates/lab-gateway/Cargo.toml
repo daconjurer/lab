@@ -7,9 +7,11 @@ publish = false
 
 # One feature per server the gateway runs and one per driver, named as in `lab-drivers`. With none, the gateway's core and
 # the code every server shares build without any protocol or driver, which CI checks.
+# `cell-api` serves the cell API, the gRPC service in `proto/lab/cell/v1`.
 # `sim` runs the gateway on a simulator's clock (`GATEWAY_CLOCK`); a production build leaves it out, and with it labsim.
 [features]
-default = ["ika-rct-digital", "sim"]
+default = ["cell-api", "ika-rct-digital", "sim"]
+cell-api = ["dep:prost", "dep:protox", "dep:tonic", "dep:tonic-prost", "dep:tonic-prost-build"]
 ika-rct-digital = ["lab-drivers/ika-rct-digital"]
 sim = ["dep:labsim"]
 
@@ -19,9 +21,17 @@ lab-clock = { path = "../lab-clock" }
 lab-drivers = { path = "../lab-drivers", default-features = false }
 lab-quantities = { path = "../lab-quantities" }
 labsim = { path = "../labsim", optional = true }
+prost = { version = "0.14", optional = true }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync"] }
 toml = "1"
+tonic = { version = "0.14", default-features = false, features = ["codegen", "router", "tls-ring", "transport"], optional = true }
+tonic-prost = { version = "0.14", optional = true }
+
+# `protox` hands its descriptors to `tonic-prost-build`, so both must use the same `prost-types`, 0.14.
+[build-dependencies]
+protox = { version = "0.10", optional = true }
+tonic-prost-build = { version = "0.14", optional = true }
 
 [dev-dependencies]
 lab-capabilities = { path = "../lab-capabilities", features = ["conformance"] }
