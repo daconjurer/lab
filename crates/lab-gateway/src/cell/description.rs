@@ -2,6 +2,80 @@
 //!
 //! It is protocol-free, so each server that tells clients what the cell is (the cell API now, SiLA servers later)
 //! converts the same description.
+//!
+//! # Examples
+//!
+//! A cell with one hotplate stirrer that answers: the description says what it is, that it can be used now, and the
+//! limits of each thing it can do.
+//!
+//! ```
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! use std::collections::BTreeMap;
+//! use std::time::SystemTime;
+//!
+//! use lab_capabilities::{Capability, HeatingLimits};
+//! use lab_gateway::cell::description::describe;
+//! use lab_gateway::cell::{Availability, DeviceHandle, DeviceId, DeviceState};
+//! use lab_quantities::{Limits, Temperature};
+//! use tokio::sync::watch;
+//!
+//! let celsius = Temperature::from_whole_celsius;
+//! let heating = Capability::Heating(HeatingLimits {
+//!     target: Limits { min: celsius(25), max: celsius(310), step: Some(celsius(1)) },
+//! });
+//! // The device's actor publishes its state on this channel; here the test does.
+//! let (_publisher, state) = watch::channel(DeviceState {
+//!     at: SystemTime::UNIX_EPOCH,
+//!     availability: Availability::Available,
+//!     states: Vec::new(),
+//! });
+//! let id: DeviceId = "rct-1".parse()?;
+//! let handle = DeviceHandle::new(id.clone(), "ika_rct_digital", vec![heating], state);
+//! let devices = BTreeMap::from([(id, handle)]);
+//!
+//! let cell = describe("demo", &devices);
+//!
+//! assert_eq!(cell.id, "demo");
+//! let device = &cell.devices[0];
+//! assert_eq!(device.id.as_str(), "rct-1");
+//! assert_eq!(device.kind, "ika_rct_digital");
+//! assert_eq!(device.availability, Availability::Available);
+//! assert_eq!(device.capabilities, [heating]);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! A device that stops answering is still described in full, since what it can do does not change while it is gone;
+//! only its availability does, and the next description shows it at once, without waiting for the device.
+//!
+//! ```
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # use std::collections::BTreeMap;
+//! # use std::time::SystemTime;
+//! # use lab_capabilities::{Capability, StirringLimits};
+//! # use lab_gateway::cell::description::describe;
+//! # use lab_gateway::cell::{Availability, DeviceHandle, DeviceId, DeviceState};
+//! # use lab_quantities::{Limits, RotationalSpeed};
+//! # use tokio::sync::watch;
+//! let rpm = RotationalSpeed::from_whole_rpm;
+//! let stirring = Capability::Stirring(StirringLimits {
+//!     target: Limits { min: rpm(0), max: rpm(1500), step: Some(rpm(1)) },
+//! });
+//! let state = |availability| DeviceState { at: SystemTime::UNIX_EPOCH, availability, states: Vec::new() };
+//! let (publisher, states) = watch::channel(state(Availability::Available));
+//! let id: DeviceId = "rct-1".parse()?;
+//! let handle = DeviceHandle::new(id.clone(), "ika_rct_digital", vec![stirring], states);
+//! let devices = BTreeMap::from([(id, handle)]);
+//!
+//! // The actor gives the device up.
+//! publisher.send_replace(state(Availability::Unavailable));
+//! let cell = describe("demo", &devices);
+//!
+//! assert_eq!(cell.devices[0].availability, Availability::Unavailable);
+//! assert_eq!(cell.devices[0].capabilities, [stirring]);
+//! # Ok(())
+//! # }
+//! ```
 
 use std::collections::BTreeMap;
 
