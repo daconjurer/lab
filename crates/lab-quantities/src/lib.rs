@@ -79,8 +79,7 @@ fn round_to_nine_decimals(value: f64) -> f64 {
     }
 }
 
-/// Writes `value` to at most six decimals, without trailing zeros, then the unit's symbol: conversions through SI
-/// base units leave noise in the last digits (80 °C reads back as 80.00000000000006).
+/// Writes `value` to at most six decimals, without trailing zeros, then the unit's symbol, as people write a value.
 fn write_value(f: &mut fmt::Formatter<'_>, value: f64, symbol: &str) -> fmt::Result {
     let text = format!("{value:.6}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
@@ -234,8 +233,8 @@ pub struct Limits<Q> {
     pub step: Option<Q>,
 }
 
-/// How far, as a fraction of the step count, a value may be from a whole number of steps and still be on one: values
-/// converted through SI base units carry noise in their last digits (80 °C reads back as 80.00000000000006).
+/// How far, as a fraction of the step count, a value may be from a whole number of steps and still be on one: counting
+/// steps divides one `f64` by another, which can leave an error in the last digits.
 const STEP_TOLERANCE: f64 = 1e-9;
 
 impl<Q: Quantity> Limits<Q> {
@@ -371,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn values_show_in_the_labs_units_without_conversion_noise() {
+    fn values_show_in_the_labs_units_without_conversion_error() {
         let shown = |value: &dyn fmt::Display| value.to_string();
         assert_eq!(shown(&celsius(80.0)), "80 °C");
         assert_eq!(shown(&celsius(0.0)), "0 °C");
