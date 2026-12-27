@@ -1,8 +1,9 @@
-"""Runs the pipetting move on URSim and writes what the arm did to out/capture.csv."""
+"""Runs the pipetting move on URSim and writes what the arm did to out/<arm>.csv."""
 
 import csv
 import time
 
+from arm import chosen
 from robot import PLAYING, power_on, script, send, stream
 from scene import HERE
 
@@ -10,13 +11,14 @@ LIMIT = 120  # seconds
 
 
 def main() -> None:
+    arm = chosen()
     power_on()
-    path = HERE / "out/capture.csv"
+    path = HERE / f"out/{arm.name}.csv"
     path.parent.mkdir(exist_ok=True)
     rows, started, begun = [], False, time.monotonic()
     states = stream()
     next(states)
-    send(script())
+    send(script(arm))
     for state in states:
         playing = state.runtime_state == PLAYING
         started |= playing

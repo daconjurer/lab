@@ -1,4 +1,4 @@
-"""The lab scene: a UR5e with a pipette, two 96-well plates, and the liquid in them.
+"""The lab scene: a robot arm with a pipette, two 96-well plates, and the liquid in them.
 
 The world frame is the base frame URSim reports poses in. Lengths are in metres and volumes in µL.
 """
@@ -9,6 +9,8 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
+from arm import Arm, add_arm
+
 HERE = Path(__file__).parent
 WIDTH, HEIGHT = 1280, 720
 
@@ -16,7 +18,6 @@ VOLUME = 200.0  # moved per transfer
 RATE = 150.0  # µL per second of controller time
 FILLED = 300.0  # in each source well at the start
 WELLS = ["A1", "B1", "C1"]  # each is moved from plate_1 to the same well of plate_2
-PLATES = {"plate_1": (-0.30, -0.45), "plate_2": (0.10, -0.45)}  # the corner nearest the origin of the definition
 
 TIP_REACH = 0.16  # from the flange to the end of the tip
 TIP_RADIUS = 0.0025  # inside
@@ -26,38 +27,24 @@ PLATE_SIZE = np.array([LABWARE["dimensions"][f"{axis}Dimension"] for axis in "xy
 WELL_RADIUS = LABWARE["wells"]["A1"]["diameter"] / 2000
 WELL_DEPTH = LABWARE["wells"]["A1"]["depth"] / 1000
 
-# Menagerie rounds the link lengths. These are UR's own, from ur_description's config/ur5e/default_kinematics.yaml.
-# The model splits UR's 0.1333 m sideways offset over three links (0.138 - 0.131 + 0.1263).
-LINKS = {
-    "shoulder_link": (0, 0, 0.1625),
-    "wrist_1_link": (0, 0, 0.3922),
-    "wrist_2_link": (0, 0.1263, 0),
-    "wrist_3_link": (0, 0, 0.0997),
-}
-FLANGE = (0, 0.0996, 0)
-
 BOX, CYLINDER = mujoco.mjtGeom.mjGEOM_BOX, mujoco.mjtGeom.mjGEOM_CYLINDER
 LIQUID = (0.10, 0.45, 0.95, 0.9)
 
 
-def well_bottom(plate: str, well: str) -> np.ndarray:
+def well_bottom(arm: Arm, plate: str, well: str) -> np.ndarray:
     """The centre of a well's floor."""
     at = LABWARE["wells"][well]
-    return np.array([*PLATES[plate], 0]) + np.array([at["x"], at["y"], at["z"]]) / 1000
+    return np.array([*arm.plates[plate], 0]) + np.array([at["x"], at["y"], at["z"]]) / 1000
 
 
-def describe(exact_links: bool = True) -> mujoco.MjSpec:
-    """Describes the scene; without `exact_links` the arm keeps Menagerie's rounded lengths, to compare."""
-    spec = mujoco.MjSpec.from_file(str(HERE / "menagerie/universal_robots_ur5e/ur5e.xml"))
+def describe(arm: Arm) -> mujoco.MjSpec:
+    """Describes the scene around `arm`."""
+    spec = mujoco.MjSpec()
     world = spec.worldbody
+    flange = add_arm(spec, arm)
 
     def geom(body, kind, pos, size, rgba, name="", solid=False):
         body.add_geom(name=name, type=kind, pos=pos, size=size, rgba=rgba, contype=solid, conaffinity=solid)
-
-    if exact_links:
-        for name, pos in LINKS.items():
-            spec.body(name).pos = pos
-        spec.site("attachment_site").pos = FLANGE
 
     # The table's top is z = 0, where the arm is mounted.
     geom(world, BOX, (0, -0.3, -0.02), (0.7, 0.6, 0.02), (0.86, 0.87, 0.88, 1), "table", solid=True)
@@ -74,19 +61,19 @@ def describe(exact_links: bool = True) -> mujoco.MjSpec:
     spec.visual.global_.offwidth, spec.visual.global_.offheight = WIDTH, HEIGHT
     spec.visual.map.znear = 0.005
 
-    for plate, corner in PLATES.items():
+    for plate, corner in arm.plates.items():
         centre = np.array([*corner, 0]) + PLATE_SIZE / 2
         floor = LABWARE["wells"]["A1"]["z"] / 1000
         geom(world, BOX, (*centre[:2], floor / 2), (*PLATE_SIZE[:2] / 2, floor / 2), (0.95, 0.95, 0.97, 1), plate, solid=True)
         for well in LABWARE["wells"]:
-            bottom = well_bottom(plate, well)
+            bottom = well_bottom(arm, plate, well)
             half = WELL_DEPTH / 2
             geom(world, CYLINDER, bottom + (0, 0, half), (WELL_RADIUS + 0.0006, half, 0), (0.8, 0.88, 0.95, 0.25))
         for well in WELLS:
-            geom(world, CYLINDER, well_bottom(plate, well), (WELL_RADIUS, 1e-4, 0), LIQUID, f"{plate}/{well}")
+            geom(world, CYLINDER, well_bottom(arm, plate, well), (WELL_RADIUS, 1e-4, 0), LIQUID, f"{plate}/{well}")
 
     # The pipette's z axis is the flange's, out of the arm.
-    pipette = spec.body("wrist_3_link").add_body(name="pipette", pos=spec.site("attachment_site").pos, quat=(-1, 1, 0, 0))
+    pipette = flange.add_body(name="pipette")
     geom(pipette, CYLINDER, (0, 0, 0.005), (0.032, 0.005, 0), (0.2, 0.2, 0.22, 1))
     geom(pipette, CYLINDER, (0, 0, 0.055), (0.014, 0.045, 0), (0.93, 0.93, 0.95, 1))
     geom(pipette, CYLINDER, (0, 0, 0.104), (0.006, 0.006, 0), (0.2, 0.45, 0.7, 1))
@@ -104,8 +91,9 @@ def describe(exact_links: bool = True) -> mujoco.MjSpec:
 class Scene:
     """The scene at one moment: follows the arm's joints, and keeps the volume in each well and in the tip."""
 
-    def __init__(self, exact_links: bool = True) -> None:
-        self.model = describe(exact_links).compile()
+    def __init__(self, arm: Arm) -> None:
+        self.arm = arm
+        self.model = describe(arm).compile()
         self.data = mujoco.MjData(self.model)
         self.time: float | None = None
         self.reset()
@@ -113,7 +101,7 @@ class Scene:
     def reset(self) -> None:
         """Fills the source wells and empties the rest."""
         self.held = 0.0
-        self.volumes = {f"{p}/{w}": FILLED if p == "plate_1" else 0.0 for p in PLATES for w in WELLS}
+        self.volumes = {f"{p}/{w}": FILLED if p == "plate_1" else 0.0 for p in self.arm.plates for w in WELLS}
 
     @property
     def tip(self) -> np.ndarray:
@@ -123,14 +111,14 @@ class Scene:
     def well(self) -> str | None:
         """The well the tip is in, if any."""
         for name in self.volumes:
-            offset = self.tip - well_bottom(*name.split("/"))
+            offset = self.tip - well_bottom(self.arm, *name.split("/"))
             if np.hypot(*offset[:2]) < WELL_RADIUS and 0 <= offset[2] < WELL_DEPTH:
                 return name
         return None
 
     def touching(self) -> set[str]:
         """What the arm runs into: the table or a plate. URSim knows of neither, and drives through both."""
-        solid = {self.model.geom(name).id: name for name in ("table", *PLATES)}
+        solid = {self.model.geom(name).id: name for name in ("table", *self.arm.plates)}
         return {solid[g] for contact in self.data.contact for g in contact.geom if g in solid}
 
     def update(self, time: float, joints: np.ndarray, drawing: bool) -> None:
@@ -153,7 +141,7 @@ class Scene:
             self.held = held
         self._draw("held", self.held, TIP_RADIUS, np.array([0, 0, 0.150]), -1)
         for name, volume in self.volumes.items():
-            self._draw(name, volume, WELL_RADIUS, well_bottom(*name.split("/")), 1)
+            self._draw(name, volume, WELL_RADIUS, well_bottom(self.arm, *name.split("/")), 1)
 
     def _draw(self, name: str, volume: float, radius: float, end: np.ndarray, up: int) -> None:
         """Draws `volume` as a cylinder that grows from `end`."""

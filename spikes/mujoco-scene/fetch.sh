@@ -1,13 +1,15 @@
 #!/bin/sh
-# Fetches the UR5e model from MuJoCo Menagerie at a pinned commit; its folder is 31 MB, so it is not kept here.
+# Fetches Universal Robots' own dimensions and meshes of both arms at a pinned commit; they are not kept here.
 set -eu
 cd "$(dirname "$0")"
-commit=0b8773ab17a2472e819ac366cd9f73d4df352435
-[ "$(git -C menagerie rev-parse HEAD 2>/dev/null)" = "$commit" ] && [ -f menagerie/universal_robots_ur5e/ur5e.xml ] && exit
-mkdir -p menagerie
-git -C menagerie init -q
-git -C menagerie sparse-checkout set universal_robots_ur5e
-git -C menagerie fetch -q --depth 1 --filter=blob:none https://github.com/google-deepmind/mujoco_menagerie "$commit"
-git -C menagerie remote add origin https://github.com/google-deepmind/mujoco_menagerie 2>/dev/null || true
-git -C menagerie config remote.origin.promisor true
-git -C menagerie checkout -q "$commit"
+commit=d2d53bb3dd80ff343852c01464474fd2aee18453
+[ "$(git -C ur_description rev-parse HEAD 2>/dev/null)" = "$commit" ] && exit
+mkdir -p ur_description
+cd ur_description
+git init -q
+git remote add origin https://github.com/UniversalRobots/Universal_Robots_ROS2_Description 2>/dev/null || true
+git config remote.origin.promisor true
+git config remote.origin.partialclonefilter blob:none
+git sparse-checkout set config/ur3e config/ur5e meshes/ur3e meshes/ur5e
+git fetch -q --depth 1 --filter=blob:none origin "$commit"
+git checkout -q "$commit"

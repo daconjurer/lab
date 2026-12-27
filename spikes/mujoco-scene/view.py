@@ -9,12 +9,13 @@ import time
 import mujoco.viewer
 import numpy as np
 
+from arm import chosen
 from robot import stream
 from scene import Scene
 
 
 def main() -> None:
-    scene, latest = Scene(), []
+    scene, latest = Scene(chosen()), []
 
     def follow() -> None:
         for state in stream():

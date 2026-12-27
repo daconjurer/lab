@@ -5,6 +5,9 @@ requires-python = ">=3.13"
 dependencies = [
     "mujoco>=4.2.0",
     "numpy>=2.5.5",
+    "pycollada>=0.9.3",
+    "pyyaml>=6.0.5",
+    "trimesh>=5.2.6",
     "UrRtde",
 ]
 

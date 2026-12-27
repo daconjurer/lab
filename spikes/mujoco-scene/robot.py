@@ -6,11 +6,10 @@ from collections.abc import Iterator
 
 from rtde import rtde
 
-from scene import PLATES, RATE, TIP_REACH, VOLUME, WELLS, well_bottom
+from arm import Arm
+from scene import RATE, TIP_REACH, VOLUME, WELLS, well_bottom
 
 HOST = "127.0.0.1"
-# At zero the arm points along -x, so a quarter turn faces it to the plates, at -y; its elbow stays up.
-HOME = [1.24, -1.5, 1.7, -1.77, -1.571, 0.0]
 FIELDS = {
     "timestamp": "DOUBLE",
     "actual_q": "VECTOR6D",
@@ -41,16 +40,16 @@ def power_on(timeout: float = 40) -> None:
             time.sleep(0.3)
 
 
-def script() -> str:
+def script(arm: Arm) -> str:
     """The move, in URScript. URSim solves the inverse kinematics, so the scene is checked against its answer."""
 
     def pose(plate: str, well: str, height: float) -> str:
-        x, y, z = well_bottom(plate, well)
+        x, y, z = well_bottom(arm, plate, well)
         return f"p[{x:.6f}, {y:.6f}, {z + height:.6f}, 3.141593, 0, 0]"
 
-    lines = [f"set_tcp(p[0, 0, {TIP_REACH}, 0, 0, 0])", "set_standard_digital_out(0, False)", f"movej({HOME}, a=1.4, v=1.0)"]
+    lines = [f"set_tcp(p[0, 0, {TIP_REACH}, 0, 0, 0])", "set_standard_digital_out(0, False)", f"movej({list(arm.home)}, a=1.4, v=1.0)"]
     for well in WELLS:
-        for plate, drawing in zip(PLATES, (True, False), strict=True):
+        for plate, drawing in zip(arm.plates, (True, False), strict=True):
             lines += [
                 f"movej(get_inverse_kin({pose(plate, well, 0.10)}), a=1.4, v=1.0)",
                 f"movel({pose(plate, well, 0.001)}, a=0.6, v=0.15)",
@@ -58,7 +57,7 @@ def script() -> str:
                 f"sleep({VOLUME / RATE + 0.4:.2f})",
                 f"movel({pose(plate, well, 0.10)}, a=0.6, v=0.15)",
             ]
-    lines.append(f"movej({HOME}, a=1.4, v=1.0)")
+    lines.append(f"movej({list(arm.home)}, a=1.4, v=1.0)")
     return "def pipetting():\n" + "".join(f"  {line}\n" for line in lines) + "end\n"
 
 
