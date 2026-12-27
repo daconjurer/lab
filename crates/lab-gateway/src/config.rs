@@ -1,6 +1,6 @@
 //! `cell.toml`: the cell and its devices, the one place for a device's settings.
 //!
-//! [`Cell`] is the format's definition: every field is documented on the structs, and unknown fields are rejected.
+//! [`CellConfig`] is the format's definition: every field is documented on the structs, and unknown fields are rejected.
 //! The file is read once, at startup, and never written, and holds no secrets; what belongs to the host rather than to
 //! the cell, as the file's own path, comes from the environment.
 //! The demo cell's is `cells/demo/cell.toml`.
@@ -9,15 +9,18 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
+use lab_clock::Clock;
 use serde::de::Error;
 use serde::{Deserialize, Deserializer};
 
+use crate::cell::DeviceHandle;
+use crate::cell::actor::DeviceTask;
 use crate::devices::DeviceConfig;
 
 /// A whole `cell.toml`: one cell, served by one gateway.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Cell {
+pub struct CellConfig {
     /// The cell's name.
     pub id: String,
     /// The cell's devices, one `[[device]]` table each; at least one.
@@ -25,7 +28,7 @@ pub struct Cell {
     pub devices: Vec<DeviceConfig>,
 }
 
-impl Cell {
+impl CellConfig {
     /// Parses a `cell.toml`; the error names what is at fault.
     pub fn from_toml(text: &str) -> Result<Self, String> {
         let cell: Self = toml::from_str(text).map_err(|e| e.to_string().trim_end().to_owned())?;
@@ -45,6 +48,18 @@ impl Cell {
                 .map_err(|e| format!("device {}: {e}", device.id))?;
         }
         Ok(cell)
+    }
+
+    /// Starts an actor for each device, on `clock`: their handles, in order, for the [cell](crate::cell::Cell), and
+    /// their tasks, each of which stops its actor when dropped.
+    pub fn spawn(&self, clock: Clock) -> Result<(Vec<DeviceHandle>, Vec<DeviceTask>), String> {
+        let started: Vec<_> = self
+            .devices
+            .iter()
+            .cloned()
+            .map(|device| device.spawn(clock))
+            .collect::<Result<_, _>>()?;
+        Ok(started.into_iter().unzip())
     }
 }
 
@@ -94,7 +109,7 @@ mod tests {
             "id = \"demo\"\ndevice = []",
             "id = \" \"\ndevice = []",
         ] {
-            assert!(Cell::from_toml(text).is_err(), "{text:?}");
+            assert!(CellConfig::from_toml(text).is_err(), "{text:?}");
         }
     }
 
@@ -119,13 +134,13 @@ mod tests {
 
         /// The error for a cell with these `[[device]]` lines.
         fn refused(device: &str) -> String {
-            Cell::from_toml(&format!("id = \"demo\"\n[[device]]\n{device}"))
+            CellConfig::from_toml(&format!("id = \"demo\"\n[[device]]\n{device}"))
                 .expect_err("the device is refused")
         }
 
         #[test]
         fn the_demo_cell_parses() {
-            let cell = Cell::from_toml(include_str!("../../../cells/demo/cell.toml"))
+            let cell = CellConfig::from_toml(include_str!("../../../cells/demo/cell.toml"))
                 .expect("the demo cell is valid");
             assert_eq!(cell.id, "demo");
             let [device] = cell.devices.as_slice() else {
@@ -141,7 +156,7 @@ mod tests {
         fn a_device_is_refused_for_a_bad_field_naming_it() {
             let valid =
                 "id = \"rct-1\"\nkind = \"ika_rct_digital\"\naddr = \"h:1\"\nsensor = \"plate\"";
-            assert!(Cell::from_toml(&format!("id = \"demo\"\n[[device]]\n{valid}")).is_ok());
+            assert!(CellConfig::from_toml(&format!("id = \"demo\"\n[[device]]\n{valid}")).is_ok());
             for (from, to, named) in [
                 ("rct-1", "rct 1", "\"rct 1\" is not a device ID"),
                 (
@@ -166,8 +181,9 @@ mod tests {
             let device =
                 "id = \"rct-1\"\nkind = \"ika_rct_digital\"\naddr = \"h:1\"\nsensor = \"plate\"";
             let settings = |tables: &str| {
-                let mut cell =
-                    Cell::from_toml(&format!("id = \"demo\"\n[[device]]\n{device}\n{tables}"))?;
+                let mut cell = CellConfig::from_toml(&format!(
+                    "id = \"demo\"\n[[device]]\n{device}\n{tables}"
+                ))?;
                 cell.devices.remove(0).settings()
             };
             let seconds = |s: f64| Time::from_seconds(s).expect("a time");

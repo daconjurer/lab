@@ -293,7 +293,7 @@ impl Limited<CommsWatchdogLimits> for RctDigitalDriver {
 }
 
 /// A value its limits accept, in whole device units: on a step of one within a `u16` range, so rounding only takes
-/// away conversion noise, and the cast cannot overflow.
+/// away conversion error, and the cast cannot overflow.
 fn whole(value: f64) -> u16 {
     value.round() as u16
 }
@@ -414,7 +414,7 @@ impl CommsWatchdog for RctDigitalDriver {
     /// Rounds a fractional timeout down to whole seconds, since a shorter timeout is only ever safer.
     // Implements: ika_rct_digital.watchdog_trips
     async fn arm(&mut self, timeout: Time) -> Result<(), CapabilityError> {
-        // Seconds are the quantity's base unit, so there is no conversion noise to floor across.
+        // Seconds are the quantity's base unit, so there is no conversion error to floor across.
         let seconds = timeout.as_seconds().floor() as u16;
         Ok(self.client.arm_watchdog(seconds).await?)
     }
