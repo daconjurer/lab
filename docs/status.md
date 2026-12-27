@@ -43,6 +43,9 @@ Each entry runs from a clean clone with the command under it.
   spikes/sila-tls/matrix.sh
   ```
 
+- **A 3D scene that follows a simulated robot arm, as an experiment:** a UR5e in Universal Robots' own simulator moves liquid between two plates, drawn in MuJoCo, with checks that the tip is where the controller says and that the arm touches nothing; how to run it is in [its README](https://github.com/daconjurer/lab/blob/main/spikes/mujoco-scene/README.md).
+  The volume is a stand-in until the simulated syringe pump joins it.
+
 ## Next
 
 - A live Foxglove view and MCAP recording.
