@@ -10,7 +10,8 @@ mod common;
 use std::net::SocketAddr;
 use std::time::{Duration, SystemTime};
 
-use lab_capabilities::{Capability, HeatingLimits};
+use lab_capabilities::Capability;
+use lab_capabilities::heating::v1::HeatingLimits;
 use lab_clock::Clock;
 use lab_gateway::cell::{Availability, Cell, DeviceHandle, DeviceState};
 use lab_gateway::servers::cell_api::proto;

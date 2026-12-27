@@ -14,6 +14,9 @@
 //! Each capability has a conformance suite (the `conformance` feature): a generic test any implementation must pass,
 //! so different vendors' devices behave the same behind the same trait.
 //!
+//! A capability lives in a module per version of its contract, as [`heating::v1`], so a type's path says which version it
+//! is; what every capability shares is here.
+//!
 //! Methods that talk to the device return futures that are [`Send`], so a device can be driven from a multi-threaded
 //! runtime; an implementation writes them as plain `async fn`s.
 
@@ -23,9 +26,15 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
-use lab_quantities::{
-    LimitError, Limits, OffStep, OutOfRange, Quantity, RotationalSpeed, Temperature, Time,
-};
+#[cfg(doc)]
+use heating::v1::Heating;
+use heating::v1::{HeatingLimits, HeatingState};
+use lab_quantities::{LimitError, Limits, OffStep, OutOfRange, Quantity, Time};
+#[cfg(doc)]
+use lab_quantities::{RotationalSpeed, Temperature};
+#[cfg(doc)]
+use stirring::v1::Stirring;
+use stirring::v1::{StirringLimits, StirringState};
 
 #[cfg(any(test, feature = "conformance"))]
 #[allow(
@@ -33,7 +42,15 @@ use lab_quantities::{
     reason = "a suite is a test, and panics on the first check that fails"
 )]
 pub mod conformance;
+/// Heating, one module per version of its contract.
+pub mod heating {
+    pub mod v1;
+}
 mod offered;
+/// Stirring, one module per version of its contract.
+pub mod stirring {
+    pub mod v1;
+}
 
 pub use offered::Offered;
 
@@ -169,7 +186,8 @@ pub trait Limited<L: LimitsOf<Self>>: Sized {
 /// A device that cannot heat has no heating limits:
 ///
 /// ```compile_fail,E0277
-/// use lab_capabilities::{HeatingLimits, Limited};
+/// use lab_capabilities::heating::v1::HeatingLimits;
+/// use lab_capabilities::Limited;
 ///
 /// struct Thermometer;
 ///
@@ -181,25 +199,7 @@ pub trait Limited<L: LimitsOf<Self>>: Sized {
 /// ```
 pub trait LimitsOf<D> {}
 
-impl<D: Heating> LimitsOf<D> for HeatingLimits {}
-
-impl<D: Stirring> LimitsOf<D> for StirringLimits {}
-
 impl<D: CommsWatchdog> LimitsOf<D> for CommsWatchdogLimits {}
-
-/// The absolute limits of a [`Heating`] device.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct HeatingLimits {
-    /// The targets it accepts, from [`Temperature::STANDARD_AMBIENT`] up.
-    pub target: Limits<Temperature>,
-}
-
-/// The absolute limits of a [`Stirring`] device.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct StirringLimits {
-    /// The target speeds it accepts.
-    pub target: Limits<RotationalSpeed>,
-}
 
 /// The absolute limits of a [`CommsWatchdog`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -296,7 +296,8 @@ pub trait Stateful<S: StateOf<Self>>: Sized {
 /// A device that cannot heat cannot report a heating state:
 ///
 /// ```compile_fail,E0277
-/// use lab_capabilities::{CapabilityError, HeatingState, Stateful};
+/// use lab_capabilities::heating::v1::HeatingState;
+/// use lab_capabilities::{CapabilityError, Stateful};
 ///
 /// struct Thermometer;
 ///
@@ -307,32 +308,6 @@ pub trait Stateful<S: StateOf<Self>>: Sized {
 /// }
 /// ```
 pub trait StateOf<D> {}
-
-impl<D: Heating> StateOf<D> for HeatingState {}
-
-impl<D: Stirring> StateOf<D> for StirringState {}
-
-/// What a [`Heating`] device reports about itself.
-///
-/// It does not say whether heating is on: not every device can report it, so that is for whoever commands it to know.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct HeatingState {
-    /// The target the device holds, whether or not it is heating.
-    pub target: Temperature,
-    /// The temperature the device regulates, as measured.
-    pub temperature: Temperature,
-}
-
-/// What a [`Stirring`] device reports about itself.
-///
-/// It does not say whether stirring is on, as [`HeatingState`] does not for heating.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct StirringState {
-    /// The target speed the device holds, whether or not it is stirring.
-    pub target: RotationalSpeed,
-    /// The stirrer's speed, as measured.
-    pub speed: RotationalSpeed,
-}
 
 /// One thing a device can do, with its limits: each variant is named after its trait.
 ///
@@ -379,71 +354,6 @@ pub enum CapabilityState {
     Heating(HeatingState),
     /// A [`StirringState`].
     Stirring(StirringState),
-}
-
-/// The version of the [`Heating`] contract, which a cell advertises beside the device's limits: raised on any change
-/// to the trait that a client could tell.
-pub const HEATING_VERSION: u32 = 1;
-
-/// The version of the [`Stirring`] contract, as [`HEATING_VERSION`] is for heating.
-pub const STIRRING_VERSION: u32 = 1;
-
-/// Adds heat to bring a load up to a target temperature and hold it there; it cannot remove heat.
-///
-/// A target below the current temperature is accepted: the device stops adding heat and the load cools by itself, at
-/// a rate the device does not control.
-/// A target below the room is not: it could only mean "do not heat", which [`stop_heating`](Self::stop_heating) says,
-/// so the lowest target of its [`HeatingLimits`] is never below [`Temperature::STANDARD_AMBIENT`], and code that needs
-/// cooling finds out at once.
-pub trait Heating {
-    /// Sets the target and starts heating towards it; heating already on moves to the new target.
-    /// The target is within the device's [`HeatingLimits`] and on their step, as [`Offered`] checks.
-    /// If the device does not take the new target, the call fails, and heating that was on may carry on at the old one:
-    /// whether to stop it is the caller's to decide.
-    fn set_target_temperature(
-        &mut self,
-        target: Temperature,
-    ) -> impl Future<Output = Result<(), CapabilityError>> + Send;
-
-    /// Stops adding heat; the device keeps its target, which the next
-    /// [`set_target_temperature`](Self::set_target_temperature) replaces.
-    /// `Ok` means the stop was sent: a device whose writes get no reply, such as one that speaks NAMUR, cannot confirm
-    /// that it took it.
-    fn stop_heating(&mut self) -> impl Future<Output = Result<(), CapabilityError>> + Send;
-
-    /// The target the device holds, whether or not it is heating.
-    fn target_temperature(
-        &mut self,
-    ) -> impl Future<Output = Result<Temperature, CapabilityError>> + Send;
-
-    /// The temperature the device regulates, measured now.
-    fn temperature(&mut self) -> impl Future<Output = Result<Temperature, CapabilityError>> + Send;
-}
-
-/// Turns a stirrer at a target speed.
-pub trait Stirring {
-    /// Sets the target speed and starts stirring at it; stirring already on moves to the new speed.
-    /// The speed is within the device's [`StirringLimits`] and on their step, as [`Offered`] checks.
-    /// If the device does not take the new target, the call fails, and stirring that was on may carry on at the old
-    /// speed: whether to stop it is the caller's to decide.
-    fn set_target_speed(
-        &mut self,
-        target: RotationalSpeed,
-    ) -> impl Future<Output = Result<(), CapabilityError>> + Send;
-
-    /// Stops stirring; the device keeps its target speed, which the next
-    /// [`set_target_speed`](Self::set_target_speed) replaces.
-    /// `Ok` means the stop was sent: a device whose writes get no reply, such as one that speaks NAMUR, cannot confirm
-    /// that it took it.
-    fn stop_stirring(&mut self) -> impl Future<Output = Result<(), CapabilityError>> + Send;
-
-    /// The target speed the device holds, whether or not it is stirring.
-    fn target_speed(
-        &mut self,
-    ) -> impl Future<Output = Result<RotationalSpeed, CapabilityError>> + Send;
-
-    /// The stirrer's speed, measured now.
-    fn speed(&mut self) -> impl Future<Output = Result<RotationalSpeed, CapabilityError>> + Send;
 }
 
 #[cfg(test)]

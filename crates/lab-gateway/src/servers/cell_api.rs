@@ -5,7 +5,7 @@
 use std::error::Error;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
-use lab_capabilities::{Capability, HEATING_VERSION, STIRRING_VERSION};
+use lab_capabilities::{Capability, heating, stirring};
 use tokio::net::TcpListener;
 use tonic::transport::server::TcpIncoming;
 use tonic::transport::{Identity, Server, ServerTlsConfig};
@@ -130,7 +130,7 @@ pub fn to_proto(description: &CellDescription) -> proto::CellDescription {
                     match *capability {
                         Capability::Heating(limits) => {
                             capabilities.heating = Some(proto::HeatingCapability {
-                                version: HEATING_VERSION,
+                                version: heating::v1::VERSION,
                                 min_celsius: limits.target.min.as_celsius(),
                                 max_celsius: limits.target.max.as_celsius(),
                                 step_celsius: limits.target.step.map(|step| step.as_celsius()),
@@ -138,7 +138,7 @@ pub fn to_proto(description: &CellDescription) -> proto::CellDescription {
                         }
                         Capability::Stirring(limits) => {
                             capabilities.stirring = Some(proto::StirringCapability {
-                                version: STIRRING_VERSION,
+                                version: stirring::v1::VERSION,
                                 min_rpm: limits.target.min.as_rpm(),
                                 max_rpm: limits.target.max.as_rpm(),
                                 step_rpm: limits.target.step.map(|step| step.as_rpm()),
@@ -159,7 +159,8 @@ pub fn to_proto(description: &CellDescription) -> proto::CellDescription {
 
 #[cfg(test)]
 mod tests {
-    use lab_capabilities::{HeatingLimits, StirringLimits};
+    use lab_capabilities::heating::v1::HeatingLimits;
+    use lab_capabilities::stirring::v1::StirringLimits;
     use lab_quantities::{Limits, RotationalSpeed, Temperature};
 
     use super::*;

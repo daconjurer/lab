@@ -1,8 +1,8 @@
 //! [`DeviceHandle`], the one way to a device from outside the core, and its capabilities, [`Offered`] over its actor.
 
-use lab_capabilities::{
-    Capability, CapabilityError, Heating, HeatingLimits, Offered, Stirring, StirringLimits,
-};
+use lab_capabilities::heating::v1::{Heating, HeatingLimits};
+use lab_capabilities::stirring::v1::{Stirring, StirringLimits};
+use lab_capabilities::{Capability, CapabilityError, Offered};
 use lab_quantities::{RotationalSpeed, Temperature};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -207,7 +207,8 @@ impl Stirring for StirringRequests {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use lab_capabilities::{CapabilityState, HeatingLimits, HeatingState};
+    use lab_capabilities::CapabilityState;
+    use lab_capabilities::heating::v1::{HeatingLimits, HeatingState};
     use lab_quantities::{Limits, Temperature};
 
     use super::*;

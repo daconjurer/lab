@@ -14,7 +14,8 @@
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! use std::time::SystemTime;
 //!
-//! use lab_capabilities::{Capability, HeatingLimits};
+//! use lab_capabilities::heating::v1::HeatingLimits;
+//! use lab_capabilities::Capability;
 //! use lab_gateway::cell::{Availability, Cell, DeviceHandle, DeviceState};
 //! use lab_quantities::{Limits, Temperature};
 //! use tokio::sync::watch;
@@ -50,7 +51,8 @@
 //! ```
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! # use std::time::SystemTime;
-//! # use lab_capabilities::{Capability, StirringLimits};
+//! # use lab_capabilities::stirring::v1::StirringLimits;
+//! # use lab_capabilities::Capability;
 //! # use lab_gateway::cell::{Availability, Cell, DeviceHandle, DeviceState};
 //! # use lab_quantities::{Limits, RotationalSpeed};
 //! # use tokio::sync::watch;
@@ -123,7 +125,8 @@ impl Cell {
 mod tests {
     use std::time::SystemTime;
 
-    use lab_capabilities::{HeatingLimits, StirringLimits};
+    use lab_capabilities::heating::v1::HeatingLimits;
+    use lab_capabilities::stirring::v1::StirringLimits;
     use lab_quantities::{Limits, RotationalSpeed, Temperature};
     use tokio::sync::watch;
 

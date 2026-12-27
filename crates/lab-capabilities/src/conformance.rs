@@ -18,9 +18,10 @@ use std::time::Duration;
 
 use lab_quantities::{RotationalSpeed, Temperature, Time};
 
+use crate::heating::v1::{Heating, HeatingLimits, HeatingState};
+use crate::stirring::v1::{Stirring, StirringLimits, StirringState};
 use crate::{
-    CapabilityError, CommsWatchdog, CommsWatchdogLimits, Heating, HeatingLimits, HeatingState,
-    Offered, Stateful, Stirring, StirringLimits, StirringState, WATCHDOG_MARGIN,
+    CapabilityError, CommsWatchdog, CommsWatchdogLimits, Offered, Stateful, WATCHDOG_MARGIN,
 };
 
 /// What a suite needs that the traits do not offer; the test provides it for the device under test.
