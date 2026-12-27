@@ -10,8 +10,8 @@
 //! - positions and velocities depend on the increment mode, and this spec's are normal mode's (`N0`), which the pump
 //!   powers up in; `Z` keeps the mode, and the manual recommends initialising in this one;
 //! - velocity counts half increments: see [`VELOCITY_PER_INCREMENT`];
-//! - `Z` resets the top velocity to its default, 1400, so a line that moves the plunger sets its own (`V1000A1500R`);
-//! - `V` alone, while the plunger moves, changes that move's velocity;
+//! - `Z` resets the top velocity to [its default](DEFAULT_TOP_VELOCITY), so a line that moves the plunger sets its own (`V1000A1500R`);
+//! - `V` alone, while the plunger moves, changes that move's velocity only;
 //! - ports are numbered clockwise after `Z`.
 //!
 //! Relative and "not busy" moves (`P`, `D`, `a`, `p`, `d`), the micro-increment modes (`N1`, `N2`), the ramp settings
@@ -39,10 +39,14 @@ pub const STROKE: u16 = 3000;
 pub const POSITION: RangeInclusive<u16> = 0..=STROKE;
 /// Top velocities `V` accepts, in half increments per second.
 pub const TOP_VELOCITY: RangeInclusive<u16> = 1..=6000;
+/// Those `V` accepts while the pump is busy, for the current move only.
+pub const TOP_VELOCITY_WHILE_BUSY: RangeInclusive<u16> = 1..=2000;
+/// The top velocity at power-up and after `Z`, in half increments per second.
+pub const DEFAULT_TOP_VELOCITY: u16 = 1400;
 /// What `V` counts for each increment per second: the manual's "Calculating flow rates" gives velocity twice the
 /// resolution of position, so `V6000` moves 3000 increments, a full stroke, in 1 s.
-/// Known gap: the flow rate guide beside it says 1.2 s for the fastest full stroke, without saying why; this spec follows
-/// the formula, and neither has been measured on a pump.
+/// A fast stroke takes longer than that, since the plunger speeds up and slows down: the manual's table of defined
+/// speeds gives 1.25 s at 6000, 3.03 s for the formula's 3 s at 2000, and the formula's 6 s at 1000.
 pub const VELOCITY_PER_INCREMENT: u16 = 2;
 /// The valve's ports; its other connection is the syringe.
 pub const PORT: RangeInclusive<u16> = 1..=6;

@@ -255,7 +255,7 @@ impl<K: CommandTable> Line<K> {
     }
 
     /// Whether the line runs its commands, and so ends with `R`.
-    fn runs(&self) -> bool {
+    pub fn runs(&self) -> bool {
         self.0
             .iter()
             .all(|command| command.kind.spec().execution == Execution::Run)

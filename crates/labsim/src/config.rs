@@ -20,6 +20,7 @@ use serde::Deserialize;
 use crate::Device;
 use crate::echo::Echo;
 use crate::ika::rct_digital::RctDigitalSim;
+use crate::tricontinent::c3000mp::C3000mpSim;
 
 /// A whole `labsim.toml`: one simulator process and the devices it hosts.
 #[derive(Debug, Deserialize)]
@@ -56,6 +57,10 @@ pub enum DeviceKind {
     Echo,
     /// `ika_rct_digital`: the IKA RCT digital hotplate stirrer (see [`crate::ika::rct_digital`]).
     IkaRctDigital,
+    /// `tricontinent_c3000mp`: the Tricontinent C3000MP syringe pump with a 6-way valve, at address 1 (see
+    /// [`crate::tricontinent::c3000mp`]).
+    #[serde(rename = "tricontinent_c3000mp")]
+    TricontinentC3000mp,
 }
 
 /// Default for [`Config::speed`]: serde's `default` takes a function, not a literal, so this one returns 1.0.
@@ -81,6 +86,9 @@ impl DeviceConfig {
         match self.kind {
             DeviceKind::Echo => Device::new(&self.id, self.port, Echo),
             DeviceKind::IkaRctDigital => Device::new(&self.id, self.port, RctDigitalSim::default()),
+            DeviceKind::TricontinentC3000mp => {
+                Device::new(&self.id, self.port, C3000mpSim::default())
+            }
         }
     }
 }
@@ -91,6 +99,7 @@ impl fmt::Display for DeviceKind {
         f.write_str(match self {
             Self::Echo => "echo",
             Self::IkaRctDigital => "ika_rct_digital",
+            Self::TricontinentC3000mp => "tricontinent_c3000mp",
         })
     }
 }
@@ -115,19 +124,26 @@ mod tests {
             id = "echo-1"
             kind = "echo"
             port = 5002
+
+            [[device]]
+            id = "pump-1"
+            kind = "tricontinent_c3000mp"
+            port = 5003
             "#,
         )
-        .expect("a config with both kinds parses");
+        .expect("a config with every kind parses");
         assert_eq!(config.control_port, 4100);
         assert_eq!(config.speed, 20.0);
-        assert_eq!(config.devices.len(), 2);
+        assert_eq!(config.devices.len(), 3);
         assert_eq!(config.devices[0].id, "rct-1");
         assert_eq!(config.devices[0].kind, DeviceKind::IkaRctDigital);
         assert_eq!(config.devices[0].kind.to_string(), "ika_rct_digital");
         assert_eq!(config.devices[0].port, 5001);
         assert_eq!(config.devices[1].kind, DeviceKind::Echo);
         assert_eq!(config.devices[1].kind.to_string(), "echo");
-        assert_eq!(config.build_devices().len(), 2);
+        assert_eq!(config.devices[2].kind, DeviceKind::TricontinentC3000mp);
+        assert_eq!(config.devices[2].kind.to_string(), "tricontinent_c3000mp");
+        assert_eq!(config.build_devices().len(), 3);
     }
 
     #[test]
@@ -139,7 +155,9 @@ mod tests {
             panic!("julabo_cf41 is not simulated, so parsing it must fail");
         };
         assert!(
-            err.contains("unknown variant `julabo_cf41`, expected `echo` or `ika_rct_digital`"),
+            err.contains(
+                "unknown variant `julabo_cf41`, expected one of `echo`, `ika_rct_digital`, `tricontinent_c3000mp`"
+            ),
             "{err}"
         );
     }
