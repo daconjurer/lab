@@ -2,7 +2,7 @@
 //!
 //! The commands, ranges and line format follow IKA's operating instructions, "IKA Plate (RCT digital) / RCT 5 digital",
 //! document 20000023651g_EN, 04/2024, pp. 29-31 (section "Interfaces and outputs").
-//! Where the manual is silent, this spec states one reading, to confirm on a real device:
+//! Where the manual is silent, this spec assumes one reading, not checked on a real device:
 //!
 //! - a reading is `<value> <channel>`, temperatures to 0.1 K and speeds in whole rpm, and a reply is parsed by its
 //!   first token only, since the manual shows no reply format and other IKA devices are reported to append the channel;

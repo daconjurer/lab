@@ -49,7 +49,8 @@ pub const POSITION: RangeInclusive<u16> = 0..=STROKE;
 pub const TOP_VELOCITY: RangeInclusive<u16> = 1..=6000;
 /// What `V` counts for each increment per second: the manual's "Calculating flow rates" gives velocity twice the
 /// resolution of position, so `V6000` moves 3000 increments, a full stroke, in 1 s.
-/// The flow rate guide beside it says 1.2 s for the fastest full stroke, without saying why; to measure on a real pump.
+/// Known gap: the flow rate guide beside it says 1.2 s for the fastest full stroke, without saying why; this spec follows
+/// the formula, and neither has been measured on a pump.
 pub const VELOCITY_PER_INCREMENT: u16 = 2;
 /// The valve's ports; its other connection is the syringe.
 pub const PORT: RangeInclusive<u16> = 1..=6;
