@@ -69,6 +69,8 @@ impl std::error::Error for InvalidQuantity {}
 /// (1500 rpm reads back as 1500.0000000000002), so a value made in the lab's unit reads back as itself and makes the
 /// same quantity again; nine decimals is far finer than any instrument resolves.
 /// A value too large for nine decimals in an `f64`, past about 9 million, is returned as it is.
+/// Rounding a rounded value again changes nothing below 2^22 (4,194,304); above it an `f64` is too coarse for nine
+/// decimals, and each call may move the value by 1e-9.
 fn round_to_nine_decimals(value: f64) -> f64 {
     const SCALE: f64 = 1e9;
     let scaled = value * SCALE;
@@ -402,6 +404,18 @@ mod tests {
             RotationalSpeed::from_rpm(1e7).expect("a speed").as_rpm(),
             1e7
         );
+    }
+
+    #[test]
+    fn rounding_a_rounded_value_again_changes_nothing() {
+        // An irregular step, so the values carry many different decimals, up to just below 2^22.
+        const STEP: f64 = 4.194_303_123_456_789;
+        for i in 0..=1_000_000_u32 {
+            for value in [f64::from(i) * STEP, -f64::from(i) * STEP] {
+                let rounded = round_to_nine_decimals(value);
+                assert_eq!(round_to_nine_decimals(rounded), rounded, "from {value}");
+            }
+        }
     }
 
     #[test]
