@@ -68,6 +68,17 @@ def send(program: str) -> None:
         time.sleep(0.2)
 
 
+def go_home(arm: Arm, timeout: float = 30) -> None:
+    """Moves the arm home. URSim starts it in a pose of its own, which can hold the pipette below the table."""
+    send(f"def go_home():\n  movej({list(arm.home)}, a=1.4, v=1.0)\nend\n")
+    end = time.monotonic() + timeout
+    for state in stream():
+        if all(abs(q - goal) < 0.001 for q, goal in zip(state.actual_q, arm.home, strict=True)) and state.runtime_state != PLAYING:
+            return
+        if time.monotonic() > end:
+            raise TimeoutError("the arm did not get home")
+
+
 def stream(frequency: float = 125) -> Iterator[rtde.serialize.DataObject]:
     """Yields the arm's state at `frequency`, until the connection ends."""
     connection = rtde.RTDE(HOST, 30004)

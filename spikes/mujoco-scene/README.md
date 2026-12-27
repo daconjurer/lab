@@ -56,12 +56,13 @@ The results are the same for both arms.
 - **Build the arm from Universal Robots' own files.** MuJoCo Menagerie has a UR5e and a UR10e but no UR3e, and it rounds the link lengths, which put the UR5e's tip up to 0.77 mm off. A real arm has its own calibration.
 - **The scene's origin is the frame URSim calls its base,** which is turned by 180° from the `base_link` that ROS uses.
 - **URSim knows nothing of the table.** The first version of this move drove the arm through it, and URSim finished without a complaint. The scene now reports it, but does not stop the arm.
+- **URSim wakes the arm in a pose of its own.** On the UR3e it holds the pipette 10 mm below the table, so `capture.py` sends the arm home before it records.
 - **Capture and render are separate**, since neither URSim nor a machine without a GPU keeps real time. The video runs at the robot's speed all the same.
 
 ## Known gaps
 
 - **The volume is a stand-in.** The arm raises a digital output, and the scene fills the tip at a constant rate. `labsim`'s syringe pump replaces it once it is on `main` ([PR 55](https://github.com/daconjurer/lab/pull/55)).
-- **The pipette and the tip are not checked for collisions,** only the arm's own links, against the table and the solid base of each plate.
+- **Collisions are checked for the arm and its pipette,** against the table and the solid base of each plate, not against the walls of the wells or the arm itself.
 - **The pipette is made of plain cylinders.** Opentrons' repository has only placeholder files for its pipettes.
 - Nothing was compared with a real UR5e, and nothing was run on GitHub's runners.
 

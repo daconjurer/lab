@@ -117,9 +117,15 @@ class Scene:
         return None
 
     def touching(self) -> set[str]:
-        """What the arm runs into: the table or a plate. URSim knows of neither, and drives through both."""
-        solid = {self.model.geom(name).id: name for name in ("table", *self.arm.plates)}
-        return {solid[g] for contact in self.data.contact for g in contact.geom if g in solid}
+        """What the arm or its pipette runs into: the table or a plate. URSim knows of neither, and drives through both."""
+        model, data = self.model, self.data
+        solid = {model.geom(name).id: name for name in ("table", *self.arm.plates)}
+        found = {solid[g] for contact in data.contact for g in contact.geom if g in solid}
+        pipette = model.body("pipette")
+        for part in range(pipette.geomadr[0], pipette.geomadr[0] + pipette.geomnum[0]):
+            if model.geom(part).name != "held":
+                found |= {name for g, name in solid.items() if mujoco.mj_geomDistance(model, data, part, g, 0.001, None) < 0}
+        return found
 
     def update(self, time: float, joints: np.ndarray, drawing: bool) -> None:
         """Moves the arm to `joints`, and the plunger as far as it gets by controller time `time`.
