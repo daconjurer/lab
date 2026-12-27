@@ -18,7 +18,11 @@ MuJoCo also catches what URSim does not: an arm that goes through the table.
 | `view.py` | A window that follows URSim live |
 | `capture.py` | Runs the move and writes `out/<arm>.csv` |
 | `render.py` | Draws that file as `out/<arm>.mp4`, and checks it |
-| `assets/` | Opentrons' definition of the plate, `corning_96_wellplate_360ul_flat` version 5, Apache-2.0, unchanged, from [its repository](https://github.com/Opentrons/opentrons/tree/edge/shared-data/labware/definitions/2) |
+| `flex.sh` | Starts and stops the simulated Opentrons Flex in Docker, building its image the first time |
+| `flex_sim.py` | Runs in that container: makes the Flex's simulator take the time a real move does, and streams its motors' positions |
+| `flex_transfer.py` | The Flex's transfer, an ordinary Opentrons protocol |
+| `flex_scene.py`, `flex.py` | The Flex's scene, and its window, run, checks and video |
+| `assets/` | Opentrons' definitions of the plate, the tip rack and the pipette's calibration, Apache-2.0, unchanged, from [its repository](https://github.com/Opentrons/opentrons/tree/edge/shared-data) |
 
 ## Run it
 
@@ -34,6 +38,15 @@ uv run python render.py ur3e       # the video and the checks
 ```
 
 The window follows whatever moves the arm, so URSim's own screen at <http://localhost:6080/vnc.html> works too.
+
+For the Flex, an XYZ robot:
+
+```sh
+./flex.sh start
+uv run mjpython flex.py view &
+uv run python flex.py run     # the transfer, the checks and the video
+./flex.sh stop
+```
 
 ## Results
 
@@ -65,6 +78,35 @@ The results are the same for both arms.
 - **Collisions are checked for the arm and its pipette,** against the table and the solid base of each plate, not against the walls of the wells or the arm itself.
 - **The pipette is made of plain cylinders.** Opentrons' repository has only placeholder files for its pipettes.
 - Nothing was compared with a real UR5e, and nothing was run on GitHub's runners.
+
+## An XYZ robot: the Opentrons Flex
+
+Run on 2026-12-27, from Opentrons' source at `e17f591`.
+
+- **It runs without hardware,** natively on an ARM Mac: their robot server, over HTTP, with its own pipettes.
+- **Its simulator has no motion of its own.** It jumps to each target, and a transfer of three wells takes 0.2 s. `flex_sim.py` replaces the jump with the motion planner the real robot uses, with its own speed and acceleration limits, and the same transfer takes about 65 s.
+- **The tip is where the server says** in all six strokes, to within 0.001 mm.
+- **It runs into nothing:** the gantry, both pipettes and the tip, against the deck, the frame, the rack, the plates, the walls of the wells and the trash bin.
+- **The volume comes from the plunger's position,** through Opentrons' own calibration: 199.9 µL of 200 in each well.
+
+**What is ours and not Opentrons':** the timing between steps, homing as a plain move, and the shapes, which are drawn by hand.
+`flex_sim.py` replaces functions inside their code, so a new version of theirs may break it; the commit is pinned.
+Timing was not compared with a real Flex.
+
+### Other XYZ robots
+
+| Candidate | Runs without hardware | Motion to follow | Licence | Tried |
+|---|---|---|---|---|
+| **Opentrons Flex** | Docker, native on ARM | Only with `flex_sim.py` | Apache-2.0 | Yes |
+| **[grblHAL simulator](https://github.com/grblHAL/Simulator)** | Docker, native on ARM, 3 MB of memory and one full CPU core | Yes: real firmware, its position over TCP while it moves | GPL-3.0 | Yes, one move of three axes |
+| [Zaber virtual devices](https://software.zaber.com/motion-library/docs/guides/product_specific/virtual_device/) | In Zaber's cloud, not in Docker | Yes, says Zaber: the same firmware as the real device | Closed | No |
+| [PI's PIVirtualMove](https://www.physikinstrumente.com/en/products/software-suite/simulation-emulation) | A virtual machine; for hexapods and PI's controllers | Not looked into | Closed | No |
+| [LinuxCNC](https://github.com/LinuxCNC/linuxcnc) | Not looked into | Not looked into | GPL-2.0 | No |
+| igus, Festo, Bosch Rexroth, Hamilton, Tecan | No public simulator of the controller found | - | - | No |
+
+grblHAL is the closest to URSim: the controller moves by itself and the scene only follows.
+It is a bare controller for three axes, so the pipette, the deck and the robot around it would be ours.
+The Flex is a real liquid handler, with its own pipettes, labware and protocols.
 
 ## MuJoCo, Gazebo or Isaac Sim
 
