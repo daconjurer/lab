@@ -1,7 +1,9 @@
 //! What a cell advertises: its ID and, for each device, what it is, whether it can be used now, and what it can do.
 //!
-//! It is protocol-free, so each server that tells clients what the cell is (the cell API now, SiLA servers later)
-//! converts the same description.
+//! It names no protocol type, and the gateway builds without any protocol (`--no-default-features`, checked in
+//! `just rust-lint`); each server converts it to its own protocol, as the cell API does with
+//! `servers::cell_api::to_proto`, so the SiLA 2 servers planned for a later phase can describe the cell from the same
+//! value.
 //!
 //! # Examples
 //!
