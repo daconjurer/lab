@@ -38,6 +38,10 @@ lab-capabilities = { path = "../lab-capabilities", features = ["conformance"] }
 labsim = { path = "../labsim" }
 tokio = { version = "1", features = ["process", "test-util"] }
 
+[[example]]
+name = "describe"
+required-features = ["ika-rct-digital"]
+
 [[test]]
 name = "binary"
 required-features = ["ika-rct-digital"]
