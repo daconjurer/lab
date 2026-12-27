@@ -1,12 +1,14 @@
 //! The gateway's core: the cell's devices as the rest of the gateway sees them, with no protocol and no driver type.
 //!
-//! Everything outside the core reaches a device through its [`DeviceHandle`].
+//! The [`Cell`] is closed: the servers and the rest of the gateway use it only through its methods, never its devices.
+//! Inside the core, a device is reached through its [`DeviceHandle`].
 
 pub mod actor;
 pub mod description;
 mod handle;
 pub mod request;
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
@@ -15,6 +17,34 @@ use std::time::SystemTime;
 use lab_capabilities::CapabilityState;
 
 pub use handle::{DeviceHandle, HeatingHandle, HeatingRequests, StirringHandle, StirringRequests};
+
+/// The cell the gateway runs: its name and its devices.
+#[derive(Debug, Clone)]
+pub struct Cell {
+    id: String,
+    devices: BTreeMap<DeviceId, DeviceHandle>,
+}
+
+impl Cell {
+    /// The cell `id`, of `devices`, whose actors run elsewhere; two devices with one ID are refused.
+    pub fn new(id: &str, devices: impl IntoIterator<Item = DeviceHandle>) -> Result<Self, String> {
+        let mut by_id = BTreeMap::new();
+        for device in devices {
+            if let Some(device) = by_id.insert(device.id().clone(), device) {
+                return Err(format!("two devices have the ID {}", device.id()));
+            }
+        }
+        Ok(Self {
+            id: id.to_owned(),
+            devices: by_id,
+        })
+    }
+
+    /// The cell's name.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
 
 /// The cell's name for a device, as `rct-1`: one or more ASCII letters, digits, `-` and `_`, so it can be part of a
 /// telemetry topic or an API call as it is.
@@ -99,7 +129,35 @@ pub struct DeviceState {
 
 #[cfg(test)]
 mod tests {
+    use tokio::sync::watch;
+
     use super::*;
+
+    #[test]
+    fn a_cell_refuses_two_devices_with_one_id() {
+        let handle = |id: &str| {
+            let (_, state) = watch::channel(DeviceState {
+                at: SystemTime::UNIX_EPOCH,
+                availability: Availability::Available,
+                states: Vec::new(),
+            });
+            DeviceHandle::new(
+                id.parse().expect("a valid ID"),
+                "ika_rct_digital",
+                Vec::new(),
+                state,
+            )
+        };
+        assert_eq!(
+            Cell::new("demo", [handle("rct-1"), handle("rct-2")])
+                .map(|c| c.describe().devices.len()),
+            Ok(2)
+        );
+        assert_eq!(
+            Cell::new("demo", [handle("rct-1"), handle("rct-1")]).map(|_| ()),
+            Err("two devices have the ID rct-1".to_owned())
+        );
+    }
 
     #[test]
     fn a_device_id_is_ascii_letters_digits_dashes_and_underscores() {

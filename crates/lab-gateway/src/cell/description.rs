@@ -10,12 +10,10 @@
 //!
 //! ```
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! use std::collections::BTreeMap;
 //! use std::time::SystemTime;
 //!
 //! use lab_capabilities::{Capability, HeatingLimits};
-//! use lab_gateway::cell::description::describe;
-//! use lab_gateway::cell::{Availability, DeviceHandle, DeviceId, DeviceState};
+//! use lab_gateway::cell::{Availability, Cell, DeviceHandle, DeviceState};
 //! use lab_quantities::{Limits, Temperature};
 //! use tokio::sync::watch;
 //!
@@ -29,14 +27,13 @@
 //!     availability: Availability::Available,
 //!     states: Vec::new(),
 //! });
-//! let id: DeviceId = "rct-1".parse()?;
-//! let handle = DeviceHandle::new(id.clone(), "ika_rct_digital", vec![heating], state);
-//! let devices = BTreeMap::from([(id, handle)]);
+//! let handle = DeviceHandle::new("rct-1".parse()?, "ika_rct_digital", vec![heating], state);
+//! let cell = Cell::new("demo", [handle])?;
 //!
-//! let cell = describe("demo", &devices);
+//! let description = cell.describe();
 //!
-//! assert_eq!(cell.id, "demo");
-//! let device = &cell.devices[0];
+//! assert_eq!(description.id, "demo");
+//! let device = &description.devices[0];
 //! assert_eq!(device.id.as_str(), "rct-1");
 //! assert_eq!(device.kind, "ika_rct_digital");
 //! assert_eq!(device.availability, Availability::Available);
@@ -50,11 +47,9 @@
 //!
 //! ```
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! # use std::collections::BTreeMap;
 //! # use std::time::SystemTime;
 //! # use lab_capabilities::{Capability, StirringLimits};
-//! # use lab_gateway::cell::description::describe;
-//! # use lab_gateway::cell::{Availability, DeviceHandle, DeviceId, DeviceState};
+//! # use lab_gateway::cell::{Availability, Cell, DeviceHandle, DeviceState};
 //! # use lab_quantities::{Limits, RotationalSpeed};
 //! # use tokio::sync::watch;
 //! let rpm = RotationalSpeed::from_whole_rpm;
@@ -63,25 +58,22 @@
 //! });
 //! let state = |availability| DeviceState { at: SystemTime::UNIX_EPOCH, availability, states: Vec::new() };
 //! let (publisher, states) = watch::channel(state(Availability::Available));
-//! let id: DeviceId = "rct-1".parse()?;
-//! let handle = DeviceHandle::new(id.clone(), "ika_rct_digital", vec![stirring], states);
-//! let devices = BTreeMap::from([(id, handle)]);
+//! let handle = DeviceHandle::new("rct-1".parse()?, "ika_rct_digital", vec![stirring], states);
+//! let cell = Cell::new("demo", [handle])?;
 //!
 //! // The actor gives the device up.
 //! publisher.send_replace(state(Availability::Unavailable));
-//! let cell = describe("demo", &devices);
+//! let description = cell.describe();
 //!
-//! assert_eq!(cell.devices[0].availability, Availability::Unavailable);
-//! assert_eq!(cell.devices[0].capabilities, [stirring]);
+//! assert_eq!(description.devices[0].availability, Availability::Unavailable);
+//! assert_eq!(description.devices[0].capabilities, [stirring]);
 //! # Ok(())
 //! # }
 //! ```
 
-use std::collections::BTreeMap;
-
 use lab_capabilities::Capability;
 
-use super::{Availability, DeviceHandle, DeviceId};
+use super::{Availability, Cell, DeviceId};
 
 /// A cell, as it advertises itself.
 #[derive(Debug, Clone, PartialEq)]
@@ -105,20 +97,23 @@ pub struct DeviceDescription {
     pub capabilities: Vec<Capability>,
 }
 
-/// What the cell `cell` advertises now, with `devices`: read from each handle's latest state, so it never waits for a
-/// device, and describes one that is gone in full.
-pub fn describe(cell: &str, devices: &BTreeMap<DeviceId, DeviceHandle>) -> CellDescription {
-    CellDescription {
-        id: cell.to_owned(),
-        devices: devices
-            .values()
-            .map(|device| DeviceDescription {
-                id: device.id().clone(),
-                kind: device.kind(),
-                availability: device.state().availability,
-                capabilities: device.capabilities().to_vec(),
-            })
-            .collect(),
+impl Cell {
+    /// What the cell advertises now: read from each device's latest state, so it never waits for a device, and
+    /// describes one that is gone in full.
+    pub fn describe(&self) -> CellDescription {
+        CellDescription {
+            id: self.id.clone(),
+            devices: self
+                .devices
+                .values()
+                .map(|device| DeviceDescription {
+                    id: device.id().clone(),
+                    kind: device.kind(),
+                    availability: device.state().availability,
+                    capabilities: device.capabilities().to_vec(),
+                })
+                .collect(),
+        }
     }
 }
 
@@ -131,7 +126,7 @@ mod tests {
     use tokio::sync::watch;
 
     use super::*;
-    use crate::cell::DeviceState;
+    use crate::cell::{DeviceHandle, DeviceState};
 
     fn heating() -> Capability {
         let celsius = Temperature::from_whole_celsius;
@@ -155,34 +150,28 @@ mod tests {
         })
     }
 
-    /// The handles of `devices`, each with its ID, capabilities and availability, keyed by ID.
-    fn handles(
-        devices: &[(&str, Vec<Capability>, Availability)],
-    ) -> BTreeMap<DeviceId, DeviceHandle> {
-        devices
-            .iter()
-            .map(|(id, capabilities, availability)| {
-                let id: DeviceId = id.parse().expect("a valid ID");
-                let (_, state) = watch::channel(DeviceState {
-                    at: SystemTime::UNIX_EPOCH,
-                    availability: *availability,
-                    states: Vec::new(),
-                });
-                let handle =
-                    DeviceHandle::new(id.clone(), "ika_rct_digital", capabilities.clone(), state);
-                (id, handle)
-            })
-            .collect()
+    /// The cell `demo` of `devices`, each with its ID, capabilities and availability.
+    fn cell(devices: &[(&str, Vec<Capability>, Availability)]) -> Cell {
+        let handles = devices.iter().map(|(id, capabilities, availability)| {
+            let id: DeviceId = id.parse().expect("a valid ID");
+            let (_, state) = watch::channel(DeviceState {
+                at: SystemTime::UNIX_EPOCH,
+                availability: *availability,
+                states: Vec::new(),
+            });
+            DeviceHandle::new(id, "ika_rct_digital", capabilities.clone(), state)
+        });
+        Cell::new("demo", handles).expect("the IDs differ")
     }
 
     #[test]
     fn a_cell_describes_its_devices_ordered_by_id() {
-        let devices = handles(&[
+        let cell = cell(&[
             ("rct-2", vec![heating()], Availability::Available),
             ("rct-1", vec![heating()], Availability::Available),
         ]);
 
-        let description = describe("demo", &devices);
+        let description = cell.describe();
 
         assert_eq!(description.id, "demo");
         let ids: Vec<_> = description.devices.iter().map(|d| d.id.as_str()).collect();
@@ -191,22 +180,22 @@ mod tests {
 
     #[test]
     fn a_device_is_described_with_the_capabilities_it_has_and_no_others() {
-        let devices = handles(&[("rct-1", vec![heating()], Availability::Available)]);
+        let cell = cell(&[("rct-1", vec![heating()], Availability::Available)]);
 
-        let description = describe("demo", &devices);
+        let description = cell.describe();
 
         assert_eq!(description.devices[0].capabilities, [heating()]);
     }
 
     #[test]
     fn an_unavailable_device_is_still_described_in_full() {
-        let devices = handles(&[(
+        let cell = cell(&[(
             "rct-1",
             vec![heating(), stirring()],
             Availability::Unavailable,
         )]);
 
-        let description = describe("demo", &devices);
+        let description = cell.describe();
 
         assert_eq!(
             description.devices,

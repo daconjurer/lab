@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use lab_clock::Clock;
 use lab_gateway::cell::DeviceHandle;
-use lab_gateway::config::Cell;
+use lab_gateway::config::CellConfig;
 use tokio::task::JoinSet;
 
 #[tokio::main]
@@ -25,23 +25,21 @@ async fn main() -> ExitCode {
 async fn run() -> Result<Infallible, String> {
     let path = variable("GATEWAY_CELL")?.ok_or("GATEWAY_CELL must be the path of a cell.toml")?;
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
-    let cell = Cell::from_toml(&text).map_err(|e| format!("{path}: {e}"))?;
+    let config = CellConfig::from_toml(&text).map_err(|e| format!("{path}: {e}"))?;
     let clock = match variable("GATEWAY_CLOCK")? {
         Some(addr) => simulator_clock(&addr)
             .await
             .map_err(|e| format!("GATEWAY_CLOCK {addr}: {e}"))?,
         None => Clock::real(),
     };
-    eprintln!("lab-gateway: cell {}, speed {}", cell.id, clock.speed());
+    eprintln!("lab-gateway: cell {}, speed {}", config.id, clock.speed());
 
-    let mut reports = JoinSet::new();
     // Dropping a task stops its device's actor, so they are kept for the process's life.
-    let mut tasks = Vec::new();
-    for device in cell.devices {
-        let (handle, task) = device.spawn(clock)?;
-        eprintln!("lab-gateway: device {} ({})", handle.id(), handle.kind());
-        reports.spawn(report_availability(handle));
-        tasks.push(task);
+    let (devices, _tasks) = config.spawn(clock)?;
+    let mut reports = JoinSet::new();
+    for device in &devices {
+        eprintln!("lab-gateway: device {} ({})", device.id(), device.kind());
+        reports.spawn(report_availability(device.clone()));
     }
     std::future::pending().await
 }

@@ -17,7 +17,7 @@ use lab_gateway::cell::actor::DeviceTask;
 use lab_gateway::cell::{Availability, DeviceHandle, DeviceState, HeatingHandle};
 #[cfg(feature = "sim")]
 use lab_gateway::clock::anchored_to;
-use lab_gateway::config::Cell;
+use lab_gateway::config::CellConfig;
 use lab_quantities::{RotationalSpeed, Temperature};
 use labsim::ika::rct_digital::RctDigitalSim;
 use labsim::{Device, Fault, FaultKind, Simulator, Span};
@@ -56,7 +56,7 @@ impl Run {
         let cell = format!(
             "id = \"test\"\n[[device]]\nid = \"{ID}\"\nkind = \"ika_rct_digital\"\naddr = \"{addr}\"\nsensor = \"medium\""
         );
-        let mut cell = Cell::from_toml(&cell).expect("the cell is valid");
+        let mut cell = CellConfig::from_toml(&cell).expect("the cell is valid");
         let (device, task) = cell
             .devices
             .remove(0)
