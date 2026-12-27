@@ -107,6 +107,7 @@ Timing was not compared with a real Flex.
 grblHAL is the closest to URSim: the controller moves by itself and the scene only follows.
 It is a bare controller for three axes, so the pipette, the deck and the robot around it would be ours.
 The Flex is a real liquid handler, with its own pipettes, labware and protocols.
+**Chosen: the Flex.** grblHAL stays the option for a plain gantry of our own.
 
 ## MuJoCo, Gazebo or Isaac Sim
 
