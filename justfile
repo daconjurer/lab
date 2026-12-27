@@ -22,11 +22,13 @@ rust-format check="":
 
 # Each driver and each server sits behind its own Cargo feature, so a deployment builds only its own; with none, the
 # drivers crate and the gateway's core must still build.
-# Clippy over the workspace, then over the crates that must build with no features.
+# Clippy over the workspace, then over the crates that must build with no features, then over the gateway as production
+# builds it, without `sim`.
 rust-lint:
     cargo clippy --workspace --all-targets -- -D warnings
     cargo clippy -p lab-drivers --no-default-features --all-targets -- -D warnings
     cargo clippy -p lab-gateway --no-default-features --all-targets -- -D warnings
+    cargo clippy -p lab-gateway --no-default-features --features cell-api,ika-rct-digital --all-targets -- -D warnings
 
 # nextest does not run doc tests, so cargo does.
 # The gateway is run again as production builds it, without `sim`: it must refuse a simulator's clock and have no labsim.
@@ -34,8 +36,8 @@ rust-lint:
 rust-test:
     cargo nextest run --workspace
     cargo test --workspace --doc
-    cargo nextest run -p lab-gateway --no-default-features --features ika-rct-digital
-    cargo tree -p lab-gateway --no-default-features --features ika-rct-digital -e normal | awk '/labsim/ { print; found = 1 } END { exit found }'
+    cargo nextest run -p lab-gateway --no-default-features --features cell-api,ika-rct-digital
+    cargo tree -p lab-gateway --no-default-features --features cell-api,ika-rct-digital -e normal | awk '/labsim/ { print; found = 1 } END { exit found }'
 
 # The Python checks CI runs.
 python: (python-lint "false") (python-format "1") python-types python-test
