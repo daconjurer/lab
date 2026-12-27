@@ -1,9 +1,13 @@
 //! [`Offered`]: a capability as its clients use it, a device held to the capability's absolute limits.
 
-use lab_quantities::{RotationalSpeed, Temperature, Time};
+use lab_quantities::{FlowRate, RotationalSpeed, Temperature, Time, Volume};
 
 use crate::heating::v1::{Heating, HeatingLimits, HeatingState};
 use crate::stirring::v1::{Stirring, StirringLimits, StirringState};
+use crate::valve_positioning::v1::{
+    ValvePositioning, ValvePositioningLimits, ValvePositioningState,
+};
+use crate::volume_control::v1::{VolumeControl, VolumeControlLimits, VolumeControlState};
 use crate::{CapabilityError, CommsWatchdog, CommsWatchdogLimits, Limited, LimitsOf, Stateful};
 
 /// One capability of a device, as its clients use it: the device, which carries out the capability over whatever
@@ -44,7 +48,8 @@ impl<L: LimitsOf<D> + Copy, D> Offered<L, D> {
     }
 
     /// `device`, held to `limits`: for a device reached through a type that hides its driver, and so its declared
-    /// limits, such as a handle to the gateway's device actor.
+    /// limits, such as a handle to the gateway's device actor, or one whose limits come from its configuration, as a
+    /// pump's from the syringe fitted.
     pub fn with_limits(limits: L, device: D) -> Self {
         Self { limits, device }
     }
@@ -118,6 +123,48 @@ impl<D: Stirring> Offered<StirringLimits, D> {
     pub async fn read_state(&mut self) -> Result<StirringState, CapabilityError>
     where
         D: Stateful<StirringState>,
+    {
+        self.device.read_state().await
+    }
+}
+
+impl<D: VolumeControl> Offered<VolumeControlLimits, D> {
+    /// [`VolumeControl::move_to_volume`], for a volume and a rate within the limits.
+    pub async fn move_to_volume(
+        &mut self,
+        volume: Volume,
+        rate: FlowRate,
+    ) -> Result<(), CapabilityError> {
+        let volume = self.limits.volume.check(volume)?;
+        let rate = self.limits.rate.check(rate)?;
+        self.device.move_to_volume(volume, rate).await
+    }
+
+    /// [`VolumeControl::stop_move`].
+    pub async fn stop_move(&mut self) -> Result<(), CapabilityError> {
+        self.device.stop_move().await
+    }
+
+    /// [`Stateful::read_state`] for the [`VolumeControlState`].
+    pub async fn read_state(&mut self) -> Result<VolumeControlState, CapabilityError>
+    where
+        D: Stateful<VolumeControlState>,
+    {
+        self.device.read_state().await
+    }
+}
+
+impl<D: ValvePositioning> Offered<ValvePositioningLimits, D> {
+    /// [`ValvePositioning::move_to_port`], for a port the valve has.
+    pub async fn move_to_port(&mut self, port: u8) -> Result<(), CapabilityError> {
+        let port = self.limits.check(port)?;
+        self.device.move_to_port(port).await
+    }
+
+    /// [`Stateful::read_state`] for the [`ValvePositioningState`].
+    pub async fn read_state(&mut self) -> Result<ValvePositioningState, CapabilityError>
+    where
+        D: Stateful<ValvePositioningState>,
     {
         self.device.read_state().await
     }
