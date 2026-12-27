@@ -113,6 +113,7 @@ The gateway is meant to be the only way to the devices in a cell, letting one cl
 - **Some instruments bring their own SiLA 2 server.** The gateway drives those like any other device.
 
 The [device actor page](architecture/device-actor.md) shows how the core runs each device, and how the rest of the gateway reads it.
+The [cell description page](architecture/cell-description.md) shows how the cell API tells a client what the cell is, from the same handles.
 
 ## When something fails
 

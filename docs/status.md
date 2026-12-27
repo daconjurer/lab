@@ -30,6 +30,12 @@ Each entry runs from a clean clone with the command under it.
   cargo test -p lab-gateway
   ```
 
+- **Gateway cell API:** `Cell.Describe` over TLS only, from the gateway's binary, telling a client the cell's devices, their capabilities with limits, and whether each is available now; tested over TLS, and through the binary on the simulator.
+
+  ```sh
+  cargo test -p lab-gateway --test cell_api --test binary
+  ```
+
 - **SiLA 2 over TLS, as an experiment:** the official Python client against a Rust server in 13 cases, and the [certificate rules](https://github.com/daconjurer/lab/blob/main/spikes/sila-tls/README.md#certificate-rules) that came out of it.
   It needs `uv`, `openssl` and `nc`.
 
@@ -39,7 +45,7 @@ Each entry runs from a clean clone with the command under it.
 
 ## Next
 
-- The gateway's gRPC cell API over TLS, a live Foxglove view and MCAP recording.
+- The cell API's capability services, to heat and stir each device by its ID, a live Foxglove view and MCAP recording.
 - A Docker Compose stack with the simulator and the gateway.
 - Cell runs with a lease, and a safe state when the lease expires.
 - The recipe runner and `labrun`, its command-line client.

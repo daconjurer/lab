@@ -36,11 +36,16 @@ tonic-prost-build = { version = "0.14", optional = true }
 [dev-dependencies]
 lab-capabilities = { path = "../lab-capabilities", features = ["conformance"] }
 labsim = { path = "../labsim" }
+rcgen = "0.14"
 tokio = { version = "1", features = ["process", "test-util"] }
 
 [[example]]
 name = "describe"
 required-features = ["ika-rct-digital"]
+
+[[test]]
+name = "cell_api"
+required-features = ["cell-api"]
 
 [[test]]
 name = "binary"
