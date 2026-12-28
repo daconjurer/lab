@@ -13,7 +13,8 @@
 //! This crate prototypes that for two devices, the IKA RCT digital and the Tricontinent C3000MP, so its shapes are
 //! expected to change as more devices arrive.
 //!
-//! [`kind`] declares a device's kinds of command as an enum that lists its variants, whatever its protocol.
+//! [`variants`](mod@variants) declares enums that list their variants, as a device's kinds of command are, whatever its
+//! protocol.
 //! [`namur`] and [`dt`] are protocols, both carried by the line transport: each holds what its devices' specs share,
 //! their kinds of command as data, and building, checking and parsing commands and replies from them.
 //! NAMUR has one command on a line, and plain replies; DT, which syringe pumps speak, chains commands on a line, and its
@@ -29,6 +30,6 @@ extern crate alloc;
 pub mod command;
 pub mod dt;
 pub mod ika;
-pub mod kind;
 pub mod namur;
 pub mod tricontinent;
+pub mod variants;

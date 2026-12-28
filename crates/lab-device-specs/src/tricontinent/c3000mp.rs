@@ -23,8 +23,8 @@ use core::time::Duration;
 
 use lab_transport_specs::line::LineFormat;
 
-use crate::dt::{self, Address, CommandKind, Data, Execution, Spec};
-use crate::kinds;
+use crate::dt::{self, Address, CommandTable, Data, Execution, Spec};
+use crate::variants;
 
 /// The line format of the pump at `address`.
 /// Its command buffer holds 255 characters, and the manual asks for at least 10 ms between a reply and the next
@@ -52,9 +52,9 @@ pub const DRIVE: RangeInclusive<u16> = 0..=40;
 /// What `?76` starts with when the pump is set up for the 6-way distribution valve.
 pub const VALVE_TYPE: &str = "6WD";
 
-kinds! {
+variants! {
     /// One kind of command the C3000MP accepts; arguments are plain numbers in the device's units.
-    pub enum Kind {
+    pub enum CommandKind {
         /// `N0`: normal increment mode, which this spec's positions and velocities are in.
         SetNormalIncrements,
         /// `Z<drive>,<in>,<out>`: initialises the valve and the plunger, which pushes the syringe's liquid out through
@@ -85,12 +85,12 @@ kinds! {
     }
 }
 
-/// A C3000MP command: a [`Kind`] and its arguments.
-pub type Command = dt::Command<Kind>;
+/// A C3000MP command: a [`CommandKind`] and its arguments.
+pub type Command = dt::Command<CommandKind>;
 /// A line of C3000MP commands.
-pub type Line = dt::Line<Kind>;
+pub type Line = dt::Line<CommandKind>;
 
-impl CommandKind for Kind {
+impl CommandTable for CommandKind {
     fn spec(self) -> Spec {
         use Data::{Nothing, Number, Text};
         use Execution::{Immediate, Run};
@@ -126,10 +126,10 @@ mod tests {
 
     use super::*;
     use crate::command::{InvalidCommand, OutOfRange};
-    use crate::kind::Variants;
+    use crate::variants::Variants;
 
     /// A kind of command and its arguments.
-    type Part<'a> = (Kind, &'a [u16]);
+    type Part<'a> = (CommandKind, &'a [u16]);
 
     fn address(number: u8) -> Address {
         Address::new(number).expect("an address the protocol has")
@@ -146,7 +146,7 @@ mod tests {
     #[test]
     fn every_command_parses_back_at_both_ends_of_its_ranges() {
         let format = format(address(1));
-        for &kind in Kind::ALL {
+        for &kind in CommandKind::ALL {
             let ranges = kind.spec().args;
             for args in [
                 ranges
@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn lines_are_the_manuals() {
-        use Kind::*;
+        use CommandKind::*;
         let cases: [(&[Part], &str); 13] = [
             (
                 &[(SetNormalIncrements, &[]), (Initialize, &[0, 1, 6])],
@@ -233,7 +233,7 @@ mod tests {
     fn each_pump_answers_to_its_own_address() {
         let second = format(address(2));
         assert_eq!(
-            second.command(&line(&[(Kind::Status, &[])]).text(), &[]),
+            second.command(&line(&[(CommandKind::Status, &[])]).text(), &[]),
             "/2Q"
         );
         assert!(Line::parse(&second, "/1Q").is_err());

@@ -14,8 +14,8 @@
 //! Watchdog mode 2 (`OUT_WD2@m`, `OUT_SP_12@n`, `OUT_SP_42@n`), `IN_PV_5`, `IN_SP_3`, `RESET` and modes B and D are in
 //! the manual but not here: `lab` does not use them.
 //!
-//! Each kind of command is stated once, in [`Kind`]'s [`CommandKind::spec`]: its word, where its argument goes and
-//! what it accepts, and what the device answers.
+//! Each kind of command is stated once, in [`CommandKind`]'s [`CommandTable::spec`]: its word, where its argument goes
+//! and what it accepts, and what the device answers.
 //! Building, checking and parsing commands and their replies is the generic [`namur::Command`]'s, which reads that
 //! table.
 
@@ -24,8 +24,8 @@ use core::time::Duration;
 
 use lab_transport_specs::line::LineFormat;
 
-use crate::kinds;
-use crate::namur::{self, Arg, CommandKind, Reply, Spec};
+use crate::namur::{self, Arg, CommandTable, Reply, Spec};
+use crate::variants;
 
 /// The RCT digital's line format: NAMUR commands, a space before arguments, a blank, CR and LF after every command
 /// (the manual's "Blank CR LF"), LF-ended replies and lines of at most 80 characters; the manual states no pause
@@ -47,9 +47,9 @@ pub const SPEED_SETPOINT: RangeInclusive<u16> = 0..=1500;
 /// Watchdog times `OUT_WD1@m` accepts, in seconds.
 pub const WATCHDOG: RangeInclusive<u16> = 20..=1500;
 
-kinds! {
+variants! {
     /// One kind of command the RCT digital accepts; an argument is a plain number in the device's units.
-    pub enum Kind {
+    pub enum CommandKind {
         /// `IN_NAME`: the device's name, answered as text.
         Name,
         /// `IN_PV_1`: temperature at the external sensor, PT 1000 or ETS-D5/D6, in °C.
@@ -84,10 +84,10 @@ kinds! {
     }
 }
 
-/// An RCT digital command: a [`Kind`] and its argument.
-pub type Command = namur::Command<Kind>;
+/// An RCT digital command: a [`CommandKind`] and its argument.
+pub type Command = namur::Command<CommandKind>;
 
-impl CommandKind for Kind {
+impl CommandTable for CommandKind {
     /// The manual's commands; the manual shows no reply format, so readings follow this spec's reading of it (see the
     /// module docs): temperatures to 0.1 K, on channel 1 for the medium and 2 for the plate, and speeds in whole rpm,
     /// on channel 4.
@@ -124,15 +124,15 @@ mod tests {
 
     use super::*;
     use crate::command::{InvalidCommand, MalformedReply, OutOfRange};
-    use crate::kind::Variants;
+    use crate::variants::Variants;
 
-    fn command(kind: Kind, arg: Option<u16>) -> Command {
+    fn command(kind: CommandKind, arg: Option<u16>) -> Command {
         Command::new(kind, arg).expect("a command the spec accepts")
     }
 
     #[test]
     fn every_command_parses_back_from_its_line_at_both_ends_of_its_range() {
-        for &kind in Kind::ALL {
+        for &kind in CommandKind::ALL {
             let ends = match kind.spec().arg {
                 Some(arg) => {
                     let (low, high) = arg.range().into_inner();
@@ -149,7 +149,7 @@ mod tests {
 
     #[test]
     fn lines_are_the_manuals() {
-        use Kind::*;
+        use CommandKind::*;
         let cases = [
             (Name, None, "IN_NAME"),
             (MediumTemperature, None, "IN_PV_1"),
@@ -183,7 +183,7 @@ mod tests {
     fn arguments_may_follow_more_than_one_space() {
         assert_eq!(
             Command::parse(&FORMAT, "OUT_SP_1   80"),
-            Ok(command(Kind::SetTemperatureSetpoint, Some(80)))
+            Ok(command(CommandKind::SetTemperatureSetpoint, Some(80)))
         );
     }
 
@@ -192,18 +192,18 @@ mod tests {
         let cases = [
             (
                 "OUT_SP_1 311",
-                Kind::SetTemperatureSetpoint,
+                CommandKind::SetTemperatureSetpoint,
                 311,
                 TEMPERATURE_SETPOINT,
             ),
             (
                 "OUT_SP_4 1501",
-                Kind::SetSpeedSetpoint,
+                CommandKind::SetSpeedSetpoint,
                 1501,
                 SPEED_SETPOINT,
             ),
-            ("OUT_WD1@19", Kind::ArmWatchdog, 19, WATCHDOG),
-            ("OUT_WD1@1501", Kind::ArmWatchdog, 1501, WATCHDOG),
+            ("OUT_WD1@19", CommandKind::ArmWatchdog, 19, WATCHDOG),
+            ("OUT_WD1@1501", CommandKind::ArmWatchdog, 1501, WATCHDOG),
         ];
         for (line, kind, value, range) in cases {
             let out_of_range = Err(InvalidCommand::OutOfRange(OutOfRange { value, range }));
@@ -244,30 +244,33 @@ mod tests {
     #[test]
     fn the_spec_states_each_kind_of_argument_and_reply() {
         assert_eq!(
-            Kind::ArmWatchdog.spec(),
+            CommandKind::ArmWatchdog.spec(),
             Spec {
                 word: "OUT_WD1@",
                 arg: Some(Arg::Glued(WATCHDOG)),
                 reply: Reply::Echo
             }
         );
-        assert_eq!(Kind::PlateTemperature.spec().reply, Reply::number(1, 2));
         assert_eq!(
-            Kind::SetSpeedSetpoint.spec().arg,
+            CommandKind::PlateTemperature.spec().reply,
+            Reply::number(1, 2)
+        );
+        assert_eq!(
+            CommandKind::SetSpeedSetpoint.spec().arg,
             Some(Arg::Separate(SPEED_SETPOINT))
         );
-        assert_eq!(Kind::Name.spec().reply, Reply::Text);
-        assert_eq!(Kind::StopHeating.spec().reply, Reply::Nothing);
+        assert_eq!(CommandKind::Name.spec().reply, Reply::Text);
+        assert_eq!(CommandKind::StopHeating.spec().reply, Reply::Nothing);
     }
 
     #[test]
     fn readings_carry_their_channel_at_the_devices_resolution() {
         let cases = [
-            (Kind::MediumTemperature, 25.34, "25.3 1"),
-            (Kind::PlateTemperature, 80.0, "80.0 2"),
-            (Kind::Speed, 599.6, "600 4"),
-            (Kind::TemperatureSetpoint, 80.0, "80.0 1"),
-            (Kind::SpeedSetpoint, 500.0, "500 4"),
+            (CommandKind::MediumTemperature, 25.34, "25.3 1"),
+            (CommandKind::PlateTemperature, 80.0, "80.0 2"),
+            (CommandKind::Speed, 599.6, "600 4"),
+            (CommandKind::TemperatureSetpoint, 80.0, "80.0 1"),
+            (CommandKind::SpeedSetpoint, 500.0, "500 4"),
         ];
         for (kind, value, reply) in cases {
             assert_eq!(command(kind, None).encode_number(value), Some(reply.into()));
@@ -276,15 +279,18 @@ mod tests {
 
     #[test]
     fn readings_parse_back_with_or_without_the_channel() {
-        let plate = command(Kind::PlateTemperature, None);
+        let plate = command(CommandKind::PlateTemperature, None);
         let encoded = plate.encode_number(80.5).expect("a reading");
         assert_eq!(plate.parse_number(&encoded), Ok(80.5));
-        assert_eq!(command(Kind::Speed, None).parse_number("600"), Ok(600.0));
+        assert_eq!(
+            command(CommandKind::Speed, None).parse_number("600"),
+            Ok(600.0)
+        );
     }
 
     #[test]
     fn replies_that_are_not_finite_numbers_are_malformed() {
-        let medium = command(Kind::MediumTemperature, None);
+        let medium = command(CommandKind::MediumTemperature, None);
         for reply in ["", "abc", "inf", "NaN", "x 25.3"] {
             assert_eq!(
                 medium.parse_number(reply),
@@ -296,7 +302,7 @@ mod tests {
 
     #[test]
     fn the_watchdog_echo_must_carry_the_time() {
-        let arm = command(Kind::ArmWatchdog, Some(60));
+        let arm = command(CommandKind::ArmWatchdog, Some(60));
         assert_eq!(arm.encode_echo(), Some("60".into()));
         assert_eq!(arm.parse_echo("60"), Ok(()));
         assert_eq!(arm.parse_echo("OUT_WD1@60"), Ok(()));

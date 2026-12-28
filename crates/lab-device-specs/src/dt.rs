@@ -2,8 +2,8 @@
 //! arguments glued on, and replies that all carry a status byte.
 //!
 //! This is a protocol, which the line transport carries; [`namur`](crate::namur) is another.
-//! A device declares its kinds of command with [`kinds!`](crate::kinds), states each one's [`Spec`] in
-//! [`CommandKind::spec`], and uses [`Command`] and [`Line`] with its kinds.
+//! A device declares its kinds of command with [`variants!`](macro@crate::variants), states each one's [`Spec`] in
+//! [`CommandTable::spec`], and uses [`Command`] and [`Line`] with its kinds.
 //! A line is `/`, the pump's address, one or more commands, and CR; what ends and precedes it is the `LineFormat`'s,
 //! which [`format`](fn@format) gives.
 //! A [`Reply`] is `/0`, a [`Status`] character, the data, and ETX, then CR LF.
@@ -21,8 +21,8 @@ use core::time::Duration;
 use lab_transport_specs::line::LineFormat;
 
 use crate::command::{InvalidCommand, MalformedReply, OutOfRange};
-use crate::kind::Variants;
-use crate::kinds;
+use crate::variants;
+use crate::variants::Variants;
 
 /// Runs the commands before it on the line; without it the pump only stores them.
 const RUN: &str = "R";
@@ -78,7 +78,7 @@ pub const fn format(address: Address, max_len: usize, min_gap: Duration) -> Line
 }
 
 /// A device's kinds of command, each stated once, as data.
-pub trait CommandKind: Variants + Copy + Eq + fmt::Debug {
+pub trait CommandTable: Variants + Copy + Eq + fmt::Debug {
     /// The kind of command as the device's manual states it.
     fn spec(self) -> Spec;
 }
@@ -128,7 +128,7 @@ pub struct Command<K> {
     args: Vec<u16>,
 }
 
-impl<K: CommandKind> Command<K> {
+impl<K: CommandTable> Command<K> {
     /// The command of `kind` with `args`, as many as the kind takes, each within what it accepts.
     pub fn new(kind: K, args: &[u16]) -> Result<Self, InvalidCommand> {
         let command = Self {
@@ -187,7 +187,7 @@ impl<K: CommandKind> Command<K> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line<K>(Vec<Command<K>>);
 
-impl<K: CommandKind> Line<K> {
+impl<K: CommandTable> Line<K> {
     /// The line of `commands`; fails for none, and for an immediate command with any other.
     pub fn new(commands: Vec<Command<K>>) -> Result<Self, InvalidCommand> {
         let line = Self(commands);
@@ -262,7 +262,7 @@ impl<K: CommandKind> Line<K> {
     }
 }
 
-kinds! {
+variants! {
     /// What went wrong, as a reply's status says; the manual gives each a code.
     pub enum ErrorCode {
         /// 1: initialising failed, or the pump was told to move after an overload.
@@ -404,7 +404,7 @@ mod tests {
 
     const FORMAT: LineFormat = format(Address::FIRST, 255, Duration::ZERO);
 
-    kinds! {
+    variants! {
         /// Commands of each shape, two of them with words that start alike.
         enum Toy {
             Home,
@@ -415,7 +415,7 @@ mod tests {
         }
     }
 
-    impl CommandKind for Toy {
+    impl CommandTable for Toy {
         fn spec(self) -> Spec {
             use Execution::{Immediate, Run};
             let (word, args, execution, data): (_, &'static [RangeInclusive<u16>], _, _) =

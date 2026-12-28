@@ -5,8 +5,8 @@
 //! Here is what a device's command table states for each kind of command, and building, checking and parsing commands
 //! and their replies from it, written once for every NAMUR device.
 //!
-//! A device declares its kinds of command with [`kinds!`](crate::kinds), states each one's [`Spec`] in
-//! [`CommandKind::spec`], and uses [`Command`] with its kinds.
+//! A device declares its kinds of command with [`variants!`](macro@crate::variants), states each one's [`Spec`] in
+//! [`CommandTable::spec`], and uses [`Command`] with its kinds.
 //! How a line splits into a word and its arguments is the [`LineFormat`]'s to say; which words exist, where their
 //! argument goes, what it accepts and what the device answers is the table's.
 
@@ -19,10 +19,10 @@ use core::ops::RangeInclusive;
 use lab_transport_specs::line::LineFormat;
 
 use crate::command::{InvalidCommand, MalformedReply, OutOfRange};
-use crate::kind::Variants;
+use crate::variants::Variants;
 
 /// A device's kinds of command, each stated once, as data.
-pub trait CommandKind: Variants + Copy + Eq + fmt::Debug {
+pub trait CommandTable: Variants + Copy + Eq + fmt::Debug {
     /// The kind of command as the device's manual states it.
     fn spec(self) -> Spec;
 }
@@ -95,7 +95,7 @@ impl Arg {
     }
 }
 
-impl<K: CommandKind> Command<K> {
+impl<K: CommandTable> Command<K> {
     /// The command of `kind` with `arg`, given exactly when the kind takes an argument, within what it accepts.
     pub fn new(kind: K, arg: Option<u16>) -> Result<Self, InvalidCommand> {
         let command = Self { kind, arg };
@@ -234,7 +234,7 @@ mod tests {
     use core::time::Duration;
 
     use super::*;
-    use crate::kinds;
+    use crate::variants;
 
     /// A format unlike NAMUR's, so nothing here leans on spaces: an address before every command, and commas between
     /// arguments.
@@ -248,7 +248,7 @@ mod tests {
         min_gap: Duration::ZERO,
     };
 
-    kinds! {
+    variants! {
         /// One kind of command of each shape.
         enum Toy {
             Reset,
@@ -257,7 +257,7 @@ mod tests {
         }
     }
 
-    impl CommandKind for Toy {
+    impl CommandTable for Toy {
         fn spec(self) -> Spec {
             let (word, arg, reply) = match self {
                 Self::Reset => ("Z", None, Reply::Nothing),
