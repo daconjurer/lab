@@ -242,7 +242,7 @@ impl SimDevice for RctDigitalSim {
 #[cfg(test)]
 mod tests {
     use lab_device_specs::kind::Variants;
-    use lab_device_specs::line::{CommandKind, Reply};
+    use lab_device_specs::namur::{CommandKind, Reply};
 
     use super::*;
 

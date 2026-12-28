@@ -1,6 +1,9 @@
-//! Commands of line protocols in which a command is a word and its arguments, such as NAMUR: what a device's command
-//! table states for each kind of command, and building, checking and parsing commands and their replies from it,
-//! written once for every device.
+//! NAMUR commands, which many laboratory devices speak over a serial port: a word and at most one argument on each
+//! line, such as `OUT_SP_1 80`, and plain replies.
+//!
+//! This is a protocol, which the line transport carries; [`dt`](crate::dt) is another.
+//! Here is what a device's command table states for each kind of command, and building, checking and parsing commands
+//! and their replies from it, written once for every NAMUR device.
 //!
 //! A device declares its kinds of command with [`kinds!`](crate::kinds), states each one's [`Spec`] in
 //! [`CommandKind::spec`], and uses [`Command`] with its kinds.
@@ -15,6 +18,7 @@ use core::ops::RangeInclusive;
 
 use lab_transport_specs::line::LineFormat;
 
+use crate::command::{InvalidCommand, MalformedReply, OutOfRange};
 use crate::kind::Variants;
 
 /// A device's kinds of command, each stated once, as data.
@@ -74,28 +78,6 @@ pub struct Command<K> {
     /// Its argument, in the device's units.
     arg: Option<u16>,
 }
-
-/// An argument outside what its command accepts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OutOfRange {
-    /// The argument given.
-    pub value: u16,
-    /// What the command accepts.
-    pub range: RangeInclusive<u16>,
-}
-
-/// A command the device's spec does not accept.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InvalidCommand {
-    /// An unknown command, or one with a missing, extra or non-numeric argument; with the command as text.
-    Malformed(String),
-    /// A known command whose argument is outside what it accepts.
-    OutOfRange(OutOfRange),
-}
-
-/// A reply that does not say what its command expects; with the command and the reply.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MalformedReply(pub String);
 
 impl Reply {
     /// A number reported to `decimals` places, on `channel`.
@@ -246,37 +228,6 @@ impl<K: CommandKind> Command<K> {
         }
     }
 }
-
-impl fmt::Display for OutOfRange {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} is outside {} to {}",
-            self.value,
-            self.range.start(),
-            self.range.end()
-        )
-    }
-}
-
-impl fmt::Display for InvalidCommand {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Malformed(command) => write!(f, "not a command: {command:?}"),
-            Self::OutOfRange(e) => e.fmt(f),
-        }
-    }
-}
-
-impl fmt::Display for MalformedReply {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "malformed reply: {}", self.0)
-    }
-}
-
-impl core::error::Error for OutOfRange {}
-impl core::error::Error for InvalidCommand {}
-impl core::error::Error for MalformedReply {}
 
 #[cfg(test)]
 mod tests {

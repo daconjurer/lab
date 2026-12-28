@@ -22,10 +22,10 @@ use lab_capabilities::heating::v1::{Heating, HeatingLimits, HeatingState};
 use lab_capabilities::stirring::v1::{Stirring, StirringLimits, StirringState};
 use lab_capabilities::{CapabilityError, CommsWatchdog, CommsWatchdogLimits, Limited, Stateful};
 use lab_clock::Clock;
+use lab_device_specs::command::{InvalidCommand, MalformedReply, OutOfRange};
 use lab_device_specs::ika::rct_digital::{
     Command, FORMAT, Kind, SPEED_SETPOINT, TEMPERATURE_SETPOINT, WATCHDOG,
 };
-use lab_device_specs::line::{InvalidCommand, MalformedReply, OutOfRange};
 use lab_quantities::{InvalidQuantity, Limits, RotationalSpeed, Temperature, Time};
 use lab_transport::TransportError;
 use lab_transport::line::LineTransport;
