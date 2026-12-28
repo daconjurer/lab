@@ -29,11 +29,11 @@ use std::time::Duration;
 use uom::si::f64 as si;
 use uom::si::{angular_velocity, thermodynamic_temperature, time, volume};
 
-// The unit chemists set pumps in, which `uom` does not have.
 unit! {
     system: uom::si;
     quantity: uom::si::volume_rate;
 
+    /// Milliliters per minute, which `uom` lacks, defined by its value in m³/s.
     @milliliter_per_minute: 1.0_E-6 / 6.0_E1; "mL/min", "milliliter per minute", "milliliters per minute";
 }
 
