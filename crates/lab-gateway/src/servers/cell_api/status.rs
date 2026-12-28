@@ -20,7 +20,6 @@ pub(super) fn failed(error: CallError) -> Status {
             CapabilityError::OutOfRange(_) => (Code::OutOfRange, "OUT_OF_RANGE"),
             CapabilityError::Resolution(_) => (Code::InvalidArgument, "OFF_STEP"),
             CapabilityError::NoSuchPort(_) => (Code::OutOfRange, "NO_SUCH_PORT"),
-            // Not `Unavailable`, which a client may retry by itself, and which leaves the outcome unknown.
             CapabilityError::Busy => (Code::FailedPrecondition, "DEVICE_BUSY"),
             CapabilityError::Unavailable(_) => (Code::Unavailable, "DEVICE_UNAVAILABLE"),
             CapabilityError::Device(_) => (Code::Internal, "DEVICE_ERROR"),
