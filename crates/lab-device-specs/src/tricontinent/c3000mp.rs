@@ -30,15 +30,7 @@ use crate::kinds;
 /// Its command buffer holds 255 characters, and the manual asks for at least 10 ms between a reply and the next
 /// command, and recommends the 50 ms used here.
 pub fn format(address: Address) -> LineFormat {
-    LineFormat {
-        prefix: address.prefix(),
-        args_start: "",
-        args_separator: ",",
-        terminator: "\r",
-        reply_terminator: "\r\n",
-        max_len: 255,
-        min_gap: Duration::from_millis(50),
-    }
+    dt::format(address, 255, Duration::from_millis(50))
 }
 
 /// Increments in the plunger's full stroke, which moves the syringe's whole volume.

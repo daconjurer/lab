@@ -5,7 +5,7 @@
 //! A device declares its kinds of command with [`kinds!`](crate::kinds), states each one's [`Spec`] in
 //! [`CommandKind::spec`], and uses [`Command`] and [`Line`] with its kinds.
 //! A line is `/`, the pump's address, one or more commands, and CR; what ends and precedes it is the `LineFormat`'s,
-//! whose prefix [`Address::prefix`] gives.
+//! which [`format`](fn@format) gives.
 //! A [`Reply`] is `/0`, a [`Status`] character, the data, and ETX, then CR LF.
 //!
 //! The protocol follows Tricontinent's "C-Series Product Manual", 8694-12 H, chapter 5 ("Status and error codes") and
@@ -16,6 +16,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 use core::ops::RangeInclusive;
+use core::time::Duration;
 
 use lab_transport_specs::line::LineFormat;
 
@@ -46,6 +47,9 @@ pub struct Address {
 }
 
 impl Address {
+    /// Address 1: the pump's address switch at 0.
+    pub const FIRST: Self = Self { prefix: "/1" };
+
     /// The address numbered `number`, within 1 to 15.
     pub fn new(number: u8) -> Result<Self, OutOfRange> {
         usize::from(number)
@@ -57,10 +61,19 @@ impl Address {
                 range: 1..=15,
             })
     }
+}
 
-    /// What every line to the pump at this address starts with, for a [`LineFormat`].
-    pub fn prefix(self) -> &'static str {
-        self.prefix
+/// The line format of the pump at `address`, which takes lines of up to `max_len` characters and needs `min_gap` between
+/// a reply and the next command: those two are the pump's, and the rest is the protocol's.
+pub const fn format(address: Address, max_len: usize, min_gap: Duration) -> LineFormat {
+    LineFormat {
+        prefix: address.prefix,
+        args_start: "",
+        args_separator: ",",
+        terminator: "\r",
+        reply_terminator: "\r\n",
+        max_len,
+        min_gap,
     }
 }
 
@@ -385,19 +398,9 @@ impl Reply {
 
 #[cfg(test)]
 mod tests {
-    use core::time::Duration;
-
     use super::*;
 
-    const FORMAT: LineFormat = LineFormat {
-        prefix: "/1",
-        args_start: "",
-        args_separator: ",",
-        terminator: "\r",
-        reply_terminator: "\r\n",
-        max_len: 255,
-        min_gap: Duration::ZERO,
-    };
+    const FORMAT: LineFormat = format(Address::FIRST, 255, Duration::ZERO);
 
     kinds! {
         /// Commands of each shape, two of them with words that start alike.
@@ -601,8 +604,9 @@ mod tests {
     #[test]
     fn addresses_go_from_1_to_15() {
         for (number, prefix) in [(1, "/1"), (10, "/:"), (15, "/?")] {
-            assert_eq!(Address::new(number).map(Address::prefix), Ok(prefix));
+            assert_eq!(Address::new(number), Ok(Address { prefix }));
         }
+        assert_eq!(Address::new(1), Ok(Address::FIRST));
         for number in [0, 16] {
             assert_eq!(
                 Address::new(number),
