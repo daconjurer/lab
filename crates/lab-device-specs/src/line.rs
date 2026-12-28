@@ -75,12 +75,12 @@ pub struct Command<K> {
     arg: Option<u16>,
 }
 
-/// An argument outside what its command accepts.
+/// An argument outside what its command accepts, or an address outside what the protocol has.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutOfRange {
-    /// The argument given.
+    /// The value given.
     pub value: u16,
-    /// What the command accepts.
+    /// The values accepted.
     pub range: RangeInclusive<u16>,
 }
 

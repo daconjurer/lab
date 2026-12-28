@@ -23,22 +23,22 @@ use core::time::Duration;
 
 use lab_transport_specs::line::LineFormat;
 
-use crate::dt::{self, CommandKind, Data, Execution, Spec};
+use crate::dt::{self, Address, CommandKind, Data, Execution, Spec};
 use crate::kinds;
 
-/// The line format of the pump at `address`, from 1 to 15: one more than its address switch shows.
+/// The line format of the pump at `address`.
 /// Its command buffer holds 255 characters, and the manual asks for at least 10 ms between a reply and the next
 /// command, and recommends the 50 ms used here.
-pub fn format(address: u8) -> Option<LineFormat> {
-    Some(LineFormat {
-        prefix: dt::prefix(address)?,
+pub fn format(address: Address) -> LineFormat {
+    LineFormat {
+        prefix: address.prefix(),
         args_start: "",
         args_separator: ",",
         terminator: "\r",
         reply_terminator: "\r\n",
         max_len: 255,
         min_gap: Duration::from_millis(50),
-    })
+    }
 }
 
 /// Increments in the plunger's full stroke, which moves the syringe's whole volume.
@@ -139,6 +139,10 @@ mod tests {
     /// A kind of command and its arguments.
     type Part<'a> = (Kind, &'a [u16]);
 
+    fn address(number: u8) -> Address {
+        Address::new(number).expect("an address the protocol has")
+    }
+
     fn line(commands: &[Part]) -> Line {
         let commands = commands
             .iter()
@@ -149,7 +153,7 @@ mod tests {
 
     #[test]
     fn every_command_parses_back_at_both_ends_of_its_ranges() {
-        let format = format(1).expect("address 1");
+        let format = format(address(1));
         for &kind in Kind::ALL {
             let ranges = kind.spec().args;
             for args in [
@@ -200,7 +204,7 @@ mod tests {
 
     #[test]
     fn arguments_just_outside_their_range_are_rejected() {
-        let format = format(1).expect("address 1");
+        let format = format(address(1));
         let cases = [
             ("/1A3001R", 3001, POSITION),
             ("/1V0A5R", 0, TOP_VELOCITY),
@@ -221,7 +225,7 @@ mod tests {
 
     #[test]
     fn commands_the_spec_leaves_out_are_malformed() {
-        let format = format(1).expect("address 1");
+        let format = format(address(1));
         for line in ["/1N1R", "/1N2R", "/1P300R", "/1ZR", "/1a300R", "/1?1"] {
             assert!(
                 matches!(
@@ -235,13 +239,11 @@ mod tests {
 
     #[test]
     fn each_pump_answers_to_its_own_address() {
-        let second = format(2).expect("address 2");
+        let second = format(address(2));
         assert_eq!(
             second.command(&line(&[(Kind::Status, &[])]).text(), &[]),
             "/2Q"
         );
         assert!(Line::parse(&second, "/1Q").is_err());
-        assert_eq!(format(0), None);
-        assert_eq!(format(16), None);
     }
 }

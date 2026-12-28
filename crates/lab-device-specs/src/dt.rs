@@ -4,7 +4,7 @@
 //! A device declares its kinds of command with [`kinds!`](crate::kinds), states each one's [`Spec`] in
 //! [`CommandKind::spec`], and uses [`Command`] and [`Line`] with its kinds.
 //! A line is `/`, the pump's address, one or more commands, and CR; what ends and precedes it is the `LineFormat`'s,
-//! whose prefix [`prefix`] gives.
+//! whose prefix [`Address::prefix`] gives.
 //! A [`Reply`] is `/0`, a [`Status`] character, the data, and ETX, then CR LF.
 //!
 //! The protocol follows Tricontinent's "C-Series Product Manual", 8694-12 H, chapter 5 ("Status and error codes") and
@@ -34,11 +34,33 @@ const PREFIXES: [&str; 15] = [
     "/1", "/2", "/3", "/4", "/5", "/6", "/7", "/8", "/9", "/:", "/;", "/<", "/=", "/>", "/?",
 ];
 
-/// What every line to the pump at `address` starts with, for a [`LineFormat`]; addresses go from 1 to 15, one more
-/// than the pump's address switch shows.
-pub fn prefix(address: u8) -> Option<&'static str> {
-    let index = usize::from(address).checked_sub(1)?;
-    PREFIXES.get(index).copied()
+/// The address of one pump on an RS-232 or RS-485 line, from 1 to 15: one more than its address switch shows.
+///
+/// The range is the protocol's, whatever the pump: an address is one character, and those after `?` address several
+/// pumps at once, which `lab` does not use, since such a line cannot be answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Address {
+    /// What every line to the pump starts with, which stands for the address.
+    prefix: &'static str,
+}
+
+impl Address {
+    /// The address numbered `number`, within 1 to 15.
+    pub fn new(number: u8) -> Result<Self, OutOfRange> {
+        usize::from(number)
+            .checked_sub(1)
+            .and_then(|index| PREFIXES.get(index))
+            .map(|prefix| Self { prefix })
+            .ok_or(OutOfRange {
+                value: number.into(),
+                range: 1..=15,
+            })
+    }
+
+    /// What every line to the pump at this address starts with, for a [`LineFormat`].
+    pub fn prefix(self) -> &'static str {
+        self.prefix
+    }
 }
 
 /// A device's kinds of command, each stated once, as data.
@@ -577,10 +599,17 @@ mod tests {
 
     #[test]
     fn addresses_go_from_1_to_15() {
-        assert_eq!(prefix(0), None);
-        assert_eq!(prefix(1), Some("/1"));
-        assert_eq!(prefix(10), Some("/:"));
-        assert_eq!(prefix(15), Some("/?"));
-        assert_eq!(prefix(16), None);
+        for (number, prefix) in [(1, "/1"), (10, "/:"), (15, "/?")] {
+            assert_eq!(Address::new(number).map(Address::prefix), Ok(prefix));
+        }
+        for number in [0, 16] {
+            assert_eq!(
+                Address::new(number),
+                Err(OutOfRange {
+                    value: number.into(),
+                    range: 1..=15
+                })
+            );
+        }
     }
 }
