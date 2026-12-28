@@ -122,7 +122,9 @@ pub enum Data {
 /// One that exists has the arguments its kind takes, each within what the kind accepts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Command<K> {
+    /// Which command.
     kind: K,
+    /// Its arguments, in the device's units.
     args: Vec<u16>,
 }
 
