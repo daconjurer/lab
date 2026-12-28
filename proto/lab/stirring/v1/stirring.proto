@@ -1,0 +1,61 @@
+// Stirring with a device of the cell: the service a gateway offers for every device whose description has stirring,
+// version 1.
+//
+// It follows the conventions of lab/cell/v1/cell.proto.
+// Every error carries a google.rpc.ErrorInfo whose domain is "lab.cell" and whose reason says what went wrong; branch
+// on the reason, not on the message.
+//
+// A command waits while its device is recovering, for the device's recovery window (usually 5 s), so give a call a
+// longer deadline than that.
+// Giving up on a call withdraws the command only if the gateway has not started it: once started, it is carried out.
+syntax = "proto3";
+
+package lab.stirring.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Turns a stirrer at a target speed.
+service Stirring {
+  // Sets the target and starts stirring at it; stirring already on moves to the new speed.
+  // It is answered once the device has the target, not once the stirrer turns at it.
+  // DEVICE_UNAVAILABLE leaves it unknown whether the device took the target; setting it again is safe.
+  rpc SetTargetSpeed(SetTargetSpeedRequest) returns (SetTargetSpeedResponse);
+  // Stops stirring; the device keeps its target speed.
+  // It is answered once the stop was sent, which not every device can confirm.
+  // DEVICE_UNAVAILABLE leaves it unknown whether the device stopped; stopping again is safe.
+  rpc StopStirring(StopStirringRequest) returns (StopStirringResponse);
+  // The gateway's latest reading of the device, answered at once and without asking the device.
+  // A command does not renew it, so a read just after one can still show the old target.
+  rpc GetStirringState(GetStirringStateRequest) returns (GetStirringStateResponse);
+}
+
+message SetTargetSpeedRequest {
+  // The cell's name for the device, as "rct-1".
+  string device_id = 1;
+  // The target, within the limits in the device's description and on their step; refused when unset.
+  optional double target_rpm = 2;
+}
+
+message SetTargetSpeedResponse {}
+
+message StopStirringRequest {
+  // The cell's name for the device.
+  string device_id = 1;
+}
+
+message StopStirringResponse {}
+
+message GetStirringStateRequest {
+  // The cell's name for the device.
+  string device_id = 1;
+}
+
+// It does not say whether stirring is on: not every device can report it.
+message GetStirringStateResponse {
+  // The target the device holds, whether or not it is stirring.
+  double target_rpm = 1;
+  // The stirrer's speed, as measured.
+  double speed_rpm = 2;
+  // When the device was read, on the cell's clock; it stands still while the device is recovering.
+  google.protobuf.Timestamp measured_at = 3;
+}

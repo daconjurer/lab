@@ -5,15 +5,14 @@
     reason = "test helpers outside #[test] functions panic on failure, as tests do"
 )]
 
-use std::error::Error;
 use std::net::SocketAddr;
 use std::time::Duration;
 
 use lab_clock::Clock;
-use lab_gateway::servers::cell_api::proto::cell_client::CellClient;
-use lab_gateway::servers::cell_api::proto::{self, DescribeRequest};
+use lab_gateway::servers::cell_api::proto::cell::v1::cell_client::CellClient;
+use lab_gateway::servers::cell_api::proto::cell::v1::{self as proto, DescribeRequest};
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
-use tonic::transport::{Certificate, ClientTlsConfig, Endpoint};
+use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint, Error};
 
 /// Generous real time for a connection or a call, so slow CI machines do not flake, and a refusal cannot hang.
 const CALL: Duration = Duration::from_secs(10);
@@ -49,22 +48,29 @@ impl Pki {
     }
 }
 
-/// Calls `Describe` at `addr`, over TLS trusting `ca` and dialling `name`, or in plaintext without either.
+/// A connection to `addr`, over TLS trusting `ca` and dialling `name`, or in plaintext without either.
+pub async fn connect(addr: SocketAddr, tls: Option<(&str, &str)>) -> Result<Channel, Error> {
+    let scheme = if tls.is_some() { "https" } else { "http" };
+    let mut endpoint = Endpoint::from_shared(format!("{scheme}://{addr}"))?
+        .connect_timeout(CALL)
+        .timeout(CALL);
+    if let Some((ca, name)) = tls {
+        endpoint = endpoint.tls_config(
+            ClientTlsConfig::new()
+                .ca_certificate(Certificate::from_pem(ca))
+                .domain_name(name),
+        )?;
+    }
+    endpoint.connect().await
+}
+
+/// Calls `Describe` at `addr`, over a connection of its own, as [`connect`] makes it.
 pub async fn describe(
     addr: SocketAddr,
     tls: Option<(&str, &str)>,
-) -> Result<proto::CellDescription, Box<dyn Error>> {
+) -> Result<proto::CellDescription, Box<dyn std::error::Error>> {
     let call = async {
-        let scheme = if tls.is_some() { "https" } else { "http" };
-        let mut endpoint = Endpoint::from_shared(format!("{scheme}://{addr}"))?;
-        if let Some((ca, name)) = tls {
-            endpoint = endpoint.tls_config(
-                ClientTlsConfig::new()
-                    .ca_certificate(Certificate::from_pem(ca))
-                    .domain_name(name),
-            )?;
-        }
-        let mut client = CellClient::new(endpoint.connect().await?);
+        let mut client = CellClient::new(connect(addr, tls).await?);
         let response = client.describe(DescribeRequest {}).await?;
         response
             .into_inner()

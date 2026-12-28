@@ -1,11 +1,18 @@
-//! The cell API: the gRPC service in `proto/lab/cell/v1`, translated onto the gateway's core, and served only over TLS.
+//! The cell API: the gRPC services in `proto/lab`, the cell's own and one per capability, translated onto the gateway's
+//! core and served only over TLS.
 //!
-//! It holds no state of its own: every call reads the core through the devices' handles.
+//! It holds no state of its own: every call goes to the core's [`Cell`], through its methods.
+
+mod heating;
+mod status;
+mod stirring;
 
 use std::error::Error;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
-use lab_capabilities::{Capability, heating, stirring};
+use lab_capabilities::Capability;
+use lab_capabilities::heating::v1 as heating_v1;
+use lab_capabilities::stirring::v1 as stirring_v1;
 use tokio::net::TcpListener;
 use tonic::transport::server::TcpIncoming;
 use tonic::transport::{Identity, Server, ServerTlsConfig};
@@ -13,6 +20,11 @@ use tonic::{Request, Response, Status};
 
 use crate::cell::description::CellDescription;
 use crate::cell::{Availability, Cell};
+use heating::HeatingService;
+use proto::cell::v1 as cell_proto;
+use proto::heating::v1::heating_server::HeatingServer;
+use proto::stirring::v1::stirring_server::StirringServer;
+use stirring::StirringService;
 
 /// The port the cell API listens on unless configured otherwise.
 pub const DEFAULT_PORT: u16 = 50051;
@@ -68,7 +80,11 @@ pub async fn serve(
     Server::builder()
         .tls_config(tls.0)
         .map_err(|e| with_sources(&e))?
-        .add_service(proto::cell_server::CellServer::new(CellService { cell }))
+        .add_service(HeatingServer::new(HeatingService { cell: cell.clone() }))
+        .add_service(StirringServer::new(StirringService { cell: cell.clone() }))
+        .add_service(cell_proto::cell_server::CellServer::new(CellService {
+            cell,
+        }))
         .serve_with_incoming_shutdown(TcpIncoming::from(listener), shutdown)
         .await
         .map_err(|e| with_sources(&e))
@@ -91,17 +107,19 @@ struct CellService {
 }
 
 #[tonic::async_trait]
-impl proto::cell_server::Cell for CellService {
+impl cell_proto::cell_server::Cell for CellService {
     async fn describe(
         &self,
-        _: Request<proto::DescribeRequest>,
-    ) -> Result<Response<proto::DescribeResponse>, Status> {
+        _: Request<cell_proto::DescribeRequest>,
+    ) -> Result<Response<cell_proto::DescribeResponse>, Status> {
         let cell = to_proto(&self.cell.describe());
-        Ok(Response::new(proto::DescribeResponse { cell: Some(cell) }))
+        Ok(Response::new(cell_proto::DescribeResponse {
+            cell: Some(cell),
+        }))
     }
 }
 
-/// The types generated from the protos, for the server and for Rust clients.
+/// The types generated from the protos, for the server and for Rust clients, one module per package.
 #[allow(
     clippy::all,
     clippy::pedantic,
@@ -109,36 +127,50 @@ impl proto::cell_server::Cell for CellService {
     reason = "generated, not our code"
 )]
 pub mod proto {
-    tonic::include_proto!("lab.cell.v1");
+    pub mod cell {
+        pub mod v1 {
+            tonic::include_proto!("lab.cell.v1");
+        }
+    }
+    pub mod heating {
+        pub mod v1 {
+            tonic::include_proto!("lab.heating.v1");
+        }
+    }
+    pub mod stirring {
+        pub mod v1 {
+            tonic::include_proto!("lab.stirring.v1");
+        }
+    }
 }
 
 /// The description as the cell API sends it: the one place that knows both the core's types and the proto's.
-pub fn to_proto(description: &CellDescription) -> proto::CellDescription {
-    proto::CellDescription {
+pub fn to_proto(description: &CellDescription) -> cell_proto::CellDescription {
+    cell_proto::CellDescription {
         id: description.id.clone(),
         devices: description
             .devices
             .iter()
             .map(|device| {
                 let availability = match device.availability {
-                    Availability::Available => proto::Availability::Available,
-                    Availability::Recovering => proto::Availability::Recovering,
-                    Availability::Unavailable => proto::Availability::Unavailable,
+                    Availability::Available => cell_proto::Availability::Available,
+                    Availability::Recovering => cell_proto::Availability::Recovering,
+                    Availability::Unavailable => cell_proto::Availability::Unavailable,
                 };
-                let mut capabilities = proto::Capabilities::default();
+                let mut capabilities = cell_proto::Capabilities::default();
                 for capability in &device.capabilities {
                     match *capability {
                         Capability::Heating(limits) => {
-                            capabilities.heating = Some(proto::HeatingCapability {
-                                version: heating::v1::VERSION,
+                            capabilities.heating = Some(cell_proto::HeatingCapability {
+                                version: heating_v1::VERSION,
                                 min_celsius: limits.target.min.as_celsius(),
                                 max_celsius: limits.target.max.as_celsius(),
                                 step_celsius: limits.target.step.map(|step| step.as_celsius()),
                             });
                         }
                         Capability::Stirring(limits) => {
-                            capabilities.stirring = Some(proto::StirringCapability {
-                                version: stirring::v1::VERSION,
+                            capabilities.stirring = Some(cell_proto::StirringCapability {
+                                version: stirring_v1::VERSION,
                                 min_rpm: limits.target.min.as_rpm(),
                                 max_rpm: limits.target.max.as_rpm(),
                                 step_rpm: limits.target.step.map(|step| step.as_rpm()),
@@ -146,7 +178,7 @@ pub fn to_proto(description: &CellDescription) -> proto::CellDescription {
                         }
                     }
                 }
-                proto::DeviceDescription {
+                cell_proto::DeviceDescription {
                     id: device.id.to_string(),
                     kind: device.kind.to_owned(),
                     availability: availability.into(),
@@ -195,20 +227,20 @@ mod tests {
 
         assert_eq!(
             to_proto(&description),
-            proto::CellDescription {
+            cell_proto::CellDescription {
                 id: "demo".into(),
-                devices: vec![proto::DeviceDescription {
+                devices: vec![cell_proto::DeviceDescription {
                     id: "rct-1".into(),
                     kind: "ika_rct_digital".into(),
-                    availability: proto::Availability::Available.into(),
-                    capabilities: Some(proto::Capabilities {
-                        heating: Some(proto::HeatingCapability {
+                    availability: cell_proto::Availability::Available.into(),
+                    capabilities: Some(cell_proto::Capabilities {
+                        heating: Some(cell_proto::HeatingCapability {
                             version: 1,
                             min_celsius: 25.0,
                             max_celsius: 310.0,
                             step_celsius: Some(1.0),
                         }),
-                        stirring: Some(proto::StirringCapability {
+                        stirring: Some(cell_proto::StirringCapability {
                             version: 1,
                             min_rpm: 0.0,
                             max_rpm: 1500.0,
@@ -218,6 +250,17 @@ mod tests {
                 }],
             }
         );
+    }
+
+    #[test]
+    fn each_capability_s_package_is_named_after_its_version() {
+        use proto::heating::v1::heating_server::SERVICE_NAME as HEATING;
+        use proto::stirring::v1::stirring_server::SERVICE_NAME as STIRRING;
+
+        let heating = format!("lab.heating.v{}.Heating", heating_v1::VERSION);
+        assert_eq!(HEATING, heating);
+        let stirring = format!("lab.stirring.v{}.Stirring", stirring_v1::VERSION);
+        assert_eq!(STIRRING, stirring);
     }
 
     #[test]
@@ -290,9 +333,15 @@ mod tests {
     #[test]
     fn each_availability_is_sent_as_its_own_value() {
         for (availability, sent) in [
-            (Availability::Available, proto::Availability::Available),
-            (Availability::Recovering, proto::Availability::Recovering),
-            (Availability::Unavailable, proto::Availability::Unavailable),
+            (Availability::Available, cell_proto::Availability::Available),
+            (
+                Availability::Recovering,
+                cell_proto::Availability::Recovering,
+            ),
+            (
+                Availability::Unavailable,
+                cell_proto::Availability::Unavailable,
+            ),
         ] {
             let description = to_proto(&cell(vec![device(availability, Vec::new())]));
             assert_eq!(
