@@ -14,7 +14,7 @@
 use std::time::Duration;
 
 use lab_clock::ClockTime;
-use lab_device_specs::ika::rct_digital::{Command, FORMAT, Kind};
+use lab_device_specs::ika::rct_digital::{Command, CommandKind, FORMAT};
 use lab_quantities::Temperature;
 use lab_transport::line::LineCodec;
 
@@ -198,39 +198,41 @@ impl SimDevice for RctDigitalSim {
     fn handle(&mut self, line: String) -> Option<String> {
         let command = Command::parse(&FORMAT, &line).ok()?;
         match command.kind() {
-            Kind::Name => Some(NAME.into()),
-            Kind::MediumTemperature => command.encode_number(self.medium),
-            Kind::PlateTemperature => command.encode_number(self.plate),
-            Kind::Speed => command.encode_number(self.speed),
-            Kind::TemperatureSetpoint => command.encode_number(self.temperature_setpoint.into()),
-            Kind::SpeedSetpoint => command.encode_number(self.speed_setpoint.into()),
-            Kind::SetTemperatureSetpoint => {
+            CommandKind::Name => Some(NAME.into()),
+            CommandKind::MediumTemperature => command.encode_number(self.medium),
+            CommandKind::PlateTemperature => command.encode_number(self.plate),
+            CommandKind::Speed => command.encode_number(self.speed),
+            CommandKind::TemperatureSetpoint => {
+                command.encode_number(self.temperature_setpoint.into())
+            }
+            CommandKind::SpeedSetpoint => command.encode_number(self.speed_setpoint.into()),
+            CommandKind::SetTemperatureSetpoint => {
                 self.temperature_setpoint = command.arg()?;
                 None
             }
-            Kind::SetSpeedSetpoint => {
+            CommandKind::SetSpeedSetpoint => {
                 self.speed_setpoint = command.arg()?;
                 None
             }
-            Kind::StartHeating => {
+            CommandKind::StartHeating => {
                 self.heating = !self.er02;
                 None
             }
-            Kind::StopHeating => {
+            CommandKind::StopHeating => {
                 self.heating = false;
                 None
             }
-            Kind::StartStirring => {
+            CommandKind::StartStirring => {
                 self.stirring = !self.er02;
                 None
             }
-            Kind::StopStirring => {
+            CommandKind::StopStirring => {
                 self.stirring = false;
                 None
             }
             // The model has no power cut, so the operating mode changes nothing it shows.
-            Kind::SetModeA => None,
-            Kind::ArmWatchdog => {
+            CommandKind::SetModeA => None,
+            CommandKind::ArmWatchdog => {
                 let secs = command.arg()?;
                 self.watchdog_deadline = Some(self.time + Duration::from_secs(secs.into()));
                 command.encode_echo()
@@ -241,8 +243,8 @@ impl SimDevice for RctDigitalSim {
 
 #[cfg(test)]
 mod tests {
-    use lab_device_specs::kind::Variants;
-    use lab_device_specs::namur::{CommandKind, Reply};
+    use lab_device_specs::namur::{CommandTable, Reply};
+    use lab_device_specs::variants::Variants;
 
     use super::*;
 
@@ -292,7 +294,7 @@ mod tests {
     #[test]
     fn answers_exactly_the_commands_the_spec_says_answer() {
         let mut sim = RctDigitalSim::default();
-        for &kind in Kind::ALL {
+        for &kind in CommandKind::ALL {
             let arg = kind.spec().arg.map(|arg| *arg.range().start());
             let command = Command::new(kind, arg).expect("the lowest argument is accepted");
             let reply = send(&mut sim, 0.0, &command.line(&FORMAT));

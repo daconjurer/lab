@@ -24,7 +24,7 @@ use lab_capabilities::{CapabilityError, CommsWatchdog, CommsWatchdogLimits, Limi
 use lab_clock::Clock;
 use lab_device_specs::command::{InvalidCommand, MalformedReply, OutOfRange};
 use lab_device_specs::ika::rct_digital::{
-    Command, FORMAT, Kind, SPEED_SETPOINT, TEMPERATURE_SETPOINT, WATCHDOG,
+    Command, CommandKind, FORMAT, SPEED_SETPOINT, TEMPERATURE_SETPOINT, WATCHDOG,
 };
 use lab_quantities::{InvalidQuantity, Limits, RotationalSpeed, Temperature, Time};
 use lab_transport::TransportError;
@@ -73,81 +73,82 @@ impl RctDigitalDeviceClient {
 
     /// The device's name (`IN_NAME`), as it sends it.
     pub async fn name(&mut self) -> Result<String, RctDigitalError> {
-        self.request(&Command::new(Kind::Name, None)?).await
+        self.request(&Command::new(CommandKind::Name, None)?).await
     }
 
     /// Temperature at the external sensor, PT 1000 or ETS-D5/D6, in °C (`IN_PV_1`).
     pub async fn medium_temperature(&mut self) -> Result<f64, RctDigitalError> {
-        self.read(Kind::MediumTemperature).await
+        self.read(CommandKind::MediumTemperature).await
     }
 
     /// Temperature of the hotplate, in °C (`IN_PV_2`).
     pub async fn plate_temperature(&mut self) -> Result<f64, RctDigitalError> {
-        self.read(Kind::PlateTemperature).await
+        self.read(CommandKind::PlateTemperature).await
     }
 
     /// Stirring speed, in rpm (`IN_PV_4`).
     pub async fn speed(&mut self) -> Result<f64, RctDigitalError> {
-        self.read(Kind::Speed).await
+        self.read(CommandKind::Speed).await
     }
 
     /// Temperature setpoint, in °C (`IN_SP_1`).
     pub async fn temperature_setpoint(&mut self) -> Result<f64, RctDigitalError> {
-        self.read(Kind::TemperatureSetpoint).await
+        self.read(CommandKind::TemperatureSetpoint).await
     }
 
     /// Speed setpoint, in rpm (`IN_SP_4`).
     pub async fn speed_setpoint(&mut self) -> Result<f64, RctDigitalError> {
-        self.read(Kind::SpeedSetpoint).await
+        self.read(CommandKind::SpeedSetpoint).await
     }
 
     /// Sets the temperature setpoint, in whole °C within the spec's `TEMPERATURE_SETPOINT` (`OUT_SP_1 <c>`).
     pub async fn set_temperature_setpoint(&mut self, celsius: u16) -> Result<(), RctDigitalError> {
-        self.send(Kind::SetTemperatureSetpoint, Some(celsius)).await
+        self.send(CommandKind::SetTemperatureSetpoint, Some(celsius))
+            .await
     }
 
     /// Sets the speed setpoint, in rpm within the spec's `SPEED_SETPOINT` (`OUT_SP_4 <rpm>`).
     pub async fn set_speed_setpoint(&mut self, rpm: u16) -> Result<(), RctDigitalError> {
-        self.send(Kind::SetSpeedSetpoint, Some(rpm)).await
+        self.send(CommandKind::SetSpeedSetpoint, Some(rpm)).await
     }
 
     /// Switches heating on (`START_1`).
     pub async fn start_heating(&mut self) -> Result<(), RctDigitalError> {
-        self.send(Kind::StartHeating, None).await
+        self.send(CommandKind::StartHeating, None).await
     }
 
     /// Switches heating off (`STOP_1`).
     pub async fn stop_heating(&mut self) -> Result<(), RctDigitalError> {
-        self.send(Kind::StopHeating, None).await
+        self.send(CommandKind::StopHeating, None).await
     }
 
     /// Switches stirring on (`START_4`).
     pub async fn start_stirring(&mut self) -> Result<(), RctDigitalError> {
-        self.send(Kind::StartStirring, None).await
+        self.send(CommandKind::StartStirring, None).await
     }
 
     /// Switches stirring off (`STOP_4`).
     pub async fn stop_stirring(&mut self) -> Result<(), RctDigitalError> {
-        self.send(Kind::StopStirring, None).await
+        self.send(CommandKind::StopStirring, None).await
     }
 
     /// Sets operating mode A (`SET_MODE_A`): after a power cut the device keeps its settings and comes back with
     /// heating and stirring off, rather than restarting them as mode B does.
     pub async fn set_mode_a(&mut self) -> Result<(), RctDigitalError> {
-        self.send(Kind::SetModeA, None).await
+        self.send(CommandKind::SetModeA, None).await
     }
 
     /// Starts the watchdog in mode 1 with a time within the spec's `WATCHDOG` (`OUT_WD1@<secs>`): if no `OUT_WD1@m`
     /// follows within that time, the device switches heating and stirring off and shows Er02.
     /// Checks that the device echoes the time back; re-sending it in time is the caller's job.
     pub async fn arm_watchdog(&mut self, secs: u16) -> Result<(), RctDigitalError> {
-        let command = Command::new(Kind::ArmWatchdog, Some(secs))?;
+        let command = Command::new(CommandKind::ArmWatchdog, Some(secs))?;
         let reply = self.request(&command).await?;
         Ok(command.parse_echo(&reply)?)
     }
 
     /// Sends a read command and parses the number in its reply.
-    async fn read(&mut self, kind: Kind) -> Result<f64, RctDigitalError> {
+    async fn read(&mut self, kind: CommandKind) -> Result<f64, RctDigitalError> {
         let command = Command::new(kind, None)?;
         let reply = self.request(&command).await?;
         Ok(command.parse_number(&reply)?)
@@ -161,7 +162,7 @@ impl RctDigitalDeviceClient {
     }
 
     /// Builds a command, which checks its argument, and sends it without waiting for a reply.
-    async fn send(&mut self, kind: Kind, arg: Option<u16>) -> Result<(), RctDigitalError> {
+    async fn send(&mut self, kind: CommandKind, arg: Option<u16>) -> Result<(), RctDigitalError> {
         let (word, arg) = Command::new(kind, arg)?.wire();
         let arg = arg.as_deref();
         Ok(self.transport.send(&word, arg.as_slice()).await?)
