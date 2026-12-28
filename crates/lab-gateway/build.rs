@@ -7,7 +7,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         const PROTOS: &str = "../../proto";
         println!("cargo:rerun-if-changed={PROTOS}");
-        let descriptors = protox::compile(["lab/cell/v1/cell.proto"], [PROTOS])?;
+        let descriptors = protox::compile(
+            [
+                "lab/cell/v1/cell.proto",
+                "lab/heating/v1/heating.proto",
+                "lab/stirring/v1/stirring.proto",
+            ],
+            [PROTOS],
+        )?;
         tonic_prost_build::configure().compile_fds(descriptors)?;
     }
     Ok(())

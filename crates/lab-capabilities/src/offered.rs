@@ -2,10 +2,9 @@
 
 use lab_quantities::{RotationalSpeed, Temperature, Time};
 
-use crate::{
-    CapabilityError, CommsWatchdog, CommsWatchdogLimits, Heating, HeatingLimits, HeatingState,
-    Limited, LimitsOf, Stateful, Stirring, StirringLimits, StirringState,
-};
+use crate::heating::v1::{Heating, HeatingLimits, HeatingState};
+use crate::stirring::v1::{Stirring, StirringLimits, StirringState};
+use crate::{CapabilityError, CommsWatchdog, CommsWatchdogLimits, Limited, LimitsOf, Stateful};
 
 /// One capability of a device, as its clients use it: the device, which carries out the capability over whatever
 /// reaches it, held to the capability's absolute limits `L`.
@@ -22,7 +21,8 @@ use crate::{
 /// limits, not even as a type:
 ///
 /// ```compile_fail,E0277
-/// use lab_capabilities::{HeatingLimits, Offered};
+/// use lab_capabilities::heating::v1::HeatingLimits;
+/// use lab_capabilities::Offered;
 ///
 /// struct Thermometer;
 ///

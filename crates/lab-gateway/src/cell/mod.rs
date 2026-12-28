@@ -4,10 +4,12 @@
 //! Inside the core, a device is reached through its [`DeviceHandle`].
 
 pub mod actor;
+pub mod call;
 pub mod description;
 mod handle;
 pub mod request;
 
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
@@ -54,6 +56,13 @@ pub struct DeviceId(String);
 impl DeviceId {
     /// The ID as text.
     pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Lets the cell look a device up by the text a client sent, which need not be a valid ID.
+impl Borrow<str> for DeviceId {
+    fn borrow(&self) -> &str {
         &self.0
     }
 }

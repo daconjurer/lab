@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use lab_capabilities::{CapabilityError, HeatingState, Limited, Stateful, StirringState};
+use lab_capabilities::heating::v1::HeatingState;
+use lab_capabilities::stirring::v1::StirringState;
+use lab_capabilities::{CapabilityError, Limited, Stateful};
 use lab_clock::Clock;
 use lab_drivers::ika::rct_digital::{RctDigitalDeviceClient, RctDigitalDriver, TemperatureSensor};
 use serde::Deserialize;

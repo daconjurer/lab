@@ -28,25 +28,25 @@ async fn setup() -> (RctDigitalDriver, LabsimHarness<RctDigitalDeviceClient>) {
 #[tokio::test]
 async fn heating_conforms() {
     let (device, mut harness) = setup().await;
-    conformance::heating(&mut Offered::new(device), &mut harness).await;
+    conformance::v1::heating(&mut Offered::new(device), &mut harness).await;
 }
 
 #[tokio::test]
 async fn stirring_conforms() {
     let (device, mut harness) = setup().await;
-    conformance::stirring(&mut Offered::new(device), &mut harness).await;
+    conformance::v1::stirring(&mut Offered::new(device), &mut harness).await;
 }
 
 #[tokio::test]
 async fn heating_state_conforms() {
     let (device, mut harness) = setup().await;
-    conformance::heating_state(&mut Offered::new(device), &mut harness).await;
+    conformance::v1::heating_state(&mut Offered::new(device), &mut harness).await;
 }
 
 #[tokio::test]
 async fn stirring_state_conforms() {
     let (device, mut harness) = setup().await;
-    conformance::stirring_state(&mut Offered::new(device), &mut harness).await;
+    conformance::v1::stirring_state(&mut Offered::new(device), &mut harness).await;
 }
 
 /// Verifies: ika_rct_digital.watchdog_trips
