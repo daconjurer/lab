@@ -18,10 +18,9 @@ use std::fmt;
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use lab_capabilities::{
-    CapabilityError, CommsWatchdog, CommsWatchdogLimits, Heating, HeatingLimits, HeatingState,
-    Limited, Stateful, Stirring, StirringLimits, StirringState,
-};
+use lab_capabilities::heating::v1::{Heating, HeatingLimits, HeatingState};
+use lab_capabilities::stirring::v1::{Stirring, StirringLimits, StirringState};
+use lab_capabilities::{CapabilityError, CommsWatchdog, CommsWatchdogLimits, Limited, Stateful};
 use lab_clock::Clock;
 use lab_device_specs::ika::rct_digital::{
     Command, FORMAT, Kind, SPEED_SETPOINT, TEMPERATURE_SETPOINT, WATCHDOG,

@@ -16,7 +16,9 @@ use std::time::Duration;
 
 use common::Run;
 use common::ika_rct_digital::start;
-use lab_capabilities::{CapabilityError, CommsWatchdog, Heating, Stirring};
+use lab_capabilities::heating::v1::Heating;
+use lab_capabilities::stirring::v1::Stirring;
+use lab_capabilities::{CapabilityError, CommsWatchdog};
 use lab_drivers::ika::rct_digital::{
     RctDigitalDeviceClient, RctDigitalDriver, RctDigitalError, TemperatureSensor,
 };

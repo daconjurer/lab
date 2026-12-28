@@ -10,17 +10,29 @@ mod common;
 use std::net::SocketAddr;
 use std::time::{Duration, SystemTime};
 
-use lab_capabilities::{Capability, HeatingLimits};
+use lab_capabilities::heating::v1::{HeatingLimits, HeatingState};
+use lab_capabilities::{Capability, CapabilityState};
 use lab_clock::Clock;
 use lab_gateway::cell::{Availability, Cell, DeviceHandle, DeviceState};
-use lab_gateway::servers::cell_api::proto;
+use lab_gateway::servers::cell_api::proto::cell::v1 as proto;
+use lab_gateway::servers::cell_api::proto::heating::v1::heating_client::HeatingClient;
+use lab_gateway::servers::cell_api::proto::heating::v1::{
+    GetHeatingStateRequest, GetHeatingStateResponse, SetTargetTemperatureRequest,
+    StopHeatingRequest,
+};
+use lab_gateway::servers::cell_api::proto::stirring::v1::stirring_client::StirringClient;
+use lab_gateway::servers::cell_api::proto::stirring::v1::{
+    GetStirringStateRequest, SetTargetSpeedRequest, StopStirringRequest,
+};
 use lab_gateway::servers::cell_api::{Tls, serve};
 use lab_quantities::{Limits, Temperature};
 use tokio::net::TcpListener;
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
+use tonic::{Code, Status};
+use tonic_types::StatusExt;
 
-use common::{Pki, describe};
+use common::{Pki, connect, describe};
 
 /// Generous real time for the server to stop, so slow CI machines do not flake.
 const EVENTUALLY: Duration = Duration::from_secs(10);
@@ -156,6 +168,128 @@ async fn clients_that_do_not_complete_the_tls_handshake_are_refused_and_the_serv
     describe(running.addr, Some((&pki.ca, NAME)))
         .await
         .expect("a trusted client is still served");
+}
+
+/// The status code and the `ErrorInfo` reason a call was refused with.
+fn refusal<T: std::fmt::Debug>(result: Result<T, Status>) -> (Code, String) {
+    let status = result.expect_err("the call is refused");
+    let details = status.get_error_details();
+    let info = details.error_info().expect("an ErrorInfo");
+    assert_eq!(info.domain, "lab.cell");
+    (status.code(), info.reason.clone())
+}
+
+#[tokio::test]
+async fn a_command_that_cannot_be_carried_out_is_refused_with_its_reason() {
+    let pki = Pki::new(&[NAME]);
+    let running = start(&pki).await;
+    let channel = connect(running.addr, Some((&pki.ca, NAME)))
+        .await
+        .expect("the server answers");
+    let mut heating = HeatingClient::new(channel.clone());
+    // The device can only heat.
+    let mut stirring = StirringClient::new(channel);
+
+    for (device, target, code, reason) in [
+        ("rct-9", Some(80.0), Code::NotFound, "UNKNOWN_DEVICE"),
+        ("", Some(80.0), Code::NotFound, "UNKNOWN_DEVICE"),
+        ("rct-1", None, Code::InvalidArgument, "MISSING_VALUE"),
+        (
+            "rct-1",
+            Some(-300.0),
+            Code::InvalidArgument,
+            "INVALID_VALUE",
+        ),
+        (
+            "rct-1",
+            Some(f64::NAN),
+            Code::InvalidArgument,
+            "INVALID_VALUE",
+        ),
+        ("rct-1", Some(311.0), Code::OutOfRange, "OUT_OF_RANGE"),
+        ("rct-1", Some(80.5), Code::InvalidArgument, "OFF_STEP"),
+        // The handle has no actor behind it.
+        ("rct-1", Some(80.0), Code::Unavailable, "DEVICE_UNAVAILABLE"),
+    ] {
+        let request = SetTargetTemperatureRequest {
+            device_id: device.into(),
+            target_celsius: target,
+        };
+        let refused = refusal(heating.set_target_temperature(request).await);
+        assert_eq!(refused, (code, reason.into()), "{device:?} {target:?}");
+    }
+    let stop = StopHeatingRequest {
+        device_id: "rct-9".into(),
+    };
+    let unknown = (Code::NotFound, "UNKNOWN_DEVICE".to_owned());
+    assert_eq!(refusal(heating.stop_heating(stop).await), unknown);
+
+    let device_id = || "rct-1".to_owned();
+    let speed = |target_rpm| SetTargetSpeedRequest {
+        device_id: device_id(),
+        target_rpm,
+    };
+    let missing = (Code::InvalidArgument, "MISSING_VALUE".to_owned());
+    assert_eq!(
+        refusal(stirring.set_target_speed(speed(None)).await),
+        missing
+    );
+    let lacks = (
+        Code::FailedPrecondition,
+        "CAPABILITY_NOT_OFFERED".to_owned(),
+    );
+    let set = stirring.set_target_speed(speed(Some(300.0))).await;
+    assert_eq!(refusal(set), lacks);
+    let stop = StopStirringRequest {
+        device_id: device_id(),
+    };
+    assert_eq!(refusal(stirring.stop_stirring(stop).await), lacks);
+    let get = GetStirringStateRequest {
+        device_id: device_id(),
+    };
+    assert_eq!(refusal(stirring.get_stirring_state(get).await), lacks);
+}
+
+#[tokio::test]
+async fn the_state_is_the_latest_reading_until_the_device_is_unavailable() {
+    let pki = Pki::new(&[NAME]);
+    let running = start(&pki).await;
+    let channel = connect(running.addr, Some((&pki.ca, NAME)))
+        .await
+        .expect("the server answers");
+    let mut heating = HeatingClient::new(channel);
+    let request = || GetHeatingStateRequest {
+        device_id: "rct-1".into(),
+    };
+    let at = SystemTime::UNIX_EPOCH + Duration::from_millis(1500);
+
+    // Recovering keeps the last reading, with its time.
+    for availability in [Availability::Available, Availability::Recovering] {
+        running.publisher.send_replace(DeviceState {
+            at,
+            availability,
+            states: vec![CapabilityState::Heating(HeatingState {
+                target: Temperature::from_whole_celsius(80),
+                temperature: Temperature::from_whole_celsius(22),
+            })],
+        });
+        let state = heating.get_heating_state(request()).await;
+        assert_eq!(
+            state.expect("the state").into_inner(),
+            GetHeatingStateResponse {
+                target_celsius: 80.0,
+                temperature_celsius: 22.0,
+                measured_at: Some(at.into()),
+            },
+            "{availability}"
+        );
+    }
+
+    running
+        .publisher
+        .send_replace(state(Availability::Unavailable));
+    let gone = refusal(heating.get_heating_state(request()).await);
+    assert_eq!(gone, (Code::Unavailable, "DEVICE_UNAVAILABLE".into()));
 }
 
 #[test]

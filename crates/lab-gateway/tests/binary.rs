@@ -209,7 +209,7 @@ async fn a_device_offline_for_10_s_is_reported_unavailable_and_back() {
 #[cfg(all(feature = "sim", feature = "cell-api"))]
 #[tokio::test]
 async fn the_gateway_serves_its_cell_s_description_over_tls() {
-    use lab_gateway::servers::cell_api::proto::Availability;
+    use lab_gateway::servers::cell_api::proto::cell::v1::Availability;
 
     let (sim, path, control) = simulated("cell-api").await;
     let api = CellApi::new("cell-api");
@@ -247,6 +247,124 @@ async fn the_gateway_serves_its_cell_s_description_over_tls() {
     .await;
     let cell = common::describe(addr, tls).await.expect("the description");
     assert_eq!(cell.devices[0].availability(), Availability::Unavailable);
+}
+
+/// What a client does to a device: heats and stirs it by its ID, reads it back, and stops it, all reaching the device.
+#[cfg(all(feature = "sim", feature = "cell-api"))]
+#[tokio::test]
+async fn a_client_heats_and_stirs_a_device_by_its_id() {
+    use lab_gateway::servers::cell_api::proto::heating::v1::heating_client::HeatingClient;
+    use lab_gateway::servers::cell_api::proto::heating::v1::{
+        GetHeatingStateRequest, SetTargetTemperatureRequest, StopHeatingRequest,
+    };
+    use lab_gateway::servers::cell_api::proto::stirring::v1::stirring_client::StirringClient;
+    use lab_gateway::servers::cell_api::proto::stirring::v1::{
+        GetStirringStateRequest, SetTargetSpeedRequest, StopStirringRequest,
+    };
+
+    let (sim, path, control) = simulated("commands").await;
+    let api = CellApi::new("commands");
+    let mut vars = vec![
+        ("GATEWAY_CELL", path.to_str().expect("the path is UTF-8")),
+        ("GATEWAY_CLOCK", &control),
+    ];
+    vars.extend(api.vars());
+    let mut child = gateway(&vars).spawn().expect("the gateway runs");
+    let mut stderr = BufReader::new(child.stderr.take().expect("stderr is piped")).lines();
+    let addr = line_starting(&mut stderr, "lab-gateway: cell API on ", false)
+        .await
+        .parse()
+        .expect("the cell API's address");
+    expect_line(
+        &mut stderr,
+        &format!("lab-gateway: device {ID} is available"),
+    )
+    .await;
+    let channel = common::connect(addr, Some((&api.pki.ca, "localhost")))
+        .await
+        .expect("the gateway answers");
+    let mut heating = HeatingClient::new(channel.clone());
+    let mut stirring = StirringClient::new(channel);
+    let device_id = || ID.to_owned();
+    let shows = |key: &str, value: &str| {
+        let state = sim.control().state(ID).expect("the device is hosted");
+        state.iter().any(|(k, v)| *k == key && v == value)
+    };
+
+    heating
+        .set_target_temperature(SetTargetTemperatureRequest {
+            device_id: device_id(),
+            target_celsius: Some(60.0),
+        })
+        .await
+        .expect("the target is set");
+    stirring
+        .set_target_speed(SetTargetSpeedRequest {
+            device_id: device_id(),
+            target_rpm: Some(300.0),
+        })
+        .await
+        .expect("the speed is set");
+    let read_back = async {
+        loop {
+            let heated = heating
+                .get_heating_state(GetHeatingStateRequest {
+                    device_id: device_id(),
+                })
+                .await
+                .expect("the heating state")
+                .into_inner();
+            let stirred = stirring
+                .get_stirring_state(GetStirringStateRequest {
+                    device_id: device_id(),
+                })
+                .await
+                .expect("the stirring state")
+                .into_inner();
+            if heated.target_celsius == 60.0 && stirred.target_rpm == 300.0 {
+                break;
+            }
+            // The gateway reads the device once a poll, not after a command.
+            Clock::real().sleep(Duration::from_millis(10)).await;
+        }
+    };
+    Clock::real()
+        .timeout(EVENTUALLY, read_back)
+        .await
+        .expect("both targets show in the state");
+    assert!(shows("heating", "on") && shows("stirring", "on"));
+
+    let too_hot = heating
+        .set_target_temperature(SetTargetTemperatureRequest {
+            device_id: device_id(),
+            target_celsius: Some(400.0),
+        })
+        .await
+        .expect_err("400 °C is above the limit");
+    assert_eq!(too_hot.code(), tonic::Code::OutOfRange);
+
+    heating
+        .stop_heating(StopHeatingRequest {
+            device_id: device_id(),
+        })
+        .await
+        .expect("heating stops");
+    stirring
+        .stop_stirring(StopStirringRequest {
+            device_id: device_id(),
+        })
+        .await
+        .expect("stirring stops");
+    // A stop has no reply, so it may still be on its way.
+    let stopped = async {
+        while !(shows("heating", "off") && shows("stirring", "off")) {
+            Clock::real().sleep(Duration::from_millis(10)).await;
+        }
+    };
+    Clock::real()
+        .timeout(EVENTUALLY, stopped)
+        .await
+        .expect("the device stops");
 }
 
 #[cfg(feature = "cell-api")]

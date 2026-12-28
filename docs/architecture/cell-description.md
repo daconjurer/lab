@@ -15,7 +15,7 @@ Nothing in the description is configured twice: each part has one source, and th
 | A device's ID | its `[[device]]` table in `cell.toml` | Yes |
 | A device's kind | its driver, as `ika_rct_digital` | Yes |
 | A device's capabilities and their limits | its driver's declared limits, the same for every device of the kind | Yes |
-| A capability's version | a constant beside its trait in `lab-capabilities`, as `HEATING_VERSION` | Yes |
+| A capability's version | the `VERSION` beside its trait in `lab-capabilities`, as `heating::v1::VERSION` | Yes |
 | A device's availability | the latest state its actor published | No |
 
 The limits come from the driver, not from the device: they are what the device's manual says it accepts, declared once per kind, so they are known before the gateway connects to anything.

@@ -4,7 +4,9 @@
 //! A request and its response are the gateway's own, between a handle and the actor; what the device sends on the wire
 //! is its reply, which a request's response may or may not carry.
 
-use lab_capabilities::{CapabilityError, Heating, Stirring};
+use lab_capabilities::CapabilityError;
+use lab_capabilities::heating::v1::Heating;
+use lab_capabilities::stirring::v1::Stirring;
 use lab_quantities::{RotationalSpeed, Temperature};
 use tokio::sync::oneshot;
 

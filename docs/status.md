@@ -30,7 +30,7 @@ Each entry runs from a clean clone with the command under it.
   cargo test -p lab-gateway
   ```
 
-- **Gateway cell API:** `Cell.Describe` over TLS only, from the gateway's binary, telling a client the cell's devices, their capabilities with limits, and whether each is available now; tested over TLS, and through the binary on the simulator.
+- **Gateway cell API:** `Cell.Describe` over TLS only, from the gateway's binary, telling a client the cell's devices, their capabilities with limits, and whether each is available now; and one service per capability, to heat, stir and read each device by its ID, with a reason for every error; tested over TLS, and through the binary on the simulator.
 
   ```sh
   cargo test -p lab-gateway --test cell_api --test binary
@@ -45,7 +45,7 @@ Each entry runs from a clean clone with the command under it.
 
 ## Next
 
-- The cell API's capability services, to heat and stir each device by its ID, a live Foxglove view and MCAP recording.
+- A live Foxglove view and MCAP recording.
 - A Docker Compose stack with the simulator and the gateway.
 - Cell runs with a lease, and a safe state when the lease expires.
 - The recipe runner and `labrun`, its command-line client.

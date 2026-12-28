@@ -11,9 +11,10 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use lab_capabilities::heating::v1::{Heating, HeatingLimits, HeatingState};
 use lab_capabilities::{
-    Capability, CapabilityError, CapabilityState, CommsWatchdog, CommsWatchdogLimits, Heating,
-    HeatingLimits, HeatingState, Limited, WatchdogSettings,
+    Capability, CapabilityError, CapabilityState, CommsWatchdog, CommsWatchdogLimits, Limited,
+    WatchdogSettings,
 };
 use lab_clock::{Clock, ClockTime};
 use lab_gateway::cell::actor::{DeviceTask, Driver, StateSettings, spawn};

@@ -1,0 +1,60 @@
+// Heating a device of the cell: the service a gateway offers for every device whose description has heating, version 1.
+//
+// It follows the conventions of lab/cell/v1/cell.proto.
+// Every error carries a google.rpc.ErrorInfo whose domain is "lab.cell" and whose reason says what went wrong; branch
+// on the reason, not on the message.
+//
+// A command waits while its device is recovering, for the device's recovery window (usually 5 s), so give a call a
+// longer deadline than that.
+// Giving up on a call withdraws the command only if the gateway has not started it: once started, it is carried out.
+syntax = "proto3";
+
+package lab.heating.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Adds heat to bring a load up to a target temperature and hold it there; it cannot remove heat.
+service Heating {
+  // Sets the target and starts heating towards it; heating already on moves to the new target.
+  // It is answered once the device has the target, not once the load is at it.
+  // DEVICE_UNAVAILABLE leaves it unknown whether the device took the target; setting it again is safe.
+  rpc SetTargetTemperature(SetTargetTemperatureRequest) returns (SetTargetTemperatureResponse);
+  // Stops adding heat; the device keeps its target.
+  // It is answered once the stop was sent, which not every device can confirm.
+  // DEVICE_UNAVAILABLE leaves it unknown whether the device stopped; stopping again is safe.
+  rpc StopHeating(StopHeatingRequest) returns (StopHeatingResponse);
+  // The gateway's latest reading of the device, answered at once and without asking the device.
+  // A command does not renew it, so a read just after one can still show the old target.
+  rpc GetHeatingState(GetHeatingStateRequest) returns (GetHeatingStateResponse);
+}
+
+message SetTargetTemperatureRequest {
+  // The cell's name for the device, as "rct-1".
+  string device_id = 1;
+  // The target, within the limits in the device's description and on their step; refused when unset.
+  optional double target_celsius = 2;
+}
+
+message SetTargetTemperatureResponse {}
+
+message StopHeatingRequest {
+  // The cell's name for the device.
+  string device_id = 1;
+}
+
+message StopHeatingResponse {}
+
+message GetHeatingStateRequest {
+  // The cell's name for the device.
+  string device_id = 1;
+}
+
+// It does not say whether heating is on: not every device can report it.
+message GetHeatingStateResponse {
+  // The target the device holds, whether or not it is heating.
+  double target_celsius = 1;
+  // The temperature the device regulates, as measured.
+  double temperature_celsius = 2;
+  // When the device was read, on the cell's clock; it stands still while the device is recovering.
+  google.protobuf.Timestamp measured_at = 3;
+}

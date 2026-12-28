@@ -17,7 +17,7 @@
 
 use std::time::Duration;
 
-use lab_capabilities::{Capability, HEATING_VERSION, STIRRING_VERSION};
+use lab_capabilities::{Capability, heating, stirring};
 use lab_clock::Clock;
 use lab_gateway::cell::description::CellDescription;
 use lab_gateway::cell::{Availability, Cell};
@@ -55,10 +55,10 @@ fn print(cell: &CellDescription) {
         for capability in &device.capabilities {
             let (name, limits, version) = match capability {
                 Capability::Heating(limits) => {
-                    ("heating", limits.target.to_string(), HEATING_VERSION)
+                    ("heating", limits.target.to_string(), heating::v1::VERSION)
                 }
                 Capability::Stirring(limits) => {
-                    ("stirring", limits.target.to_string(), STIRRING_VERSION)
+                    ("stirring", limits.target.to_string(), stirring::v1::VERSION)
                 }
             };
             println!("    {name:<9} {limits}, version {version}");
