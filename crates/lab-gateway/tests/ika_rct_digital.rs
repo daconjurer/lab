@@ -160,14 +160,14 @@ fn stirring_state(state: &DeviceState) -> Option<StirringState> {
 #[tokio::test]
 async fn heating_through_the_handle_conforms() {
     let mut run = Run::start().await;
-    conformance::heating(&mut run.heating(), &mut run).await;
+    conformance::v1::heating(&mut run.heating(), &mut run).await;
 }
 
 #[tokio::test]
 async fn stirring_through_the_handle_conforms() {
     let mut run = Run::start().await;
     let mut stirring = run.device.stirring().expect("the device can stir");
-    conformance::stirring(&mut stirring, &mut run).await;
+    conformance::v1::stirring(&mut stirring, &mut run).await;
 }
 
 /// Verifies: device_actor.connect
