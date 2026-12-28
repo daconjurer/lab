@@ -14,7 +14,6 @@ const DOMAIN: &str = "lab.cell";
 pub(super) fn failed(error: CallError) -> Status {
     let (code, reason) = match &error {
         CallError::UnknownDevice(_) => (Code::NotFound, "UNKNOWN_DEVICE"),
-        // Not `Unimplemented`, which is what a gateway without the whole service answers.
         CallError::NotOffered { .. } => (Code::FailedPrecondition, "CAPABILITY_NOT_OFFERED"),
         CallError::Capability(error) => match error {
             CapabilityError::OutOfRange(_) => (Code::OutOfRange, "OUT_OF_RANGE"),
