@@ -16,7 +16,7 @@
 //!
 //! Each kind of command is stated once, in [`Kind`]'s [`CommandKind::spec`]: its word, where its argument goes and
 //! what it accepts, and what the device answers.
-//! Building, checking and parsing commands and their replies is the generic [`line::Command`]'s, which reads that
+//! Building, checking and parsing commands and their replies is the generic [`namur::Command`]'s, which reads that
 //! table.
 
 use core::ops::RangeInclusive;
@@ -25,7 +25,7 @@ use core::time::Duration;
 use lab_transport_specs::line::LineFormat;
 
 use crate::kinds;
-use crate::line::{self, Arg, CommandKind, Reply, Spec};
+use crate::namur::{self, Arg, CommandKind, Reply, Spec};
 
 /// The RCT digital's line format: NAMUR commands, a space before arguments, a blank, CR and LF after every command
 /// (the manual's "Blank CR LF"), LF-ended replies and lines of at most 80 characters; the manual states no pause
@@ -85,7 +85,7 @@ kinds! {
 }
 
 /// An RCT digital command: a [`Kind`] and its argument.
-pub type Command = line::Command<Kind>;
+pub type Command = namur::Command<Kind>;
 
 impl CommandKind for Kind {
     /// The manual's commands; the manual shows no reply format, so readings follow this spec's reading of it (see the
@@ -123,8 +123,8 @@ mod tests {
     use alloc::format;
 
     use super::*;
+    use crate::command::{InvalidCommand, MalformedReply, OutOfRange};
     use crate::kind::Variants;
-    use crate::line::{InvalidCommand, MalformedReply, OutOfRange};
 
     fn command(kind: Kind, arg: Option<u16>) -> Command {
         Command::new(kind, arg).expect("a command the spec accepts")

@@ -1,6 +1,7 @@
 //! The Data Terminal (DT) protocol that syringe pumps speak: commands chained on one line, each a word with its
 //! arguments glued on, and replies that all carry a status byte.
 //!
+//! This is a protocol, which the line transport carries; [`namur`](crate::namur) is another.
 //! A device declares its kinds of command with [`kinds!`](crate::kinds), states each one's [`Spec`] in
 //! [`CommandKind::spec`], and uses [`Command`] and [`Line`] with its kinds.
 //! A line is `/`, the pump's address, one or more commands, and CR; what ends and precedes it is the `LineFormat`'s,
@@ -18,9 +19,9 @@ use core::ops::RangeInclusive;
 
 use lab_transport_specs::line::LineFormat;
 
+use crate::command::{InvalidCommand, MalformedReply, OutOfRange};
 use crate::kind::Variants;
 use crate::kinds;
-use crate::line::{InvalidCommand, MalformedReply, OutOfRange};
 
 /// Runs the commands before it on the line; without it the pump only stores them.
 const RUN: &str = "R";

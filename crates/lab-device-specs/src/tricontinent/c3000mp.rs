@@ -133,8 +133,8 @@ mod tests {
     use alloc::vec::Vec;
 
     use super::*;
+    use crate::command::{InvalidCommand, OutOfRange};
     use crate::kind::Variants;
-    use crate::line::{InvalidCommand, OutOfRange};
 
     /// A kind of command and its arguments.
     type Part<'a> = (Kind, &'a [u16]);
