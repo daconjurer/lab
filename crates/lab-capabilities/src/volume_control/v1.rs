@@ -6,7 +6,8 @@ use lab_quantities::{FlowRate, Limits, Volume};
 use crate::initialising::v1::Initialising;
 use crate::{CapabilityError, LimitsOf, StateOf};
 
-/// The version of the [`VolumeControl`] contract, as [`heating::v1::VERSION`](crate::heating::v1::VERSION) is for heating.
+/// The version of the [`VolumeControl`] contract.
+/// A change to it that would break a client is a new version, in a module of its own beside this one.
 pub const VERSION: u32 = 1;
 
 /// Holds a volume of liquid, as a syringe does, and draws liquid in or pushes it out by moving to another volume.

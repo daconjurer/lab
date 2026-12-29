@@ -4,7 +4,8 @@
 use crate::volume_control::v1::VolumeControlState;
 use crate::{CapabilityError, StateOf};
 
-/// The version of the [`Initialising`] contract, as [`heating::v1::VERSION`](crate::heating::v1::VERSION) is for heating.
+/// The version of the [`Initialising`] contract.
+/// A change to it that would break a client is a new version, in a module of its own beside this one.
 pub const VERSION: u32 = 1;
 
 /// Finds the device's own reference position, as a syringe pump does by driving its plunger to the end of its stroke,
