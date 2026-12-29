@@ -8,7 +8,7 @@
 //! provides for what the traits cannot do or see: break the connection, let time pass, and tell whether the watchdog
 //! tripped.
 //! It checks the limits too, such as a heater's starting no lower than standard ambient, so a device type is offered
-//! with the limits it declares ([`Offered::new`]).
+//! with the limits it declares ([`Offered::new`]), or with those of the configuration under test.
 //! For a driver, the harness is backed by the simulator's control port; here, by in-crate fakes.
 //!
 //! Each suite takes a fresh, connected device and leaves it disconnected (or, for the watchdog, tripped), so run each

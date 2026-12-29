@@ -4,7 +4,8 @@ use lab_quantities::{Limits, RotationalSpeed};
 
 use crate::{CapabilityError, LimitsOf, StateOf};
 
-/// The version of the [`Stirring`] contract, as [`heating::v1::VERSION`](crate::heating::v1::VERSION) is for heating.
+/// The version of the [`Stirring`] contract.
+/// A change to it that would break a client is a new version, in a module of its own beside this one.
 pub const VERSION: u32 = 1;
 
 /// Turns a stirrer at a target speed.

@@ -59,7 +59,11 @@ Each error has a gRPC status and a `google.rpc.ErrorInfo` detail, whose domain i
 | `INVALID_VALUE` | `INVALID_ARGUMENT` | The number is no temperature or speed, as one below absolute zero |
 | `OUT_OF_RANGE` | `OUT_OF_RANGE` | The target is outside the device's limits |
 | `OFF_STEP` | `INVALID_ARGUMENT` | The target is finer than the device can be set |
+| `NO_SUCH_PORT` | `OUT_OF_RANGE` | The device's valve does not have this port |
+| `DEVICE_BUSY` | `FAILED_PRECONDITION` | The device is still carrying out a move, and ignored this one |
 | `DEVICE_UNAVAILABLE` | `UNAVAILABLE` | The device could not be reached |
 | `DEVICE_ERROR` | `INTERNAL` | The device answered something that makes no sense |
 
-Every reason but the last two means that nothing was sent to the device.
+Every reason but the last three means that nothing was sent to the device.
+No service returns `NO_SUCH_PORT` or `DEVICE_BUSY`: they come from volume control and valve positioning, which drivers implement and the cell API does not serve.
+On their own those say what a syringe holds and which port is open, not which vessel the liquid comes from or goes to.

@@ -1,9 +1,10 @@
 //! Lab capabilities: small async traits a device implements for each thing it can do, so code that needs a device asks
 //! for the set of traits it uses, as in `D: Heating + Stirring`.
 //!
-//! Values are `lab_quantities` types ([`Temperature`], [`RotationalSpeed`], [`Time`]).
+//! Values are `lab_quantities` types ([`Temperature`], [`RotationalSpeed`], [`Time`], [`Volume`], [`FlowRate`]).
 //! Each capability has absolute limits of its own, such as [`HeatingLimits`], which a device type declares through
-//! [`Limited`], so they are known without a connection; [`Offered`] holds a device to them, so a value out of range,
+//! [`Limited`], or which come from the device's configuration ([`Offered::with_limits`]), so they are known without a
+//! connection; [`Offered`] holds a device to them, so a value out of range,
 //! or off the device's step, never reaches the device.
 //!
 //! A capability states what a device can do, so a device that cannot do something does not implement the trait:
@@ -29,12 +30,18 @@ use std::sync::Arc;
 #[cfg(doc)]
 use heating::v1::Heating;
 use heating::v1::{HeatingLimits, HeatingState};
-use lab_quantities::{LimitError, Limits, OffStep, OutOfRange, Quantity, Time};
 #[cfg(doc)]
-use lab_quantities::{RotationalSpeed, Temperature};
+use initialising::v1::Initialising;
+#[cfg(doc)]
+use lab_quantities::{FlowRate, RotationalSpeed, Temperature, Volume};
+use lab_quantities::{LimitError, Limits, OffStep, OutOfRange, Quantity, Time};
 #[cfg(doc)]
 use stirring::v1::Stirring;
 use stirring::v1::{StirringLimits, StirringState};
+#[cfg(doc)]
+use valve_positioning::v1::ValvePositioning;
+#[cfg(doc)]
+use volume_control::v1::VolumeControl;
 
 #[cfg(any(test, feature = "conformance"))]
 #[allow(
@@ -46,9 +53,21 @@ pub mod conformance;
 pub mod heating {
     pub mod v1;
 }
+/// Initialising, one module per version of its contract.
+pub mod initialising {
+    pub mod v1;
+}
 mod offered;
 /// Stirring, one module per version of its contract.
 pub mod stirring {
+    pub mod v1;
+}
+/// Valve positioning, one module per version of its contract.
+pub mod valve_positioning {
+    pub mod v1;
+}
+/// Volume control, one module per version of its contract.
+pub mod volume_control {
     pub mod v1;
 }
 
@@ -62,6 +81,10 @@ pub enum CapabilityError {
     /// A value within the device's limits but finer than it can be set, as 80.5 °C for a device that takes whole
     /// degrees; nothing was sent.
     Resolution(AnyOffStep),
+    /// A port the device's valve does not have; nothing was sent.
+    NoSuchPort(NoSuchPort),
+    /// The device is still carrying out a move, and ignored this one; it can be asked again once the move ends.
+    Busy,
     /// The device could not be reached: the command timed out, or the connection is down.
     /// Whether the command took effect is unknown.
     Unavailable(String),
@@ -74,6 +97,8 @@ impl fmt::Display for CapabilityError {
         match self {
             Self::OutOfRange(error) => error.fmt(f),
             Self::Resolution(error) => error.fmt(f),
+            Self::NoSuchPort(error) => error.fmt(f),
+            Self::Busy => f.write_str("device busy with another move"),
             Self::Unavailable(detail) => write!(f, "device unavailable: {detail}"),
             Self::Device(detail) => write!(f, "device error: {detail}"),
         }
@@ -100,6 +125,29 @@ impl<Q: Quantity> From<LimitError<Q>> for CapabilityError {
             LimitError::OutOfRange(error) => error.into(),
             LimitError::OffStep(error) => error.into(),
         }
+    }
+}
+
+/// A port a valve does not have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoSuchPort {
+    /// The port asked for.
+    pub port: u8,
+    /// How many ports the valve has.
+    pub ports: u8,
+}
+
+impl fmt::Display for NoSuchPort {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "port {} is not one of 1 to {}", self.port, self.ports)
+    }
+}
+
+impl Error for NoSuchPort {}
+
+impl From<NoSuchPort> for CapabilityError {
+    fn from(error: NoSuchPort) -> Self {
+        Self::NoSuchPort(error)
     }
 }
 
@@ -171,6 +219,8 @@ pub const WATCHDOG_MARGIN: std::time::Duration = std::time::Duration::from_secs(
 /// A device type implements it once per capability with limits, and only for limits that are valid for it
 /// ([`LimitsOf`]).
 /// [`Offered::new`] reads them, and holds the device to them.
+/// Limits that depend on how a device is set up, as a pump's on the syringe fitted, are not the type's: they come from
+/// its configuration, through [`Offered::with_limits`].
 pub trait Limited<L: LimitsOf<Self>>: Sized {
     /// The limits, the same for every device of the type.
     fn limits() -> L;
@@ -181,7 +231,7 @@ pub trait Limited<L: LimitsOf<Self>>: Sized {
 /// holds it.
 ///
 /// [`HeatingLimits`] are valid for a device that implements [`Heating`], [`StirringLimits`] for one that implements
-/// [`Stirring`], and [`CommsWatchdogLimits`] for one that implements [`CommsWatchdog`].
+/// [`Stirring`], and so on for every capability.
 ///
 /// A device that cannot heat has no heating limits:
 ///
@@ -291,7 +341,7 @@ pub trait Stateful<S: StateOf<Self>>: Sized {
 /// belongs to, which the compiler checks wherever a device implements [`Stateful`] or code asks for it.
 ///
 /// [`HeatingState`] is valid for a device that implements [`Heating`], and [`StirringState`] for one that implements
-/// [`Stirring`]; a state that needs no capability, such as a balance's weight, is valid for every device.
+/// [`Stirring`], and so on; a state that needs no capability, such as a balance's weight, is valid for every device.
 ///
 /// A device that cannot heat cannot report a heating state:
 ///
@@ -314,6 +364,8 @@ pub trait StateOf<D> {}
 /// A device lists only the capabilities it has, so that whoever reaches it through a type that hides its driver knows
 /// what it can do, and within which limits, without asking the device.
 /// A [`CommsWatchdog`] is not one: it keeps the device safe, and no client commands it.
+/// [`VolumeControl`], [`ValvePositioning`] and [`Initialising`] are not here: drivers implement them, and the gateway
+/// does not offer them to clients.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Capability {
     /// [`Heating`], with its limits.

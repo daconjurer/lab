@@ -1,7 +1,7 @@
 //! The quantities a lab deals with, one strong type each, and the limits they are checked against.
 //!
-//! Each type is a quantity in its own right ([`Temperature`], [`RotationalSpeed`], [`Time`]), built from a
-//! number in a named unit and read back in one, so a temperature can never be passed where a speed is expected, and a
+//! Each type is a quantity in its own right ([`Temperature`], [`RotationalSpeed`], [`Time`], [`Volume`],
+//! [`FlowRate`]), built from a number in a named unit and read back in one, so a temperature can never be passed where a speed is expected, and a
 //! value is never a bare number whose unit is a convention.
 //! A type holds only what the quantity is: its constructors refuse anything else (NaN, infinities, a negative volume,
 //! a temperature below absolute zero) with an [`InvalidQuantity`].
@@ -14,17 +14,28 @@
 //!
 //! The set holds what today's capabilities need, and this is where it grows: a type joins when a capability, recipe
 //! parsing or the domain safety layer needs it.
-//! The next ones expected are pressure, volume, volume rate, mass and amount of substance for the next devices, and a
-//! temperature difference with checked arithmetic (a temperature minus a temperature, a rate over a time) for the
+//! The next ones expected are pressure, mass and amount of substance for the next devices, and a temperature difference with checked arithmetic (a temperature minus a temperature, a rate over a time) for the
 //! safety layer, each over its `uom` quantity, so only arithmetic that means something compiles.
 
 #![warn(missing_docs)]
+
+// `uom::unit!` calls other macros of `uom` by their bare names.
+#[macro_use]
+extern crate uom;
 
 use std::fmt;
 use std::time::Duration;
 
 use uom::si::f64 as si;
-use uom::si::{angular_velocity, thermodynamic_temperature, time};
+use uom::si::{angular_velocity, thermodynamic_temperature, time, volume};
+
+unit! {
+    system: uom::si;
+    quantity: uom::si::volume_rate;
+
+    /// Milliliters per minute, which `uom` lacks, defined by its value in m³/s.
+    @milliliter_per_minute: 1.0_E-6 / 6.0_E1; "mL/min", "milliliter per minute", "milliliters per minute";
+}
 
 /// What every quantity type is: a value that compares, shows with its unit, and is cheap to copy and share.
 ///
@@ -181,6 +192,20 @@ quantity! {
     Time(Time), "time",
     /// A time in seconds.
     from_seconds, from_whole_seconds / as_seconds in time::second, "s", lowest Some(0.0)
+}
+
+quantity! {
+    /// A volume of liquid, as a syringe holds.
+    Volume(Volume), "volume",
+    /// A volume in millilitres.
+    from_milliliters, from_whole_milliliters / as_milliliters in volume::milliliter, "mL", lowest Some(0.0)
+}
+
+quantity! {
+    /// How fast a volume moves, as a pump's; never negative, so a direction, in or out, is separate.
+    FlowRate(VolumeRate), "flow rate",
+    /// A flow rate in millilitres per minute.
+    from_milliliters_per_minute, from_whole_milliliters_per_minute / as_milliliters_per_minute in milliliter_per_minute, "mL/min", lowest Some(0.0)
 }
 
 impl Temperature {
@@ -364,6 +389,8 @@ mod tests {
         assert!(RotationalSpeed::from_rpm(0.0).is_ok());
         assert!(RotationalSpeed::from_rpm(-1.0).is_err());
         assert!(Time::from_seconds(-0.1).is_err());
+        assert!(Volume::from_milliliters(-0.1).is_err());
+        assert!(FlowRate::from_milliliters_per_minute(-0.1).is_err());
         for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert!(Temperature::from_celsius(value).is_err());
             assert!(RotationalSpeed::from_rpm(value).is_err());
@@ -382,6 +409,12 @@ mod tests {
         );
         assert_eq!(shown(&Time::from_seconds(2.5).expect("a time")), "2.5 s");
         assert_eq!(format!("{:?}", celsius(80.0)), "Temperature(80 °C)");
+        let volume = Volume::from_milliliters(0.25).expect("a volume");
+        assert_eq!(shown(&volume), "0.25 mL");
+        // 1.5 mL/s, which only the conversion through SI base units makes inexact.
+        let rate = FlowRate::from_milliliters_per_minute(90.0).expect("a flow rate");
+        assert_eq!(shown(&rate), "90 mL/min");
+        assert!((rate.0.value - 1.5e-6).abs() < 1e-18);
         assert!((celsius(80.0).as_kelvin() - 353.15).abs() < 1e-9);
         assert!((celsius(100.0).as_fahrenheit() - 212.0).abs() < 1e-9);
         assert!((celsius(-40.0).as_fahrenheit() + 40.0).abs() < 1e-9);

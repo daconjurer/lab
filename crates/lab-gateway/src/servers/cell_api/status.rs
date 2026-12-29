@@ -14,11 +14,12 @@ const DOMAIN: &str = "lab.cell";
 pub(super) fn failed(error: CallError) -> Status {
     let (code, reason) = match &error {
         CallError::UnknownDevice(_) => (Code::NotFound, "UNKNOWN_DEVICE"),
-        // Not `Unimplemented`, which is what a gateway without the whole service answers.
         CallError::NotOffered { .. } => (Code::FailedPrecondition, "CAPABILITY_NOT_OFFERED"),
         CallError::Capability(error) => match error {
             CapabilityError::OutOfRange(_) => (Code::OutOfRange, "OUT_OF_RANGE"),
             CapabilityError::Resolution(_) => (Code::InvalidArgument, "OFF_STEP"),
+            CapabilityError::NoSuchPort(_) => (Code::OutOfRange, "NO_SUCH_PORT"),
+            CapabilityError::Busy => (Code::FailedPrecondition, "DEVICE_BUSY"),
             CapabilityError::Unavailable(_) => (Code::Unavailable, "DEVICE_UNAVAILABLE"),
             CapabilityError::Device(_) => (Code::Internal, "DEVICE_ERROR"),
         },
@@ -49,6 +50,7 @@ fn status(code: Code, reason: &str, message: String) -> Status {
 
 #[cfg(test)]
 mod tests {
+    use lab_capabilities::NoSuchPort;
     use lab_quantities::{Limits, Temperature};
 
     use super::*;
@@ -83,6 +85,16 @@ mod tests {
             ),
             (refused(311.0), Code::OutOfRange, "OUT_OF_RANGE"),
             (refused(80.5), Code::InvalidArgument, "OFF_STEP"),
+            (
+                failed(CapabilityError::from(NoSuchPort { port: 7, ports: 6 }).into()),
+                Code::OutOfRange,
+                "NO_SUCH_PORT",
+            ),
+            (
+                failed(CapabilityError::Busy.into()),
+                Code::FailedPrecondition,
+                "DEVICE_BUSY",
+            ),
             (
                 failed(CapabilityError::Unavailable("gone".into()).into()),
                 Code::Unavailable,
