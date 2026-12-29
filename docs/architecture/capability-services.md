@@ -65,4 +65,5 @@ Each error has a gRPC status and a `google.rpc.ErrorInfo` detail, whose domain i
 | `DEVICE_ERROR` | `INTERNAL` | The device answered something that makes no sense |
 
 Every reason but the last three means that nothing was sent to the device.
-No service returns `NO_SUCH_PORT` or `DEVICE_BUSY` yet: they are for pumps and valves, which the cell API does not serve so far.
+No service returns `NO_SUCH_PORT` or `DEVICE_BUSY`: they come from volume control and valve positioning, which drivers implement and the cell API does not serve.
+On their own those say what a syringe holds and which port is open, not which vessel the liquid comes from or goes to.

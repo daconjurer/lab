@@ -9,6 +9,8 @@ use crate::{CapabilityError, LimitsOf, NoSuchPort, StateOf};
 pub const VERSION: u32 = 1;
 
 /// Turns a valve that connects one of its ports at a time.
+///
+/// What is connected to a port is not the device's to know, so a port here is a number, not a vessel.
 pub trait ValvePositioning {
     /// Starts turning the valve to `port`, and returns once the device accepts the move, not when it ends: the
     /// [`ValvePositioningState`] says when it does.

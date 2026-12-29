@@ -12,10 +12,14 @@ pub const VERSION: u32 = 1;
 
 /// Holds a volume of liquid, as a syringe does, and draws liquid in or pushes it out by moving to another volume.
 ///
-/// A move names the volume to hold at its end, not how much to move, so asking twice moves the liquid once: after an
-/// [`Unavailable`](CapabilityError::Unavailable), when whether the move started is unknown, the state says what was
-/// moved, and asking again is safe.
+/// A move names the volume to hold at its end, not how much to move, so asking twice moves the plunger once: after an
+/// [`Unavailable`](CapabilityError::Unavailable), when whether the move started is unknown, the state says what the
+/// device holds, and asking again is safe as long as the valve has not turned since.
 /// Moving 1 mL out is a move to 1 mL less than the volume held.
+///
+/// It is about the device alone, and is no transfer: where the liquid comes from or goes to depends on the port that is
+/// open and what is connected to it, which the device does not know, and neither the move nor the state says that any
+/// liquid arrived.
 ///
 /// A device that must be initialised first refuses to move until it is, with [`Device`](CapabilityError::Device);
 /// that is [`Initialising`], a capability of its own, since it moves the liquid too.

@@ -364,7 +364,8 @@ pub trait StateOf<D> {}
 /// A device lists only the capabilities it has, so that whoever reaches it through a type that hides its driver knows
 /// what it can do, and within which limits, without asking the device.
 /// A [`CommsWatchdog`] is not one: it keeps the device safe, and no client commands it.
-/// [`VolumeControl`], [`ValvePositioning`] and [`Initialising`] are not here yet, since the gateway cannot run a device that has them.
+/// [`VolumeControl`], [`ValvePositioning`] and [`Initialising`] are not here: drivers implement them, and the gateway
+/// does not offer them to clients.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Capability {
     /// [`Heating`], with its limits.
