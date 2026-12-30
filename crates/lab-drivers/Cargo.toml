@@ -7,21 +7,23 @@ publish = false
 
 [features]
 default = ["ika-rct-digital", "tricontinent-c3000mp"]
-# One feature per driver, `<vendor>-<driver>`, enabling only what that driver needs.
+# One feature per driver, `<vendor>-<driver>`, enabling only what that driver needs, and `_shared`.
 ika-rct-digital = [
-    "dep:lab-capabilities",
+    "_shared",
     "dep:lab-clock",
     "dep:lab-device-specs",
-    "dep:lab-quantities",
     "dep:lab-transport",
     "dep:tokio",
 ]
 tricontinent-c3000mp = [
+    "_shared",
     "dep:lab-clock",
     "dep:lab-device-specs",
     "dep:lab-transport",
     "dep:tokio",
 ]
+# Not for users of the crate: the module `shared` and what it needs, which every driver turns on.
+_shared = ["dep:lab-capabilities", "dep:lab-quantities"]
 
 [dependencies]
 lab-capabilities = { path = "../lab-capabilities", optional = true }
@@ -50,6 +52,10 @@ required-features = ["ika-rct-digital"]
 
 [[test]]
 name = "tricontinent_c3000mp"
+required-features = ["tricontinent-c3000mp"]
+
+[[test]]
+name = "tricontinent_c3000mp_conformance"
 required-features = ["tricontinent-c3000mp"]
 
 [[test]]

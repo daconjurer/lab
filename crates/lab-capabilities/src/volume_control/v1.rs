@@ -62,6 +62,7 @@ impl<D: VolumeControl> LimitsOf<D> for VolumeControlLimits {}
 ///
 /// A move that failed after the device accepted it, as when the plunger is blocked, makes the read fail with
 /// [`Device`](CapabilityError::Device).
+/// So does a device that must be initialised first and is not, or not yet: it does not know what it holds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VolumeControlState {
     /// The volume held, as measured, so it is right during a move and after a stopped one.

@@ -38,7 +38,7 @@ cargo build --release -p lab-gateway --no-default-features --features cell-api,i
 | Driver | Feature | In `lab-drivers` | In `lab-gateway` |
 |---|---|---|---|
 | IKA RCT digital | `ika-rct-digital` | Yes | Yes |
-| Tricontinent C3000MP | `tricontinent-c3000mp` | Yes, its protocol client | Not yet |
+| Tricontinent C3000MP | `tricontinent-c3000mp` | Yes | Not yet |
 
 The features and the file have to agree, and the gateway checks it: a `kind` that is not built in is refused at startup, before any device is touched.
 
@@ -53,7 +53,7 @@ Cells with the same devices share a build, and code that every driver uses, such
 
 ## Adding a device to the catalogue
 
-1. Add the driver to `lab-drivers` behind its own feature, with only the dependencies it needs.
+1. Add the driver to `lab-drivers` behind its own feature, with only the dependencies it needs and `_shared`, which holds what every driver uses.
 2. Add the feature of the same name and the device's `kind` to `lab-gateway`.
 3. Add a lint line for the driver on its own to `rust-lint` in the `justfile`, so CI shows that it builds without the others.
 

@@ -5,14 +5,15 @@ import dt
 
 Requirements.Document document {
   title = "Tricontinent C3000MP"
-  intro = '''What the Tricontinent C3000MP syringe pump with its 6-way distribution valve does for the lab, through `C3000mpDeviceClient` in `lab-drivers`, module `tricontinent::c3000mp`: one method per DT command.
+  intro = '''What the Tricontinent C3000MP syringe pump with its 6-way distribution valve does for the lab, through two types in `lab-drivers`, module `tricontinent::c3000mp`: `C3000mpDeviceClient`, one method per DT command, and `C3000mpDriver`, the lab capabilities on it.
     The commands and their ranges come from the device's spec, `lab_device_specs::tricontinent::c3000mp`, which cites the manual.
-    The client was never run against a real pump: what it takes from the manual about the pump's behaviour is recorded below and in `dt` as assumptions, which a test against the simulator cannot confirm.
+    Neither was ever run against a real pump: what they take from the manual about the pump's behaviour is recorded below and in `dt` as assumptions, which a test against the simulator cannot confirm.
 
     Tests:
 
-    - `crates/lab-drivers/tests/tricontinent_c3000mp_sim.rs`: the client against the simulated pump, what each command does and every fault kind.
-    - `crates/lab-drivers/tests/tricontinent_c3000mp.rs`: every command's exact wire bytes, the errors and the malformed replies, against a scripted device.'''
+    - `crates/lab-drivers/tests/tricontinent_c3000mp_sim.rs`: the client and the driver against the simulated pump, what each command and capability does and every fault kind.
+    - `crates/lab-drivers/tests/tricontinent_c3000mp.rs`: every command's exact wire bytes, the errors and the malformed replies, against a scripted device.
+    - `crates/lab-drivers/tests/tricontinent_c3000mp_conformance.rs`: the capability traits' contracts, which are not restated here.'''
 }
 
 Requirements.Device_Requirement reads {
@@ -88,6 +89,97 @@ Requirements.Device_Requirement malformed_reply {
   standalone = "the transport checks only that a reply is a line, not what it says"
 }
 
+Requirements.Device_Requirement connecting_moves_nothing {
+  title      = "connecting moves nothing"
+  shape      = Requirements.Shape.Operation_Contract
+  ears       = Requirements.Ears.Event_Driven
+  category   = Requirements.Category.Safety
+  tier       = Requirements.Tier.Invariant
+  statement  = '''When a driver is made on a new connection, then it only reads from the pump.
+    A pump that is not initialised stays so, and a move on it fails with `CapabilityError::Device`: initialising pushes the syringe's liquid out, so it is only done when asked for.'''
+  standalone = "the C3000MP must be initialised before it moves, which moves liquid"
+}
+
+Requirements.Device_Requirement setup_checked {
+  title     = "a setup the pump does not have is refused"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  statement = '''If the configuration names a port the valve does not have, then no driver is made: it fails with `CapabilityError::NoSuchPort`, and nothing is sent.
+    If the pump reports a valve other than the 6-way distribution valve, then no driver is made: it fails with `CapabilityError::Device`.'''
+  relies_on = [configured_as_fitted]
+}
+
+Requirements.Device_Requirement initialising {
+  title     = "initialising empties the syringe through the waste port"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Event_Driven
+  statement = '''When the pump is initialised through the capabilities, then it pushes what the syringe holds out through the configured waste port, with the force the manual recommends for the syringe's size, and then accepts moves.
+    It does so after an overload too, which only initialising clears.'''
+  relies_on = [configured_as_fitted]
+}
+
+Requirements.Device_Requirement flow_rate {
+  title     = "a move runs at the flow rate asked for"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Event_Driven
+  statement = '''When a move is asked for, then the pump makes it at the velocity nearest the flow rate, sent on the same line as the move.
+    The highest flow rate is the syringe's at the pump's top velocity, or the 1500 µL/s the manual recommends through the 6-way valve, whichever is lower.'''
+  relies_on = [configured_as_fitted]
+}
+
+Requirements.Device_Requirement volume_measured {
+  title     = "the volume reported is the one held"
+  shape     = Requirements.Shape.State_Invariant
+  ears      = Requirements.Ears.State_Driven
+  statement = "While the pump is initialised and shows no error, the driver reports the volume from the plunger's position, as read from the pump, so it is right during a move and after a move stopped part way."
+  relies_on = [configured_as_fitted, dt.busy_from_query]
+}
+
+Requirements.Device_Requirement volume_unknown {
+  title      = "a pump that is not initialised reports no volume"
+  shape      = Requirements.Shape.Operation_Contract
+  ears       = Requirements.Ears.Unwanted_Behaviour
+  statement  = '''If the pump is not initialised, as after a power cut, then reading the volume fails with `CapabilityError::Device`, rather than report one the syringe may not hold.
+    That includes while it initialises, and after an initialisation was stopped: the initialising state says when it is done.'''
+  standalone = "the C3000MP counts the plunger's position from where initialising leaves it"
+}
+
+Requirements.Device_Requirement overload_reported {
+  title     = "an overload during a move is reported"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  statement = "If the plunger or the valve overloads during a move, then reading the volume or the port fails with `CapabilityError::Device`, and the pump reads as not initialised, until it is initialised again."
+  relies_on = [dt.accepted_not_done]
+}
+
+Requirements.Device_Requirement stop_after_overload {
+  title     = "a stop succeeds when an overload has already ended the move"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  statement = '''If the reply to a stop carries a plunger overload, a valve overload or an initialisation failure, then `stop_move` succeeds, since no move is left to stop.
+    Reading the volume still fails with that error, and any other error fails the stop with `CapabilityError::Device`.'''
+  relies_on = [error_until_initialised]
+}
+
+Requirements.Device_Requirement busy {
+  title     = "a busy pump refuses another move"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.State_Driven
+  statement = "While the pump carries out a move, a valve turn or an initialisation, asking for another fails with `CapabilityError::Busy`, and the one under way goes on."
+  relies_on = [dt.accepted_not_done]
+}
+
+Requirements.Device_Requirement move_not_resent {
+  title     = "a move is never sent twice"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  category  = Requirements.Category.Safety
+  tier      = Requirements.Tier.Invariant
+  statement = '''If the reply to a move is lost, then the call fails with `CapabilityError::Unavailable`, and the driver does not send the move again.
+    A move names the volume to end at, so a caller that asks for it again moves no more liquid than was asked for.'''
+  refines   = [line_transport.fails_in_time]
+}
+
 Requirements.Device_Requirement faults {
   title     = "the transport's failures reach the caller unchanged"
   shape     = Requirements.Shape.Operation_Contract
@@ -96,11 +188,21 @@ Requirements.Device_Requirement faults {
   refines   = [line_transport.fails_in_time, line_transport.refuses_after_close, line_transport.junk_reply]
 }
 
+Requirements.Device_Requirement calls_end {
+  title     = "every call ends within the timeout when the pump goes silent"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  statement = '''If the pump stops answering, then every call through the capabilities ends within the transport's timeout, after the format's `min_gap`, with `CapabilityError::Unavailable`: its first request without a reply fails and closes the connection.
+    That includes a stop, which the pump answers.
+    It is the bound the gateway's `Driver` contract asks of a driver.'''
+  refines   = [line_transport.fails_in_time, line_transport.closes_on_failure, line_transport.refuses_after_close]
+}
+
 Requirements.Device_Requirement new_connection {
   title      = "after a fault, a new client works"
   shape      = Requirements.Shape.Liveness
   ongoing    = "a fault failed a call, and the fault has ended."
-  eventually = "a new client connects and works, even while the owner still holds the old one: the client keeps no state of its own."
+  eventually = "a new client connects and works, even while the owner still holds the old one, and finds the pump's move still under way or done: the client keeps no state of its own."
   refines    = [line_transport.closes_on_failure, line_transport.reconnect]
 }
 
@@ -126,4 +228,19 @@ Requirements.Assumption no_watchdog {
   statement = '''The pump has no comms watchdog: when the host goes silent, it finishes the line it accepted.
     Only a `stop` that reaches it ends a move early, so a lost link leaves the move running.'''
   review    = "checked against the product manual, 8694-12 H, which describes no watchdog and no timeout on the host's silence, and says in chapter 5, \"Command execution guidelines\", that the pump is busy until the sequence is completed"
+}
+
+Requirements.Assumption configured_as_fitted {
+  title     = "the configuration says what is fitted"
+  kind      = Requirements.Assumption_Kind.Use
+  statement = '''The syringe's size and the input and waste ports in the configuration are the ones fitted: the pump cannot report them.
+    A wrong size makes every volume and flow rate wrong, and a wrong waste port sends the syringe's liquid elsewhere.'''
+  review    = "checked by whoever writes the cell's configuration"
+}
+
+Requirements.Assumption unattended_move {
+  title     = "a caller that must stop a move stops it"
+  kind      = Requirements.Assumption_Kind.Use
+  statement = "The pump does not stop when the host goes silent (`tricontinent_c3000mp.no_watchdog`), so a move under way finishes, and moves no more than the volume it was asked for."
+  review    = "checked where the gateway applies a run's safe state"
 }

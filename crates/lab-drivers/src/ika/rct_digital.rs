@@ -26,10 +26,12 @@ use lab_device_specs::command::{InvalidCommand, MalformedReply, OutOfRange};
 use lab_device_specs::ika::rct_digital::{
     Command, CommandKind, FORMAT, SPEED_SETPOINT, TEMPERATURE_SETPOINT, WATCHDOG,
 };
-use lab_quantities::{InvalidQuantity, Limits, RotationalSpeed, Temperature, Time};
+use lab_quantities::{Limits, RotationalSpeed, Temperature, Time};
 use lab_transport::TransportError;
 use lab_transport::line::LineTransport;
 use tokio::net::ToSocketAddrs;
+
+use crate::shared::reading;
 
 /// The RCT digital's NAMUR commands, one method each, over one connection.
 ///
@@ -311,15 +313,6 @@ fn held(sent: u16, read: f64) -> Result<(), CapabilityError> {
     }
 }
 
-/// A reading from the device as a quantity; a number the quantity refuses, such as a speed below zero, is the device
-/// saying something impossible.
-fn reading<Q>(
-    value: f64,
-    quantity: fn(f64) -> Result<Q, InvalidQuantity>,
-) -> Result<Q, CapabilityError> {
-    quantity(value).map_err(|e| CapabilityError::Device(format!("an impossible reading: {e}")))
-}
-
 impl From<RctDigitalError> for CapabilityError {
     /// A broken or timed-out connection is [`Unavailable`](Self::Unavailable): the transport has closed its connection, and a new
     /// connection is the owner's to make.
@@ -472,19 +465,6 @@ mod tests {
             CapabilityError::from(limits.check(celsius(24.0)).expect_err("below the room")),
             CapabilityError::OutOfRange(_)
         ));
-    }
-
-    #[test]
-    fn impossible_readings_are_device_errors() {
-        assert_eq!(
-            reading(80.0, Temperature::from_celsius).expect("a temperature"),
-            celsius(80.0)
-        );
-        let error = reading(-5.0, RotationalSpeed::from_rpm).expect_err("a negative speed");
-        assert!(
-            matches!(&error, CapabilityError::Device(why) if why == "an impossible reading: -5 rpm is not a valid rotational speed"),
-            "{error:?}"
-        );
     }
 
     #[test]
