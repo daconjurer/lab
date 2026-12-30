@@ -10,6 +10,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use lab_capabilities::CapabilityError;
+use lab_capabilities::volume_control::v1::VolumeControl;
 use lab_clock::Clock;
 use lab_device_specs::dt::{Address, ErrorCode, Status};
 use lab_device_specs::tricontinent::c3000mp::{DRIVE, PORT, POSITION, TOP_VELOCITY};
@@ -250,6 +251,38 @@ async fn a_setup_the_pump_does_not_have_is_refused() {
         matches!(result, Err(CapabilityError::Device(_))),
         "{result:?}"
     );
+}
+
+/// Verifies: tricontinent_c3000mp.stop_after_overload
+#[tokio::test]
+async fn a_stop_fails_only_on_an_error_that_did_not_end_the_move() {
+    const VALVE: (&str, &str) = ("/1?76", "`6WD/9600/100K");
+    // A plunger overload, a valve overload, a failed initialisation, and an invalid command.
+    let cases: [(&'static [(&str, &str)], bool); 4] = [
+        (&[VALVE, ("/1T", "i")], true),
+        (&[VALVE, ("/1T", "j")], true),
+        (&[VALVE, ("/1T", "a")], true),
+        (&[VALVE, ("/1T", "b")], false),
+    ];
+    for (script, stops) in cases {
+        let (addr, _device) = device(script).await;
+        let client = connect(addr, 1).await.expect("the pump accepts");
+        let config = C3000mpConfig {
+            syringe: Syringe::Ml5,
+            input: 1,
+            waste: 6,
+        };
+        let mut pump = C3000mpDriver::new(client, config)
+            .await
+            .expect("the pump is set up as configured");
+        let result = pump.stop_move().await;
+        let expected = match result {
+            Ok(()) => stops,
+            Err(CapabilityError::Device(_)) => !stops,
+            Err(_) => false,
+        };
+        assert!(expected, "{script:?} gave {result:?}");
+    }
 }
 
 /// Verifies: tricontinent_c3000mp.flow_rate

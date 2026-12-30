@@ -62,12 +62,18 @@ where
 /// The driver of a pump initialised and at rest: empty, with the valve at the waste.
 pub async fn ready(run: &Run<C3000mpDeviceClient>) -> C3000mpDriver {
     let mut pump = driver(run).await;
+    initialise(&mut pump).await;
+    pump
+}
+
+/// Initialises the pump, and waits for it to end.
+pub async fn initialise(pump: &mut C3000mpDriver) {
     pump.initialise().await.expect("initialising starts");
     loop {
-        let state: InitialisingState = read(&mut pump).await.expect("the state reads");
+        let state: InitialisingState = read(pump).await.expect("the state reads");
         if !state.busy {
             assert!(state.initialised, "initialising ended without success");
-            return pump;
+            return;
         }
     }
 }

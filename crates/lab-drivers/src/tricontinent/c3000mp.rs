@@ -106,11 +106,7 @@ impl C3000mpDeviceClient {
         match result {
             // Not this line's: what the pump shows until it is initialised, which this line starts.
             // Had it refused the line, the reply would show that error instead, as the newest.
-            Err(C3000mpError::Pump(
-                ErrorCode::PlungerOverload
-                | ErrorCode::ValveOverload
-                | ErrorCode::InitializationFailure,
-            )) => Ok(()),
+            Err(C3000mpError::Pump(error)) if shown_until_initialised(error) => Ok(()),
             result => result,
         }
     }
@@ -207,6 +203,14 @@ impl C3000mpDeviceClient {
         let reply = self.transport.request(&line.text(), &[]).await?;
         Ok(Reply::parse(&reply)?)
     }
+}
+
+/// Whether the pump keeps showing `error` in its replies until it is initialised, whatever they answer.
+fn shown_until_initialised(error: ErrorCode) -> bool {
+    matches!(
+        error,
+        ErrorCode::PlungerOverload | ErrorCode::ValveOverload | ErrorCode::InitializationFailure
+    )
 }
 
 /// `reply` unless the pump reports an error in it.
@@ -357,8 +361,9 @@ pub struct C3000mpConfig {
 /// It takes values within [`Syringe::limits`] and its declared ports ([`Limited`]), as
 /// [`Offered`](lab_capabilities::Offered) checks; the spec's ranges stay checked by the client, as a last guard.
 /// The volume held is always read from the plunger's position, never added up from the moves.
+/// The position means nothing until the pump is initialised, so reading the volume fails until then.
 /// An error the pump reports fails the call with [`CapabilityError::Device`], and a move it ignored because it was
-/// busy with [`CapabilityError::Busy`].
+/// busy with [`CapabilityError::Busy`]; only a stop succeeds past an overload, which has already ended the move.
 #[derive(Debug)]
 pub struct C3000mpDriver {
     /// The connection to the device.
@@ -437,11 +442,15 @@ fn nearest(value: f64, unit: f64) -> u16 {
 }
 
 impl Stateful<VolumeControlState> for C3000mpDriver {
-    /// Asks whether the pump is busy first, so that the volume of an idle pump is the one the move ended at.
-    // Implements: tricontinent_c3000mp.volume_measured
+    /// Asks whether the pump is busy first, so that the volume of an idle pump is the one the move ended at, and
+    /// whether it is initialised last, so that a pump that lost its position before it was read does not pass.
+    // Implements: tricontinent_c3000mp.volume_measured, tricontinent_c3000mp.volume_unknown
     async fn read_state(&mut self) -> Result<VolumeControlState, CapabilityError> {
         let busy = self.busy().await?;
         let position = f64::from(self.client.position().await?);
+        if !self.client.initialised().await? {
+            return Err(C3000mpError::Pump(ErrorCode::NotInitialized).into());
+        }
         let volume = reading(
             position * self.config.syringe.increment(),
             Volume::from_milliliters,
@@ -464,8 +473,13 @@ impl VolumeControl for C3000mpDriver {
     }
 
     /// Also stops an initialisation, which leaves the pump not initialised.
+    // Implements: tricontinent_c3000mp.stop_after_overload
     async fn stop_move(&mut self) -> Result<(), CapabilityError> {
-        Ok(self.client.stop().await?)
+        match self.client.stop().await {
+            // Not the stop's: what ended the move before it. Reading the state still reports it.
+            Err(C3000mpError::Pump(error)) if shown_until_initialised(error) => Ok(()),
+            result => Ok(result?),
+        }
     }
 }
 

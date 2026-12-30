@@ -15,7 +15,7 @@ use std::io::ErrorKind;
 use std::time::Duration;
 
 use common::Run;
-use common::tricontinent_c3000mp::{CONFIG, driver, read, ready, start};
+use common::tricontinent_c3000mp::{self as common_pump, CONFIG, driver, read, ready, start};
 use lab_capabilities::CapabilityError;
 use lab_capabilities::initialising::v1::{Initialising, InitialisingState};
 use lab_capabilities::valve_positioning::v1::{ValvePositioning, ValvePositioningState};
@@ -95,6 +95,13 @@ fn runs(run: &PumpRun) -> Vec<String> {
     actions
 }
 
+/// The lines the pump received that are not reports, so also a stop, which [`runs`] leaves out.
+fn commands(run: &PumpRun) -> Vec<String> {
+    let mut actions = run.actions();
+    actions.retain(|line| !line.starts_with("/1?") && line != "/1Q");
+    actions
+}
+
 /// Connects once the device port is free again, after a fault closed the connection before.
 async fn reconnect(run: &PumpRun) -> C3000mpDeviceClient {
     let start = run.clock.now();
@@ -132,7 +139,7 @@ async fn connecting_only_reads() {
             busy: false
         }
     );
-    assert_eq!(runs(&run), Vec::<String>::new());
+    assert_eq!(commands(&run), Vec::<String>::new());
     // It says so, rather than initialise by itself.
     let result = pump.move_to_volume(ml(1.0), ml_per_min(60)).await;
     assert!(
@@ -173,7 +180,7 @@ async fn initialising_empties_the_syringe_into_the_waste() {
     settled(&mut pump).await;
     pump.move_to_port(2).await.expect("the valve turns");
     settled(&mut pump).await;
-    pump.initialise().await.expect("initialising starts");
+    common_pump::initialise(&mut pump).await;
     assert_close(settled(&mut pump).await, 0.0);
     assert_eq!(run.state("port"), CONFIG.waste.to_string());
 }
@@ -247,7 +254,36 @@ async fn a_move_stopped_part_way_reports_the_volume_really_held() {
     assert_close(settled(&mut pump).await, 1.0);
 }
 
-/// Verifies: tricontinent_c3000mp.overload_reported, tricontinent_c3000mp.initialising
+/// Verifies: tricontinent_c3000mp.volume_unknown
+#[tokio::test]
+async fn a_pump_that_is_not_initialised_reports_no_volume() {
+    fn unknown(result: Result<VolumeControlState, CapabilityError>) {
+        assert!(
+            matches!(&result, Err(CapabilityError::Device(why)) if why.contains("not initialized")),
+            "{result:?}"
+        );
+    }
+    // Its valve turns to the waste first, slowly enough to read the volume meanwhile.
+    let run = start(SLOW_VALVE).await;
+    let mut pump = driver(&run).await;
+    unknown(volume(&mut pump).await);
+    pump.initialise().await.expect("initialising starts");
+    unknown(volume(&mut pump).await);
+    assert_eq!(run.state("busy"), "yes", "read while initialising");
+    pump.stop_move().await.expect("initialising stops");
+    unknown(volume(&mut pump).await);
+    // Once the valve has finished its turn, the pump can be initialised again, and knows what it holds.
+    while read::<InitialisingState>(&mut pump)
+        .await
+        .expect("the state reads")
+        .busy
+    {}
+    unknown(volume(&mut pump).await);
+    common_pump::initialise(&mut pump).await;
+    assert_close(settled(&mut pump).await, 0.0);
+}
+
+/// Verifies: tricontinent_c3000mp.overload_reported, tricontinent_c3000mp.initialising, tricontinent_c3000mp.stop_after_overload
 #[tokio::test]
 async fn an_overload_during_a_move_is_reported_until_initialised() {
     let run = start(Physics {
@@ -266,6 +302,10 @@ async fn an_overload_during_a_move_is_reported_until_initialised() {
         }
     };
     let overload = |error: &CapabilityError| matches!(error, CapabilityError::Device(why) if why.contains("plunger overload"));
+    assert!(overload(&error), "{error:?}");
+    // Nothing is left to stop, and the stop hides nothing.
+    pump.stop_move().await.expect("a stop is accepted");
+    let error = volume(&mut pump).await.expect_err("it still overloaded");
     assert!(overload(&error), "{error:?}");
     let valve: Result<ValvePositioningState, _> = read(&mut pump).await;
     let error = valve.expect_err("the overload is the whole pump's");
@@ -287,7 +327,7 @@ async fn an_overload_during_a_move_is_reported_until_initialised() {
     // A new connection can still be made, and the pump recovered on it.
     drop(pump);
     let mut pump = reconnect_driver(&run).await;
-    pump.initialise().await.expect("initialising starts");
+    common_pump::initialise(&mut pump).await;
     assert_close(settled(&mut pump).await, 0.0);
     pump.move_to_volume(ml(5.0), ml_per_min(90))
         .await

@@ -130,9 +130,18 @@ Requirements.Device_Requirement flow_rate {
 Requirements.Device_Requirement volume_measured {
   title     = "the volume reported is the one held"
   shape     = Requirements.Shape.State_Invariant
-  ears      = Requirements.Ears.Ubiquitous
-  statement = "The driver reports the volume from the plunger's position, as read from the pump, so it is right during a move and after a move stopped part way."
+  ears      = Requirements.Ears.State_Driven
+  statement = "While the pump is initialised and shows no error, the driver reports the volume from the plunger's position, as read from the pump, so it is right during a move and after a move stopped part way."
   relies_on = [configured_as_fitted, dt.busy_from_query]
+}
+
+Requirements.Device_Requirement volume_unknown {
+  title      = "a pump that is not initialised reports no volume"
+  shape      = Requirements.Shape.Operation_Contract
+  ears       = Requirements.Ears.Unwanted_Behaviour
+  statement  = '''If the pump is not initialised, as after a power cut, then reading the volume fails with `CapabilityError::Device`, rather than report one the syringe may not hold.
+    That includes while it initialises, and after an initialisation was stopped: the initialising state says when it is done.'''
+  standalone = "the C3000MP counts the plunger's position from where initialising leaves it"
 }
 
 Requirements.Device_Requirement overload_reported {
@@ -141,6 +150,15 @@ Requirements.Device_Requirement overload_reported {
   ears      = Requirements.Ears.Unwanted_Behaviour
   statement = "If the plunger or the valve overloads during a move, then reading the volume or the port fails with `CapabilityError::Device`, and the pump reads as not initialised, until it is initialised again."
   relies_on = [dt.accepted_not_done]
+}
+
+Requirements.Device_Requirement stop_after_overload {
+  title     = "a stop succeeds when an overload has already ended the move"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  statement = '''If the reply to a stop carries a plunger overload, a valve overload or an initialisation failure, then `stop_move` succeeds, since no move is left to stop.
+    Reading the volume still fails with that error, and any other error fails the stop with `CapabilityError::Device`.'''
+  relies_on = [error_until_initialised]
 }
 
 Requirements.Device_Requirement busy {

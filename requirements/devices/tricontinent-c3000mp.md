@@ -139,10 +139,20 @@ Tests:
 ## tricontinent_c3000mp.volume_measured: the volume reported is the one held
 
 - **Shape:** State invariant.
-- **EARS pattern:** Ubiquitous.
-- **Requirement:** The driver reports the volume from the plunger's position, as read from the pump, so it is right during a move and after a move stopped part way.
+- **EARS pattern:** State-driven.
+- **Requirement:** While the pump is initialised and shows no error, the driver reports the volume from the plunger's position, as read from the pump, so it is right during a move and after a move stopped part way.
 - **Relies on:** [`tricontinent_c3000mp.configured_as_fitted`](#tricontinent_c3000mp.configured_as_fitted), [`dt.busy_from_query`](../protocols/dt.md#dt.busy_from_query).
 - **Verified by:** `a_move_stopped_part_way_reports_the_volume_really_held` in `crates/lab-drivers/tests/tricontinent_c3000mp_sim.rs`.
+
+<a id="tricontinent_c3000mp.volume_unknown"></a>
+## tricontinent_c3000mp.volume_unknown: a pump that is not initialised reports no volume
+
+- **Shape:** Operation contract.
+- **EARS pattern:** Unwanted behaviour.
+- **Requirement:** If the pump is not initialised, as after a power cut, then reading the volume fails with `CapabilityError::Device`, rather than report one the syringe may not hold.
+  That includes while it initialises, and after an initialisation was stopped: the initialising state says when it is done.
+- **Stands alone:** the C3000MP counts the plunger's position from where initialising leaves it.
+- **Verified by:** `a_pump_that_is_not_initialised_reports_no_volume` in `crates/lab-drivers/tests/tricontinent_c3000mp_sim.rs`.
 
 <a id="tricontinent_c3000mp.overload_reported"></a>
 ## tricontinent_c3000mp.overload_reported: an overload during a move is reported
@@ -152,6 +162,16 @@ Tests:
 - **Requirement:** If the plunger or the valve overloads during a move, then reading the volume or the port fails with `CapabilityError::Device`, and the pump reads as not initialised, until it is initialised again.
 - **Relies on:** [`dt.accepted_not_done`](../protocols/dt.md#dt.accepted_not_done).
 - **Verified by:** `an_overload_during_a_move_is_reported_until_initialised` in `crates/lab-drivers/tests/tricontinent_c3000mp_sim.rs`.
+
+<a id="tricontinent_c3000mp.stop_after_overload"></a>
+## tricontinent_c3000mp.stop_after_overload: a stop succeeds when an overload has already ended the move
+
+- **Shape:** Operation contract.
+- **EARS pattern:** Unwanted behaviour.
+- **Requirement:** If the reply to a stop carries a plunger overload, a valve overload or an initialisation failure, then `stop_move` succeeds, since no move is left to stop.
+  Reading the volume still fails with that error, and any other error fails the stop with `CapabilityError::Device`.
+- **Relies on:** [`tricontinent_c3000mp.error_until_initialised`](#tricontinent_c3000mp.error_until_initialised).
+- **Verified by:** `a_stop_fails_only_on_an_error_that_did_not_end_the_move` in `crates/lab-drivers/tests/tricontinent_c3000mp.rs`; `an_overload_during_a_move_is_reported_until_initialised` in `crates/lab-drivers/tests/tricontinent_c3000mp_sim.rs`.
 
 <a id="tricontinent_c3000mp.busy"></a>
 ## tricontinent_c3000mp.busy: a busy pump refuses another move
@@ -210,7 +230,7 @@ Tests:
 - **Kind:** assumption about the device or its protocol.
 - **Assumption:** A plunger overload, a valve overload or an initialisation failure stays in the pump's replies until an initialisation clears it.
   The reply to the line that starts that initialisation may still carry it.
-- **Relied on by:** [`tricontinent_c3000mp.initialise_clears_errors`](#tricontinent_c3000mp.initialise_clears_errors).
+- **Relied on by:** [`tricontinent_c3000mp.initialise_clears_errors`](#tricontinent_c3000mp.initialise_clears_errors), [`tricontinent_c3000mp.stop_after_overload`](#tricontinent_c3000mp.stop_after_overload).
 - **Verified by:** review: checked against the product manual, 8694-12 H, chapter 5, "Status and error codes", which says that such errors appear until an initialisation command clears them; it does not say whether the reply to that command still shows them, so the client accepts both.
 
 <a id="tricontinent_c3000mp.newest_error"></a>
