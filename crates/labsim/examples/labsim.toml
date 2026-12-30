@@ -8,8 +8,14 @@ control_port = 4100
 speed = 20
 
 # One table per device, each on its own device port.
-# `ika_rct_digital` is the IKA RCT digital hotplate stirrer; `echo` replies with the command itself.
+# `ika_rct_digital` is the IKA RCT digital hotplate stirrer, `tricontinent_c3000mp` the Tricontinent C3000MP syringe pump
+# with a 6-way valve.
 [[device]]
 id = "rct-1"
 kind = "ika_rct_digital"
 port = 5001
+
+[[device]]
+id = "pump-1"
+kind = "tricontinent_c3000mp"
+port = 5002
