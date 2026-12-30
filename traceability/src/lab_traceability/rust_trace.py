@@ -8,7 +8,8 @@ since requirements are verified where the crate is used, not inside it.
 
 A function names what it implements in a plain comment, kept out of its docs, as
 `// Implements: ika_rct_digital.temperature_held`.
-Only tagged functions are reported.
+Only tagged functions are reported, each by its module path, and a method by its type and trait too, so that a device's
+client and its driver can both have one of the same name.
 
 Usage:
 - `lab-rust-trace tests <nextest-junit.xml> <crate-dir>=<out.lobster> ...`
@@ -18,8 +19,8 @@ Usage:
 import json
 import re
 import sys
-from collections.abc import Callable
 from pathlib import Path
+from typing import Protocol
 from xml.etree import ElementTree as ET
 
 VERIFIES = re.compile(r"^\s*///\s*Verifies:\s*(?P<ids>.+?)\s*$")
@@ -31,7 +32,15 @@ LOOKAHEAD = 12
 Tagged = dict[str, tuple[Path, int, list[str]]]
 
 
-def tagged(crate: Path, tag: re.Pattern[str], name: Callable[[Path, Path, str], str]) -> Tagged:
+class TracedName(Protocol):
+    """How a tagged function is named in the trace."""
+
+    def __call__(self, crate: Path, source: Path, owner: str, function: str, /) -> str:
+        """The name of `function`, a method of `owner` or free if that is empty, in the file `source` of `crate`."""
+        ...
+
+
+def tagged(crate: Path, tag: re.Pattern[str], name: TracedName) -> Tagged:
     """Every function in `crate` under a `tag`: its traced name, file, line and requirement IDs."""
     found: Tagged = {}
     for source in sorted(crate.rglob("*.rs")):
@@ -44,7 +53,7 @@ def tagged(crate: Path, tag: re.Pattern[str], name: Callable[[Path, Path, str], 
             for offset, below in enumerate(lines[index + 1 : index + 1 + LOOKAHEAD], start=index + 2):
                 function = FUNCTION.match(below)
                 if function is not None:
-                    traced = name(crate, source, function.group("name"))
+                    traced = name(crate, source, owner(lines, offset - 1), function.group("name"))
                     if traced in found:
                         sys.exit(f"{source}:{offset}: a second tagged function traced as {traced}")
                     found[traced] = (source, offset, ids)
@@ -54,17 +63,47 @@ def tagged(crate: Path, tag: re.Pattern[str], name: Callable[[Path, Path, str], 
     return found
 
 
-def by_crate(crate: Path, _source: Path, function: str) -> str:
+def after_generics(text: str) -> str:
+    """`text` without the generics it starts with, if any."""
+    depth = 0
+    for index, character in enumerate(text):
+        depth += {"<": 1, ">": -1}.get(character, 0)
+        if depth == 0:
+            return text[index + 1 :] if character == ">" else text
+    return text
+
+
+def owner(lines: list[str], function: int) -> str:
+    """What the function at index `function` is a method of, empty for a free function.
+
+    As `C3000mpDriver`, or with the trait it implements, as `C3000mpDriver::Stateful<VolumeControlState>`: one type may
+    implement a trait several times.
+    It relies on rustfmt, which starts a top-level `impl` and its closing brace at the start of a line.
+    """
+    if not lines[function].startswith(" "):
+        return ""
+    start = next((i for i in range(function, -1, -1) if re.match(r"(?!where\b)\w|}", lines[i])), None)
+    if start is None or not re.match(r"impl\b", lines[start]):
+        return ""
+    header = " ".join(line.strip() for line in lines[start:function]).split("{", 1)[0]
+    header = after_generics(header.removeprefix("impl").strip())
+    header = re.split(r"\bwhere\b", header)[0].strip()
+    trait, found, of = header.rpartition(" for ")
+    of = of.split("<", 1)[0].strip()
+    return f"{of}::{trait.replace(' ', '')}" if found else of
+
+
+def by_crate(crate: Path, _source: Path, _owner: str, function: str) -> str:
     """A test by its crate and function name, as `lab-drivers::a_reply_within_the_timeout_is_read`."""
     return f"{crate.name}::{function}"
 
 
-def code_name(crate: Path, source: Path, function: str) -> str:
-    """A function by its module path, as `lab-drivers::ika::rct_digital::held`."""
+def code_name(crate: Path, source: Path, of: str, function: str) -> str:
+    """A function by its module path, as `lab-drivers::ika::rct_digital::held`, and what it is a method of."""
     modules = [
         module for module in source.relative_to(crate / "src").with_suffix("").parts if module not in ("lib", "mod")
     ]
-    return "::".join([crate.name, *modules, function])
+    return "::".join([crate.name, *modules, *([of] if of else []), function])
 
 
 def results(junit: Path) -> dict[tuple[str, str], str]:

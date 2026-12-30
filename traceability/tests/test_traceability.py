@@ -2,8 +2,9 @@
 
 from pathlib import Path
 
+import pytest
 from lab_traceability.coverage_kinds import kinds
-from lab_traceability.rust_trace import results
+from lab_traceability.rust_trace import IMPLEMENTS, code_name, results, tagged
 
 JUNIT = """<?xml version="1.0" encoding="UTF-8"?>
 <testsuites name="nextest-run">
@@ -27,6 +28,76 @@ def test_results_are_told_apart_by_test_binary(tmp_path: Path) -> None:
         ("lab-drivers::sim", "fails"): "fail",
         ("lab-transport::transport", "fails"): "ok",
     }
+
+
+PUMP = """
+// Implements: pump.free
+fn free() {}
+
+impl Client {
+    // Implements: pump.client
+    pub async fn initialise(&mut self) {}
+}
+
+impl<D: Driver<Item = u8> + Watchdog> Actor<'_, D> {
+    // Implements: pump.actor
+    fn serve() {}
+}
+
+impl Stateful<Volume> for Driver {
+    /// Docs.
+    // Implements: pump.volume
+    async fn read_state(&mut self) {}
+}
+
+impl Stateful<Port> for Driver {
+    fn other() {}
+
+    // Implements: pump.port
+    async fn read_state(&mut self) {}
+}
+
+impl Initialising
+    for Driver
+where
+    Driver: Send,
+{
+    // Implements: pump.driver
+    async fn initialise(&mut self) {}
+}
+
+// Implements: pump.after
+fn after() {}
+"""
+
+
+def crate(path: Path, code: str) -> Path:
+    """A crate named `lab` with `code` in its module `pump`."""
+    source = path / "lab" / "src" / "pump.rs"
+    source.parent.mkdir(parents=True)
+    _ = source.write_text(code, encoding="utf-8")
+    return path / "lab"
+
+
+def test_methods_are_told_apart_by_type_and_trait(tmp_path: Path) -> None:
+    """A client and its driver can both tag a method of the same name, and so can two impls of one trait."""
+    found = tagged(crate(tmp_path, PUMP), IMPLEMENTS, code_name)
+    assert {name: ids for name, (_, _, ids) in found.items()} == {
+        "lab::pump::free": ["pump.free"],
+        "lab::pump::Client::initialise": ["pump.client"],
+        "lab::pump::Actor::serve": ["pump.actor"],
+        "lab::pump::Driver::Stateful<Volume>::read_state": ["pump.volume"],
+        "lab::pump::Driver::Stateful<Port>::read_state": ["pump.port"],
+        "lab::pump::Driver::Initialising::initialise": ["pump.driver"],
+        "lab::pump::after": ["pump.after"],
+    }
+
+
+def test_two_functions_of_one_name_are_refused(tmp_path: Path) -> None:
+    """One of them would replace the other in the report."""
+    twice = "// Implements: pump.a\nfn same() {}\n" * 2
+    with pytest.raises(SystemExit, match="a second tagged function traced as lab::pump::same"):
+        _ = tagged(crate(tmp_path, twice), IMPLEMENTS, code_name)
 
 
 def requirement(tag: str, status: str, refs: list[str], just_up: list[str]) -> dict[str, object]:
