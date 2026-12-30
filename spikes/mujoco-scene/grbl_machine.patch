@@ -1,0 +1,85 @@
+Gives grblHAL's simulator a machine: limit switches to home on, and its real position in the status report.
+Applies to https://github.com/grblHAL/Simulator and is under its licence, GPL-3.0-or-later.
+
+diff --git a/src/driver.c b/src/driver.c
+index c1bc838..bd7f9d2 100644
+--- a/src/driver.c
++++ b/src/driver.c
+@@ -19,6 +19,7 @@
+   along with grblHAL. If not, see <http://www.gnu.org/licenses/>.
+ */
+ 
++#include <stdio.h>
+ #include <string.h>
+ #include <stdatomic.h>
+ 
+@@ -149,6 +150,36 @@ static void stepperCyclesPerTick (uint32_t cycles_per_tick)
+     mcu_timer_enable(STEPPER_TIMER, true);   // enable + keep timer_enabled_mask in sync
+ }
+ 
++// The machine the motors drive: where each axis is, in mm from its limit switch. It is counted from the step pulses, so
++// it is right even when the controller is wrong about its position. The switches are at the positive ends.
++static const float power_on_mm[N_AXIS] = { -150.0f, -100.0f, -60.0f, -1.0f }; // where the machine wakes up
++static volatile int32_t machine[N_AXIS];
++static on_realtime_report_ptr next_realtime_report;
++
++static float machine_mm (uint_fast8_t idx)
++{
++    return power_on_mm[idx] + (float)machine[idx] / settings.axis[idx].steps_per_mm;
++}
++
++static void machine_step (axes_signals_t step, axes_signals_t dir)
++{
++    for(uint_fast8_t idx = 0; idx < N_AXIS; idx++) {
++        if(step.bits & bit(idx))
++            machine[idx] += dir.bits & bit(idx) ? -1 : 1;
++    }
++}
++
++static void machine_report (stream_write_ptr stream_write, report_tracking_flags_t report)
++{
++    char buf[80];
++
++    snprintf(buf, sizeof(buf), "|SIM:%.3f,%.3f,%.3f,%.3f", machine_mm(0), machine_mm(1), machine_mm(2), machine_mm(3));
++    stream_write(buf);
++
++    if(next_realtime_report)
++        next_realtime_report(stream_write, report);
++}
++
+ // "Normal" version: Sets stepper direction and pulse pins and starts a step pulse a few nanoseconds later.
+ // If spindle synchronized motion switch to PID version.
+ static void stepperPulseStart (stepper_t *stepper)
+@@ -159,6 +190,7 @@ static void stepperPulseStart (stepper_t *stepper)
+     }
+ 
+     if(stepper->step_out.bits) {
++        machine_step(stepper->step_out, stepper->dir_out);
+         set_step_outputs(stepper->step_out);
+     }
+ }
+@@ -183,10 +215,10 @@ static limit_signals_t limitsGetState()
+ {
+     limit_signals_t signals = {0};
+ 
+-    signals.min.value = gpio[LIMITS_PORT0].state.value;
+-
+-    if (settings.limits.invert.mask)
+-        signals.min.mask ^= settings.limits.invert.mask;
++    for(uint_fast8_t idx = 0; idx < N_AXIS; idx++) {
++        if(machine_mm(idx) >= 0.0f)
++            signals.min.mask |= bit(idx);
++    }
+ 
+     return signals;
+ }
+@@ -463,6 +495,9 @@ bool driver_init ()
+     on_execute_realtime = grbl.on_execute_realtime;
+     grbl.on_execute_realtime = sim_process_realtime;
+ 
++    next_realtime_report = grbl.on_realtime_report;
++    grbl.on_realtime_report = machine_report;
++
+     hal.stepper.wake_up = stepperWakeUp;
+     hal.stepper.go_idle = stepperGoIdle;
+     hal.stepper.enable = stepperEnable;

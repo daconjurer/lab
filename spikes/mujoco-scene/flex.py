@@ -12,14 +12,14 @@ import time
 import urllib.request
 from collections.abc import Iterator
 
-import mujoco
 import numpy as np
 
+from film import FPS, film
 from flex_scene import FILLED, WELLS, FlexScene
-from scene import HEIGHT, HERE, WIDTH
+from scene import HERE
 
 SERVER = "http://127.0.0.1:31950"
-FPS, VOLUME, LIMIT = 30, 200.0, 180
+VOLUME, LIMIT = 200.0, 180
 TOLERANCE = 0.0005  # metres
 
 
@@ -124,27 +124,17 @@ def run() -> None:
 
 
 def render(rows: list[dict]) -> None:
-    path, scene, sample = HERE / "out/flex.mp4", FlexScene(), 0
-    encoder = subprocess.Popen(
-        ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{WIDTH}x{HEIGHT}",
-         "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", str(path)],
-        stdin=subprocess.PIPE,
-    )
-    width, height = WIDTH // 3 // 2 * 2, HEIGHT // 3 // 2 * 2
-    with mujoco.Renderer(scene.model, HEIGHT, WIDTH) as wide, mujoco.Renderer(scene.model, height, width) as close:
+    scene = FlexScene()
+
+    def frames() -> Iterator[None]:
+        sample = 0
         for at in np.arange(rows[0]["time"], rows[-1]["time"], 1 / FPS):
             while sample < len(rows) and rows[sample]["time"] <= at:
                 scene.update(rows[sample]["axes"], rows[sample]["tip"])
                 sample += 1
-            wide.update_scene(scene.data, "bench")
-            frame = wide.render().copy()
-            close.update_scene(scene.data, "close")
-            frame[-18 - height : -14, 14 : 18 + width] = 40  # a border
-            frame[-16 - height : -16, 16 : 16 + width] = close.render()
-            encoder.stdin.write(frame.tobytes())
-    encoder.stdin.close()
-    encoder.wait()
-    print(f"-> {path}")
+            yield
+
+    film(HERE / "out/flex.mp4", scene.model, scene.data, frames())
 
 
 if __name__ == "__main__":

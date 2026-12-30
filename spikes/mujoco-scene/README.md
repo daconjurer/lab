@@ -22,6 +22,10 @@ MuJoCo also catches what URSim does not: an arm that goes through the table.
 | `flex_sim.py` | Runs in that container: makes the Flex's simulator take the time a real move does, and streams its motors' positions |
 | `flex_transfer.py` | The Flex's transfer, an ordinary Opentrons protocol |
 | `flex_scene.py`, `flex.py` | The Flex's scene, and its window, run, checks and video |
+| `gantry.sh` | Builds, starts and stops the grblHAL simulator, the gantry's controller, in Docker |
+| `grbl_machine.patch` | Gives that simulator limit switches and reports where the machine is; GPL-3.0-or-later, like grblHAL |
+| `gantry_scene.py`, `gantry.py` | The gantry's scene with its glassware and pump, and its driver, window, checks and video |
+| `film.py` | Writes a scene as a video |
 | `assets/` | Opentrons' definitions of the plate, the tip rack and the pipette's calibration, Apache-2.0, unchanged, from [its repository](https://github.com/Opentrons/opentrons/tree/edge/shared-data) |
 
 ## Run it
@@ -46,6 +50,15 @@ For the Flex, an XYZ robot:
 uv run mjpython flex.py view &
 uv run python flex.py run     # the transfer, the checks and the video
 ./flex.sh stop
+```
+
+For the gantry that carries any tool:
+
+```sh
+./gantry.sh start
+uv run python gantry.py run      # fills the vessels once, with the checks and the video
+uv run mjpython gantry.py watch  # or over and over, in a window; one of the two at a time
+./gantry.sh stop
 ```
 
 ## Results
@@ -107,7 +120,32 @@ Timing was not compared with a real Flex.
 grblHAL is the closest to URSim: the controller moves by itself and the scene only follows.
 It is a bare controller for three axes, so the pipette, the deck and the robot around it would be ours.
 The Flex is a real liquid handler, with its own pipettes, labware and protocols.
-**Chosen: the Flex.** grblHAL stays the option for a plain gantry of our own.
+**Chosen: both.** The Flex is the ready-made liquid handler, and grblHAL drives a gantry of our own for everything else.
+
+## A flexible gantry on grblHAL
+
+Run on 2026-12-30, with the simulator at `e95f5c0`.
+
+A plain gantry with a needle fills a beaker, a vial and a round flask from a bottle, through a syringe pump on the controller's fourth axis.
+The controller is grblHAL's own firmware, and the scene draws the machine that its step pulses move.
+
+| Check | Result |
+|---|---|
+| The controller's position against the simulated machine's, at rest | 0.003 mm apart at worst |
+| What the robot runs into, with the walls and necks of the vessels | Nothing |
+| Doses of 25, 8 and 18 mL | 25.000, 8.000 and 18.000 mL, nothing spilt, and the total unchanged |
+
+Moving the recorded run 8 mm sideways, 25 mm down, or 1 mm off the controller's position makes the checks fail.
+
+- **The simulator could not home:** it has no limit switches, so it searched for ever. `grbl_machine.patch` adds them, 150, 100 and 60 mm from where the machine wakes up. It also reports the machine's real position, counted from the step pulses.
+- **grblHAL reports nothing while it homes** unless `$10` asks for it.
+- **Homing the pump pushes out what the syringe holds,** wherever the needle is. The simulated machine wakes up with an empty syringe; a real one would have to home over a waste vessel.
+- **It refuses a move beyond its travel,** but knows nothing of the glassware.
+- **A tool is a list of cylinders** in `gantry_scene.py`, and a vessel is a profile of its wall, so both can be replaced. Only the needle was tried.
+
+**What is ours:** the machine's shape and speeds, and the vessels, which have typical dimensions and not a maker's.
+The pump stands in for the Tricontinent pump: a 10 mL syringe with check valves.
+The tubes are drawn, but not checked for collisions, and no liquid is held in them.
 
 ## MuJoCo, Gazebo or Isaac Sim
 
