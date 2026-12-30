@@ -19,6 +19,7 @@
 
 pub mod config;
 pub mod control;
+pub mod devices;
 pub mod echo;
 pub mod fault;
 pub mod ika;

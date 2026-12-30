@@ -1,6 +1,6 @@
 //! `labsim.toml`: the control port, the speed factor and the devices to host.
 //!
-//! [`Config`] is the format's definition: every field is documented on the structs below, and unknown fields are rejected.
+//! [`Config`] is the format's definition: every field is documented on the structs, and unknown fields are rejected.
 //! A commented sample lives in `crates/labsim/examples/labsim.toml`.
 //!
 //! ```toml
@@ -13,14 +13,10 @@
 //! port = 5001
 //! ```
 
-use std::fmt;
-
 use serde::Deserialize;
 
 use crate::Device;
-use crate::echo::Echo;
-use crate::ika::rct_digital::RctDigitalSim;
-use crate::tricontinent::c3000mp::C3000mpSim;
+use crate::devices::DeviceConfig;
 
 /// A whole `labsim.toml`: one simulator process and the devices it hosts.
 #[derive(Debug, Deserialize)]
@@ -37,32 +33,6 @@ pub struct Config {
     pub devices: Vec<DeviceConfig>,
 }
 
-/// One `[[device]]` table: a simulated device on its own device port.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DeviceConfig {
-    /// Name the control port and the action log use for this device, such as `rct-1`; unique per file.
-    pub id: String,
-    /// Which simulated device to run; a kind the simulator does not know fails parsing, naming the known ones.
-    pub kind: DeviceKind,
-    /// TCP port of this device's port; 0 picks a free one.
-    pub port: u16,
-}
-
-/// The simulated devices `labsim` can run, spelled in `labsim.toml` as below.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DeviceKind {
-    /// `echo`: replies to every command with the command itself (see [`crate::echo`]).
-    Echo,
-    /// `ika_rct_digital`: the IKA RCT digital hotplate stirrer (see [`crate::ika::rct_digital`]).
-    IkaRctDigital,
-    /// `tricontinent_c3000mp`: the Tricontinent C3000MP syringe pump with a 6-way valve, at address 1 (see
-    /// [`crate::tricontinent::c3000mp`]).
-    #[serde(rename = "tricontinent_c3000mp")]
-    TricontinentC3000mp,
-}
-
 /// Default for [`Config::speed`]: serde's `default` takes a function, not a literal, so this one returns 1.0.
 fn real_time() -> f64 {
     1.0
@@ -76,37 +46,14 @@ impl Config {
 
     /// Builds every configured device.
     pub fn build_devices(&self) -> Vec<Device> {
-        self.devices.iter().map(DeviceConfig::build).collect()
-    }
-}
-
-impl DeviceConfig {
-    /// Builds the device its `kind` names; each new kind gets an arm here, which the compiler checks.
-    fn build(&self) -> Device {
-        match self.kind {
-            DeviceKind::Echo => Device::new(&self.id, self.port, Echo),
-            DeviceKind::IkaRctDigital => Device::new(&self.id, self.port, RctDigitalSim::default()),
-            DeviceKind::TricontinentC3000mp => {
-                Device::new(&self.id, self.port, C3000mpSim::default())
-            }
-        }
-    }
-}
-
-impl fmt::Display for DeviceKind {
-    /// The kind as `labsim.toml` spells it.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Echo => "echo",
-            Self::IkaRctDigital => "ika_rct_digital",
-            Self::TricontinentC3000mp => "tricontinent_c3000mp",
-        })
+        self.devices.iter().map(Device::from).collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::devices::DeviceKind;
 
     #[test]
     fn parses_each_kind() {

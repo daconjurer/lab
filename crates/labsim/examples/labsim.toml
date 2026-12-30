@@ -9,7 +9,7 @@ speed = 20
 
 # One table per device, each on its own device port.
 # `ika_rct_digital` is the IKA RCT digital hotplate stirrer, `tricontinent_c3000mp` the Tricontinent C3000MP syringe pump
-# with a 6-way valve; `echo` replies with the command itself.
+# with a 6-way valve.
 [[device]]
 id = "rct-1"
 kind = "ika_rct_digital"
