@@ -90,6 +90,7 @@ impl C3000mpDeviceClient {
     /// Starts initialising in normal increment mode (`N0Z<drive>,<input>,<output>`), which pushes the syringe's liquid
     /// out through the `output` port; within the spec's `DRIVE` and `PORT`.
     /// It is what clears an overload or a failed initialisation, so a reply that still shows one does not fail it.
+    // Implements: tricontinent_c3000mp.initialise_clears_errors
     pub async fn initialise(
         &mut self,
         drive: u16,
