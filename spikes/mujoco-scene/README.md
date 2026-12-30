@@ -30,7 +30,8 @@ MuJoCo also catches what URSim does not: an arm that goes through the table.
 
 ## Run it
 
-Needs Docker, `uv`, `ffmpeg` and `nc`.
+Needs Docker, `uv`, `ffmpeg`, `git`, `curl` and `nc`, and the internet the first time.
+Nothing here depends on the rest of the repository: all three simulators were run from a copy of this folder alone, with the images built from scratch.
 
 ```sh
 ./fetch.sh
@@ -131,7 +132,7 @@ The controller is grblHAL's own firmware, and the scene draws the machine that i
 
 | Check | Result |
 |---|---|
-| The controller's position against the simulated machine's, at rest | 0.003 mm apart at worst |
+| The controller's position against the simulated machine's, at rest | Within one motor step, 0.013 mm |
 | What the robot runs into, with the walls and necks of the vessels | Nothing |
 | Doses of 25, 8 and 18 mL | 25.000, 8.000 and 18.000 mL, nothing spilt, and the total unchanged |
 
