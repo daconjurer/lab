@@ -53,7 +53,7 @@ Cells with the same devices share a build, and code that every driver uses, such
 
 ## Adding a device to the catalogue
 
-1. Add the driver to `lab-drivers` behind its own feature, with only the dependencies it needs.
+1. Add the driver to `lab-drivers` behind its own feature, with only the dependencies it needs and `_shared`, which holds what every driver uses.
 2. Add the feature of the same name and the device's `kind` to `lab-gateway`.
 3. Add a lint line for the driver on its own to `rust-lint` in the `justfile`, so CI shows that it builds without the others.
 

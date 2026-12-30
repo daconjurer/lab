@@ -16,6 +16,6 @@
 #![warn(missing_docs)]
 
 pub mod ika;
-#[cfg(any(feature = "ika-rct-digital", feature = "tricontinent-c3000mp"))]
+#[cfg(feature = "_shared")]
 mod shared;
 pub mod tricontinent;
