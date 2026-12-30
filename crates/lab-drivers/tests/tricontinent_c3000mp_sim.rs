@@ -44,8 +44,8 @@ async fn volume(pump: &mut C3000mpDriver) -> Result<VolumeControlState, Capabili
     read(pump).await
 }
 
-/// Every call's error after the transport closed its connection on a failure.
-const CLOSED: C3000mpError =
+/// The error every call gives after the transport closed its connection on a failure.
+const POISONED: C3000mpError =
     C3000mpError::Transport(TransportError::Disconnected(ErrorKind::NotConnected));
 
 /// A valve slow enough that a turn is still under way when the next command arrives, even on a slow machine.
@@ -492,29 +492,56 @@ async fn an_overload_shows_after_the_move_was_accepted_until_the_pump_is_initial
 /// Verifies: tricontinent_c3000mp.faults, tricontinent_c3000mp.new_connection
 #[tokio::test]
 async fn a_fault_that_closes_the_pumps_connection_fails_every_call_until_a_new_one() {
-    let faults = [FaultKind::Drop, FaultKind::NoReply, FaultKind::Offline];
-    for kind in faults {
+    for fault in ["drop", "no reply", "late reply", "offline"] {
         let run = start(Physics::default()).await;
+        let kind = match fault {
+            "drop" => FaultKind::Drop,
+            "no reply" => FaultKind::NoReply,
+            "late reply" => FaultKind::Slow(2 * run.timeout()),
+            _ => FaultKind::Offline,
+        };
         let mut client = run.connect().await;
         let span = match kind {
             FaultKind::Offline => Span::For(Duration::from_secs(2)),
             _ => Span::Once,
         };
         run.fault(kind, span);
+        let before = run.clock.now();
         let result = client.position().await;
+        let elapsed = run.clock.now() - before;
         let Err(C3000mpError::Transport(error)) = result else {
             panic!("{kind:?} gave {result:?}");
         };
         let expected = match kind {
-            FaultKind::NoReply => matches!(error, TransportError::Timeout),
+            FaultKind::NoReply | FaultKind::Slow(_) => {
+                assert!(
+                    elapsed >= run.timeout(),
+                    "{kind:?} timed out early, after {elapsed:?}"
+                );
+                matches!(error, TransportError::Timeout)
+            }
             _ => matches!(error, TransportError::Disconnected(_)),
         };
         assert!(expected, "{kind:?} gave {error:?}");
         // The old client is still held, and stays closed.
         let mut fresh = reconnect(&run).await;
         assert_eq!(fresh.position().await, Ok(0));
-        assert_eq!(client.position().await, Err(CLOSED), "{kind:?}");
+        assert_eq!(client.position().await, Err(POISONED), "{kind:?}");
     }
+}
+
+/// A control for the late reply above: a slow reply within the timeout is a reply.
+/// Verifies: tricontinent_c3000mp.reads
+#[tokio::test]
+async fn a_slow_reply_within_the_timeout_is_read_from_the_pump() {
+    let run = start(Physics::default()).await;
+    let mut client = run.connect().await;
+    let delay = run.timeout() / 2;
+    run.fault(FaultKind::Slow(delay), Span::Once);
+    let before = run.clock.now();
+    assert_eq!(client.position().await, Ok(0));
+    let elapsed = run.clock.now() - before;
+    assert!(elapsed >= delay, "the reply was not slow: {elapsed:?}");
 }
 
 /// Verifies: tricontinent_c3000mp.calls_end

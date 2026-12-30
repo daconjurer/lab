@@ -19,7 +19,7 @@ Tests:
 - **EARS pattern:** Event-driven.
 - **Requirement:** Given the pump in a known state, when each read is sent (`status`, `position`, `port`, `initialised`, `firmware`, `configuration`), then the client returns the value the pump holds, in the pump's units.
 - **Stands alone:** the C3000MP's own command set.
-- **Verified by:** `every_pump_command_has_its_wire_bytes_and_reads_parse` in `crates/lab-drivers/tests/tricontinent_c3000mp.rs`; `reads_return_what_the_pump_holds` in `crates/lab-drivers/tests/tricontinent_c3000mp_sim.rs`.
+- **Verified by:** `every_pump_command_has_its_wire_bytes_and_reads_parse` in `crates/lab-drivers/tests/tricontinent_c3000mp.rs`; `reads_return_what_the_pump_holds`, `a_slow_reply_within_the_timeout_is_read_from_the_pump` in `crates/lab-drivers/tests/tricontinent_c3000mp_sim.rs`.
 
 <a id="tricontinent_c3000mp.writes"></a>
 ## tricontinent_c3000mp.writes: each command does its work on the pump
