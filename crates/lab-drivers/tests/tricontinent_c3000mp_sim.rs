@@ -509,20 +509,17 @@ async fn a_fault_that_closes_the_pumps_connection_fails_every_call_until_a_new_o
         let before = run.clock.now();
         let result = client.position().await;
         let elapsed = run.clock.now() - before;
-        let Err(C3000mpError::Transport(error)) = result else {
-            panic!("{kind:?} gave {result:?}");
-        };
         let expected = match kind {
             FaultKind::NoReply | FaultKind::Slow(_) => {
-                assert!(
-                    elapsed >= run.timeout(),
-                    "{kind:?} timed out early, after {elapsed:?}"
-                );
-                matches!(error, TransportError::Timeout)
+                result == Err(C3000mpError::Transport(TransportError::Timeout))
+                    && elapsed >= run.timeout()
             }
-            _ => matches!(error, TransportError::Disconnected(_)),
+            _ => matches!(
+                result,
+                Err(C3000mpError::Transport(TransportError::Disconnected(_)))
+            ),
         };
-        assert!(expected, "{kind:?} gave {error:?}");
+        assert!(expected, "{kind:?} gave {result:?} after {elapsed:?}");
         // The old client is still held, and stays closed.
         let mut fresh = reconnect(&run).await;
         assert_eq!(fresh.position().await, Ok(0));
