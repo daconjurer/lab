@@ -7,7 +7,8 @@
 //! [`C3000mpDeviceClient`] has one method per command, taking and returning bare values in the device's units
 //! (increments, half increments per second, port numbers).
 //!
-//! The pump has no comms watchdog: when the host goes silent it finishes what it was told to do.
+//! The pump has no comms watchdog: when the host goes silent it finishes what it was told to do
+//! (`tricontinent_c3000mp.no_watchdog`).
 //!
 //! What the device does for the lab, and the tests that verify it, are recorded in
 //! `requirements/devices/tricontinent-c3000mp.md`.
@@ -75,7 +76,8 @@ impl C3000mpDeviceClient {
     /// Starts initialising in normal increment mode (`N0Z<drive>,<input>,<output>`), which pushes the syringe's liquid
     /// out through the `output` port; within the spec's `DRIVE` and `PORT`.
     /// It is what clears an overload or a failed initialisation, so a reply that still shows one does not fail it.
-    pub async fn initialize(
+    // Implements: tricontinent_c3000mp.initialise_clears_errors
+    pub async fn initialise(
         &mut self,
         drive: u16,
         input: u16,
@@ -89,6 +91,7 @@ impl C3000mpDeviceClient {
             .await;
         match result {
             // Not this line's: what the pump shows until it is initialised, which this line starts.
+            // Had it refused the line, the reply would show that error instead, as the newest.
             Err(C3000mpError::Pump(
                 ErrorCode::PlungerOverload
                 | ErrorCode::ValveOverload
@@ -108,9 +111,10 @@ impl C3000mpDeviceClient {
         self.run(&[(RunKind::TurnCounterclockwise, &[port])]).await
     }
 
-    /// Changes the velocity of the move under way, or of those to come if there is none, in half increments per second
-    /// (`V<velocity>`): within the spec's `TOP_VELOCITY`, and its `TOP_VELOCITY_WHILE_BUSY` during a move, which the
-    /// pump checks.
+    /// Changes the velocity of the move under way, in half increments per second (`V<velocity>`).
+    /// Without one it has no effect on later moves, since each [`move_to`](Self::move_to) sets its own.
+    /// The velocity is within the spec's `TOP_VELOCITY`; during a move the pump accepts only its
+    /// `TOP_VELOCITY_WHILE_BUSY`, which the client leaves to the pump to check, since only the pump knows it is moving.
     pub async fn set_top_velocity(&mut self, velocity: u16) -> Result<(), C3000mpError> {
         self.run(&[(RunKind::SetTopVelocity, &[velocity])]).await
     }
@@ -148,7 +152,7 @@ impl C3000mpDeviceClient {
     }
 
     /// Whether the pump has been initialised since it was switched on (`?19`).
-    pub async fn initialized(&mut self) -> Result<bool, C3000mpError> {
+    pub async fn initialised(&mut self) -> Result<bool, C3000mpError> {
         Ok(self.number(ImmediateKind::Initialized).await? == 1)
     }
 
