@@ -1,4 +1,4 @@
-//! The C3000MP protocol client against a scripted pump over TCP: every command's wire bytes, reply parsing and argument
+//! The C3000MP protocol client against a scripted device over TCP: every command's wire bytes, reply parsing and argument
 //! checks.
 
 #![allow(
@@ -22,9 +22,9 @@ use tokio::task::JoinHandle;
 
 const TIMEOUT: Duration = Duration::from_millis(500);
 
-/// A pump that answers from a script: a line found in `replies` gets that status and data, any other an idle status.
+/// A device that answers from a script: a line found in `replies` gets that status and data, any other an idle status.
 /// Its task returns every line it received, raw, once the client disconnects.
-async fn pump(
+async fn device(
     replies: &'static [(&'static str, &'static str)],
 ) -> (SocketAddr, JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -68,7 +68,7 @@ async fn connect(addr: SocketAddr, address: u8) -> Result<C3000mpDeviceClient, C
 /// Verifies: tricontinent_c3000mp.reads, tricontinent_c3000mp.writes
 #[tokio::test]
 async fn every_pump_command_has_its_wire_bytes_and_reads_parse() {
-    let (addr, pump) = pump(&[
+    let (addr, device) = device(&[
         ("/2Q", "@"),
         ("/2?", "`1500"),
         ("/2?6", "`3"),
@@ -85,10 +85,10 @@ async fn every_pump_command_has_its_wire_bytes_and_reads_parse() {
     assert_eq!(client.status().await, Ok(busy));
     assert_eq!(client.position().await, Ok(1500));
     assert_eq!(client.port().await, Ok(3));
-    assert_eq!(client.initialized().await, Ok(true));
+    assert_eq!(client.initialised().await, Ok(true));
     assert_eq!(client.firmware().await, Ok("C3000MP: 010126".into()));
     assert_eq!(client.configuration().await, Ok("6WD/9600/100K".into()));
-    assert_eq!(client.initialize(0, 1, 6).await, Ok(()));
+    assert_eq!(client.initialise(0, 1, 6).await, Ok(()));
     assert_eq!(client.turn_clockwise(2).await, Ok(()));
     assert_eq!(client.turn_counterclockwise(3).await, Ok(()));
     assert_eq!(client.set_top_velocity(1000).await, Ok(()));
@@ -96,7 +96,7 @@ async fn every_pump_command_has_its_wire_bytes_and_reads_parse() {
     assert_eq!(client.stop().await, Ok(()));
     drop(client);
     assert_eq!(
-        pump.await.expect("the scripted pump does not panic"),
+        device.await.expect("the scripted device does not panic"),
         [
             "/2Q\r",
             "/2?\r",
@@ -117,20 +117,24 @@ async fn every_pump_command_has_its_wire_bytes_and_reads_parse() {
 /// Verifies: tricontinent_c3000mp.out_of_range
 #[tokio::test]
 async fn a_pump_argument_outside_its_range_is_refused_before_it_is_sent() {
-    let (addr, pump) = pump(&[]).await;
+    let (addr, device) = device(&[]).await;
     let mut client = connect(addr, 1).await.expect("the pump accepts");
     let refused = |value, range| Err(C3000mpError::OutOfRange { value, range });
-    assert_eq!(client.initialize(41, 1, 6).await, refused(41, DRIVE));
-    assert_eq!(client.initialize(0, 0, 6).await, refused(0, PORT));
+    assert_eq!(client.initialise(41, 1, 6).await, refused(41, DRIVE));
+    assert_eq!(client.initialise(0, 0, 6).await, refused(0, PORT));
+    assert_eq!(client.initialise(0, 1, 7).await, refused(7, PORT));
     assert_eq!(client.turn_clockwise(7).await, refused(7, PORT));
     assert_eq!(client.turn_counterclockwise(0).await, refused(0, PORT));
     assert_eq!(client.set_top_velocity(0).await, refused(0, TOP_VELOCITY));
+    let too_fast = refused(6001, TOP_VELOCITY);
+    assert_eq!(client.set_top_velocity(6001).await, too_fast);
     assert_eq!(client.move_to(3001, 1000).await, refused(3001, POSITION));
     assert_eq!(client.move_to(0, 6001).await, refused(6001, TOP_VELOCITY));
     drop(client);
     assert!(
-        pump.await
-            .expect("the scripted pump does not panic")
+        device
+            .await
+            .expect("the scripted device does not panic")
             .is_empty()
     );
 }
@@ -138,42 +142,81 @@ async fn a_pump_argument_outside_its_range_is_refused_before_it_is_sent() {
 /// Verifies: tricontinent_c3000mp.pump_error
 #[tokio::test]
 async fn the_error_in_a_reply_fails_the_call() {
-    let (addr, _pump) = pump(&[
-        ("/1?", "i1500"),
-        ("/1T", "i"),
-        ("/1Q", "i"),
-        ("/1I2R", "o"),
-        ("/1?6", "`9"),
-        ("/1N0Z0,1,6R", "i"),
-        ("/1N0Z0,1,5R", "o"),
+    let (addr, _device) = device(&[("/1?", "i1500"), ("/1T", "i"), ("/1I2R", "o")]).await;
+    let mut client = connect(addr, 1).await.expect("the pump accepts");
+    let overload = C3000mpError::Pump(ErrorCode::PlungerOverload);
+    assert_eq!(client.position().await, Err(overload.clone()));
+    assert_eq!(client.stop().await, Err(overload));
+    let overflow = C3000mpError::Pump(ErrorCode::CommandOverflow);
+    assert_eq!(client.turn_clockwise(2).await, Err(overflow));
+}
+
+/// Verifies: tricontinent_c3000mp.status_error
+#[tokio::test]
+async fn the_status_is_returned_with_its_error() {
+    let (addr, _device) = device(&[("/1Q", "i")]).await;
+    let mut client = connect(addr, 1).await.expect("the pump accepts");
+    let status = Status {
+        busy: false,
+        error: Some(ErrorCode::PlungerOverload),
+    };
+    assert_eq!(client.status().await, Ok(status));
+}
+
+/// Verifies: tricontinent_c3000mp.initialise_clears_errors
+#[tokio::test]
+async fn initialising_ignores_only_the_errors_it_clears() {
+    // The output port tells the cases apart.
+    let (addr, _device) = device(&[
+        ("/1N0Z0,1,1R", "i"),
+        ("/1N0Z0,1,2R", "j"),
+        ("/1N0Z0,1,3R", "a"),
+        ("/1N0Z0,1,4R", "o"),
+        ("/1N0Z0,1,5R", "c"),
     ])
     .await;
     let mut client = connect(addr, 1).await.expect("the pump accepts");
-    let overload = ErrorCode::PlungerOverload;
-    assert_eq!(client.position().await, Err(C3000mpError::Pump(overload)));
-    assert_eq!(client.stop().await, Err(C3000mpError::Pump(overload)));
-    let overflow = ErrorCode::CommandOverflow;
-    assert_eq!(
-        client.turn_clockwise(2).await,
-        Err(C3000mpError::Pump(overflow))
-    );
-    // Port 9 does not exist.
-    assert!(matches!(
-        client.port().await,
-        Err(C3000mpError::Malformed(_))
-    ));
-    // The status is returned with its error.
-    let status = Status {
-        busy: false,
-        error: Some(overload),
-    };
-    assert_eq!(client.status().await, Ok(status));
-    // Initialising clears the overload, so a reply that still shows it is not a refusal, as an overflow is.
-    assert_eq!(client.initialize(0, 1, 6).await, Ok(()));
-    assert_eq!(
-        client.initialize(0, 1, 5).await,
-        Err(C3000mpError::Pump(overflow))
-    );
+    let refused = |error| Err(C3000mpError::Pump(error));
+    let cases = [
+        // A plunger overload, a valve overload and a failed initialisation.
+        (1, Ok(())),
+        (2, Ok(())),
+        (3, Ok(())),
+        (4, refused(ErrorCode::CommandOverflow)),
+        (5, refused(ErrorCode::InvalidOperand)),
+    ];
+    for (output, expected) in cases {
+        let result = client.initialise(0, 1, output).await;
+        assert_eq!(result, expected, "output {output}");
+    }
+}
+
+/// Verifies: tricontinent_c3000mp.malformed_reply
+#[tokio::test]
+async fn a_reply_with_the_wrong_data_is_malformed() {
+    let (addr, _device) = device(&[
+        // Neither idle nor busy: not a status.
+        ("/1Q", "0"),
+        ("/1?", "`12x"),
+        // Port 9 does not exist.
+        ("/1?6", "`9"),
+        // Neither yes nor no.
+        ("/1?19", "`2"),
+    ])
+    .await;
+    let mut client = connect(addr, 1).await.expect("the pump accepts");
+    let results = [
+        ("status", client.status().await.map(drop)),
+        ("position", client.position().await.map(drop)),
+        ("port", client.port().await.map(drop)),
+        ("initialised", client.initialised().await.map(drop)),
+    ];
+    for (call, result) in results {
+        assert!(
+            matches!(result, Err(C3000mpError::Malformed(_))),
+            "{call} gave {result:?}"
+        );
+    }
 }
 
 /// Verifies: tricontinent_c3000mp.setup_checked
@@ -185,7 +228,7 @@ async fn a_setup_the_pump_does_not_have_is_refused() {
         waste,
     };
     for (input, waste) in [(0, 6), (1, 7)] {
-        let (addr, pump) = pump(&[]).await;
+        let (addr, device) = device(&[]).await;
         let client = connect(addr, 1).await.expect("the pump accepts");
         let result = C3000mpDriver::new(client, config(input, waste)).await;
         assert!(
@@ -193,13 +236,14 @@ async fn a_setup_the_pump_does_not_have_is_refused() {
             "{result:?}"
         );
         assert!(
-            pump.await
-                .expect("the scripted pump does not panic")
+            device
+                .await
+                .expect("the scripted device does not panic")
                 .is_empty()
         );
     }
     // A Y valve.
-    let (addr, _pump) = pump(&[("/1?76", "`3P-Y/9600/100K")]).await;
+    let (addr, _device) = device(&[("/1?76", "`3P-Y/9600/100K")]).await;
     let client = connect(addr, 1).await.expect("the pump accepts");
     let result = C3000mpDriver::new(client, config(1, 6)).await;
     assert!(
