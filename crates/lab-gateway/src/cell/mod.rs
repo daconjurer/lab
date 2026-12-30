@@ -28,8 +28,10 @@ pub struct Cell {
 }
 
 impl Cell {
-    /// The cell `id`, of `devices`, whose actors run elsewhere; two devices with one ID are refused.
+    /// The cell `id`, of `devices`, whose actors run elsewhere; an ID [`check_id`] refuses, and two devices with one
+    /// ID, are refused.
     pub fn new(id: &str, devices: impl IntoIterator<Item = DeviceHandle>) -> Result<Self, String> {
+        check_id(id)?;
         let mut by_id = BTreeMap::new();
         for device in devices {
             if let Some(device) = by_id.insert(device.id().clone(), device) {
@@ -45,6 +47,23 @@ impl Cell {
     /// The cell's name.
     pub fn id(&self) -> &str {
         &self.id
+    }
+}
+
+/// Whether `id` can be a cell's or a device's ID: one or more ASCII letters, digits, `-` and `_`.
+fn is_id(id: &str) -> bool {
+    let allowed = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    !id.is_empty() && id.chars().all(allowed)
+}
+
+/// Refuses a cell's ID that does not follow the same rules as a [`DeviceId`], since it is part of the same topics.
+pub fn check_id(id: &str) -> Result<(), String> {
+    if is_id(id) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{id:?} is not a cell ID: use ASCII letters, digits, \"-\" and \"_\""
+        ))
     }
 }
 
@@ -71,8 +90,7 @@ impl FromStr for DeviceId {
     type Err = InvalidDeviceId;
 
     fn from_str(id: &str) -> Result<Self, Self::Err> {
-        let allowed = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-        if !id.is_empty() && id.chars().all(allowed) {
+        if is_id(id) {
             Ok(Self(id.to_owned()))
         } else {
             Err(InvalidDeviceId(id.to_owned()))
@@ -143,7 +161,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_cell_refuses_two_devices_with_one_id() {
+    fn a_cell_refuses_two_devices_with_one_id_and_an_id_no_topic_can_hold() {
         let handle = |id: &str| {
             let (_, state) = watch::channel(DeviceState {
                 at: SystemTime::UNIX_EPOCH,
@@ -166,6 +184,8 @@ mod tests {
             Cell::new("demo", [handle("rct-1"), handle("rct-1")]).map(|_| ()),
             Err("two devices have the ID rct-1".to_owned())
         );
+        let error = Cell::new("my cell/1", [handle("rct-1")]).expect_err("the ID is refused");
+        assert!(error.contains("\"my cell/1\" is not a cell ID"), "{error}");
     }
 
     #[test]

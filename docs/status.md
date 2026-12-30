@@ -36,6 +36,14 @@ Each entry runs from a clean clone with the command under it.
   cargo test -p lab-gateway --test cell_api --test binary
   ```
 
+- **Live view and recording:** the gateway streams each device's readings and availability to Foxglove and records them to an MCAP file, on the cell's clock, with one topic per capability under the cell's ID, as `/demo/rct-1/heating`.
+  [`foxglove/layout.json`](https://github.com/daconjurer/lab/blob/main/foxglove/layout.json) shows both.
+  `GATEWAY_FOXGLOVE_PORT` and `GATEWAY_MCAP_DIR` turn them on.
+
+  ```sh
+  cargo test -p lab-gateway --test telemetry
+  ```
+
 - **SiLA 2 over TLS, as an experiment:** the official Python client against a Rust server in 13 cases, and the [certificate rules](https://github.com/daconjurer/lab/blob/main/spikes/sila-tls/README.md#certificate-rules) that came out of it.
   It needs `uv`, `openssl` and `nc`.
 
@@ -45,7 +53,6 @@ Each entry runs from a clean clone with the command under it.
 
 ## Next
 
-- A live Foxglove view and MCAP recording.
 - A Docker Compose stack with the simulator and the gateway.
 - Cell runs with a lease, and a safe state when the lease expires.
 - The recipe runner and `labrun`, its command-line client.

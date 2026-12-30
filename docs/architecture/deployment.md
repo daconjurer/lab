@@ -21,6 +21,8 @@ A release that changes only the runner then restarts only the runner, and leaves
 What belongs to the host stays out of the release: the cell's ID, its secrets, such as the TLS key, the ports, and the volumes for recordings and run history.
 Today the ID is still in `cell.toml`; it has to move to the host before two cells can share a release.
 
+The gateway completes its recording when it is told to stop, by SIGTERM as a container's stop sends; one that is killed outright leaves a file without an index and can lose the last minute, by the cell's clock.
+
 ## One feature per driver
 
 Each driver sits behind a Cargo feature named `<vendor>-<driver>`, in two places:
