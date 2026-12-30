@@ -14,10 +14,12 @@ A device is not deployed on its own, and neither is the whole catalogue: what is
 | `cell.toml` | The cell's devices, their addresses and settings, mounted read-only | Works today |
 | The recipe runner | Its own binary and image, the same for every cell | Planned |
 
-The release is planned as one Docker Compose file per cell, with a container per process, on one small Linux computer in the cell.
+The current plan, not yet tried on a real cell, is one Docker Compose release per kind of cell: a container per process, on one small Linux computer in each cell.
+Cells with the same devices, at the same addresses and with the same settings, share a release.
 A release that changes only the runner then restarts only the runner, and leaves the gateway, which holds the devices, alone.
 
-What belongs to the host stays out of the release: its secrets, such as the TLS key, the ports, and the volumes for recordings and run history.
+What belongs to the host stays out of the release: the cell's ID, its secrets, such as the TLS key, the ports, and the volumes for recordings and run history.
+Today the ID is still in `cell.toml`; it has to move to the host before two cells can share a release.
 
 ## One feature per driver
 
@@ -60,6 +62,6 @@ No existing cell changes: its features do not name the new driver.
 ## Planned
 
 - **Features from the file.** The kinds in a cell's `cell.toml` decide its build's features, so the two cannot drift apart.
-- **An image per set of drivers,** and the Compose release for each cell.
+- **An image per set of drivers,** and the Compose release for each kind of cell.
 - **Updates between runs only.** The runner takes no new recipe, and the update waits until the cell is free.
 - **A fleet tool,** to deliver releases and roll them back, once there is a second real cell; none is chosen.
