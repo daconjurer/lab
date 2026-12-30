@@ -1,0 +1,57 @@
+package tricontinent_c3000mp
+import Requirements
+import line_transport
+import dt
+
+Requirements.Document document {
+  title = "Tricontinent C3000MP"
+  intro = '''What the Tricontinent C3000MP syringe pump with its 6-way distribution valve does for the lab, through `C3000mpDeviceClient` in `lab-drivers`, module `tricontinent::c3000mp`: one method per DT command.
+    The commands and their ranges come from the device's spec, `lab_device_specs::tricontinent::c3000mp`, which cites the manual.
+    The client was never run against a real pump: what the manual leaves open is assumed, as the simulator's module `labsim::tricontinent::c3000mp` lists.
+
+    Tests:
+
+    - `crates/lab-drivers/tests/tricontinent_c3000mp_sim.rs`: the client against the simulated pump, its commands and every fault kind.
+    - `crates/lab-drivers/tests/tricontinent_c3000mp.rs`: every command's exact wire bytes against a scripted pump.'''
+}
+
+Requirements.Device_Requirement reads {
+  title      = "reads return what the pump holds"
+  shape      = Requirements.Shape.Operation_Contract
+  ears       = Requirements.Ears.Event_Driven
+  statement  = "Given the pump in a known state, when each read is sent (`status`, `position`, `port`, `initialized`, `firmware`, `configuration`), then the client returns the value the pump holds, in the pump's units."
+  standalone = "the C3000MP's own command set"
+}
+
+Requirements.Device_Requirement writes {
+  title      = "commands reach the pump"
+  shape      = Requirements.Shape.Operation_Contract
+  ears       = Requirements.Ears.Event_Driven
+  statement  = "When each command is sent (`initialize`, `turn_clockwise`, `turn_counterclockwise`, `set_top_velocity`, `move_to`, `stop`), then the pump carries it out as the spec says."
+  standalone = "the C3000MP's own command set"
+}
+
+Requirements.Device_Requirement out_of_range {
+  title      = "an argument outside the spec's range is refused"
+  shape      = Requirements.Shape.Operation_Contract
+  ears       = Requirements.Ears.Unwanted_Behaviour
+  statement  = "If a command's argument is outside the spec's range, then the client refuses it with `OutOfRange`, and nothing is sent."
+  standalone = "the C3000MP's own command set"
+}
+
+Requirements.Device_Requirement pump_error {
+  title     = "an error the pump reports fails the call"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  statement = '''If a reply carries an error code, then the client fails the call with `Pump`, carrying the error.
+    There are two exceptions: `status` returns the error, and `initialize` ignores an overload or a failed initialisation, since those stay in the replies until the initialisation it starts clears them.'''
+  relies_on = [dt.busy_from_query]
+}
+
+Requirements.Device_Requirement faults {
+  title     = "the transport's failures reach the caller unchanged"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  statement = "If the transport fails a request, then the client fails the call with `Transport`, carrying the transport's error unchanged."
+  refines   = [line_transport.fails_in_time, line_transport.junk_reply]
+}

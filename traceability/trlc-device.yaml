@@ -4,6 +4,7 @@ inputs:
   - ../requirements/protocols/namur.trlc
   - ../requirements/protocols/dt.trlc
   - ../requirements/devices/ika_rct_digital.trlc
+  - ../requirements/devices/tricontinent_c3000mp.trlc
 conversion-rules:
   - package: Requirements
     record-type: Device_Requirement

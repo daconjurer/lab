@@ -20,6 +20,8 @@ use labsim::{Device, Fault, FaultKind, SimControl, SimDevice, Simulator, Span};
 
 #[cfg(feature = "ika-rct-digital")]
 pub mod ika_rct_digital;
+#[cfg(feature = "tricontinent-c3000mp")]
+pub mod tricontinent_c3000mp;
 
 /// A protocol client the simulator tests connect to its simulated device.
 pub trait SimClient: Sized {

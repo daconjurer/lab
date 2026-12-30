@@ -28,6 +28,7 @@ rust-lint:
     cargo clippy --workspace --all-targets -- -D warnings
     cargo clippy -p lab-drivers --no-default-features --all-targets -- -D warnings
     cargo clippy -p lab-drivers --no-default-features --features ika-rct-digital --all-targets -- -D warnings
+    cargo clippy -p lab-drivers --no-default-features --features tricontinent-c3000mp --all-targets -- -D warnings
     cargo clippy -p lab-gateway --no-default-features --all-targets -- -D warnings
     cargo clippy -p lab-gateway --no-default-features --features cell-api,ika-rct-digital --all-targets -- -D warnings
 
