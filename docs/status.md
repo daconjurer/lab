@@ -6,7 +6,7 @@ What runs today, what comes next, and what is planned for later.
 
 Each entry runs from a clean clone with the command under it.
 
-- **Lab simulator:** an IKA RCT digital hotplate stirrer on its real protocol, with virtual time and five kinds of fault.
+- **Lab simulator:** an IKA RCT digital hotplate stirrer and a Tricontinent C3000MP syringe pump on their real protocols, with virtual time and five kinds of fault.
 
   ```sh
   cargo run -p labsim --example ika_rct_digital

@@ -1,0 +1,129 @@
+package tricontinent_c3000mp
+import Requirements
+import line_transport
+import dt
+
+Requirements.Document document {
+  title = "Tricontinent C3000MP"
+  intro = '''What the Tricontinent C3000MP syringe pump with its 6-way distribution valve does for the lab, through `C3000mpDeviceClient` in `lab-drivers`, module `tricontinent::c3000mp`: one method per DT command.
+    The commands and their ranges come from the device's spec, `lab_device_specs::tricontinent::c3000mp`, which cites the manual.
+    The client was never run against a real pump: what it takes from the manual about the pump's behaviour is recorded below and in `dt` as assumptions, which a test against the simulator cannot confirm.
+
+    Tests:
+
+    - `crates/lab-drivers/tests/tricontinent_c3000mp_sim.rs`: the client against the simulated pump, what each command does and every fault kind.
+    - `crates/lab-drivers/tests/tricontinent_c3000mp.rs`: every command's exact wire bytes, the errors and the malformed replies, against a scripted device.'''
+}
+
+Requirements.Device_Requirement reads {
+  title      = "reads return what the pump holds"
+  shape      = Requirements.Shape.Operation_Contract
+  ears       = Requirements.Ears.Event_Driven
+  statement  = "Given the pump in a known state, when each read is sent (`status`, `position`, `port`, `initialised`, `firmware`, `configuration`), then the client returns the value the pump holds, in the pump's units."
+  standalone = "the C3000MP's own command set"
+}
+
+Requirements.Device_Requirement writes {
+  title      = "each command does its work on the pump"
+  shape      = Requirements.Shape.Operation_Contract
+  ears       = Requirements.Ears.Event_Driven
+  statement  = '''When a command is sent to a pump that can run it, then the pump carries it out.
+    `initialise` empties the syringe through the output port, and leaves the pump initialised with its valve at that port.
+    `turn_clockwise` and `turn_counterclockwise` turn the valve that way to the port.
+    `move_to` moves the plunger to the position at the velocity given.
+    `set_top_velocity` changes the velocity of the move under way, and of no later one.
+    `stop` halts the plunger where it is, and lets a valve that is turning finish.'''
+  standalone = "the C3000MP's own command set"
+}
+
+Requirements.Device_Requirement returns_on_acceptance {
+  title     = "a command returns once the pump accepts it, not once it is done"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Event_Driven
+  statement = '''When the pump accepts `initialise`, `turn_clockwise`, `turn_counterclockwise` or `move_to`, then the call returns Ok while the pump carries it out.
+    Whether it has ended, and an error on the way, show only in later replies.'''
+  relies_on = [dt.accepted_not_done]
+}
+
+Requirements.Device_Requirement out_of_range {
+  title      = "an argument outside the range its command accepts is refused"
+  shape      = Requirements.Shape.Operation_Contract
+  ears       = Requirements.Ears.Unwanted_Behaviour
+  statement  = '''If a command's argument is outside the spec's range for it (`DRIVE`, `PORT`, `POSITION` or `TOP_VELOCITY`), then the client refuses it with `OutOfRange`, and nothing is sent.
+    The narrower `TOP_VELOCITY_WHILE_BUSY` is the pump's to check, since only the pump knows that it is moving: it refuses a velocity outside it with an error, which fails the call with `Pump`.'''
+  standalone = "the C3000MP's own command set"
+}
+
+Requirements.Device_Requirement pump_error {
+  title     = "an error the pump reports fails the call"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  statement = '''If a reply carries an error code, then the client fails the call with `Pump`, carrying the error.
+    `status` and `initialise` differ, as `tricontinent_c3000mp.status_error` and `tricontinent_c3000mp.initialise_clears_errors` say.'''
+  relies_on = [dt.busy_from_query]
+}
+
+Requirements.Device_Requirement status_error {
+  title     = "the status is returned with its error"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  statement = "If the reply to `status` carries an error code, then the call succeeds, and the status returned carries the error."
+  relies_on = [dt.busy_from_query]
+}
+
+Requirements.Device_Requirement initialise_clears_errors {
+  title     = "initialising is not failed by the errors it clears"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  statement = '''If the reply to `initialise` carries a plunger overload, a valve overload or an initialisation failure, then the call succeeds, since the initialisation it starts clears them.
+    Any other error fails the call with `Pump`.'''
+  relies_on = [error_until_initialised, newest_error]
+}
+
+Requirements.Device_Requirement malformed_reply {
+  title      = "a reply that does not say what its command expects fails the call"
+  shape      = Requirements.Shape.Operation_Contract
+  ears       = Requirements.Ears.Unwanted_Behaviour
+  statement  = "If a line arrives that is not a DT reply, or whose data is not a value the command can be answered with, then the client fails the call with `Malformed`."
+  standalone = "the transport checks only that a reply is a line, not what it says"
+}
+
+Requirements.Device_Requirement faults {
+  title     = "the transport's failures reach the caller unchanged"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  statement = "If the transport fails a request, then the client fails the call with `Transport`, carrying the transport's error unchanged."
+  refines   = [line_transport.fails_in_time, line_transport.refuses_after_close, line_transport.junk_reply]
+}
+
+Requirements.Device_Requirement new_connection {
+  title      = "after a fault, a new client works"
+  shape      = Requirements.Shape.Liveness
+  ongoing    = "a fault failed a call, and the fault has ended."
+  eventually = "a new client connects and works, even while the owner still holds the old one: the client keeps no state of its own."
+  refines    = [line_transport.closes_on_failure, line_transport.reconnect]
+}
+
+Requirements.Assumption error_until_initialised {
+  title     = "an overload or a failed initialisation shows until the pump is initialised"
+  kind      = Requirements.Assumption_Kind.Environment
+  statement = '''A plunger overload, a valve overload or an initialisation failure stays in the pump's replies until an initialisation clears it.
+    The reply to the line that starts that initialisation may still carry it.'''
+  review    = "checked against the product manual, 8694-12 H, chapter 5, \"Status and error codes\", which says that such errors appear until an initialisation command clears them; it does not say whether the reply to that command still shows them, so the client accepts both"
+}
+
+Requirements.Assumption newest_error {
+  title     = "a reply shows the newest error"
+  kind      = Requirements.Assumption_Kind.Environment
+  statement = "If the pump refuses a line while it still shows an earlier error, then the reply carries the refusal's error, not the earlier one."
+  review    = "checked against the product manual, 8694-12 H, chapter 5, \"Status and error codes\": the most recent error has precedence in the status byte"
+}
+
+// No requirement relies on it yet: it is for whatever makes the pump safe, which cannot leave that to the device.
+Requirements.Assumption no_watchdog {
+  title     = "the pump does not stop when the host goes silent"
+  kind      = Requirements.Assumption_Kind.Environment
+  statement = '''The pump has no comms watchdog: when the host goes silent, it finishes the line it accepted.
+    Only a `stop` that reaches it ends a move early, so a lost link leaves the move running.'''
+  review    = "checked against the product manual, 8694-12 H, which describes no watchdog and no timeout on the host's silence, and says in chapter 5, \"Command execution guidelines\", that the pump is busy until the sequence is completed"
+}

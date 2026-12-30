@@ -18,7 +18,10 @@ use lab_capabilities::conformance::Harness;
 use lab_clock::Clock;
 use labsim::{Device, Fault, FaultKind, SimControl, SimDevice, Simulator, Span};
 
+#[cfg(feature = "ika-rct-digital")]
 pub mod ika_rct_digital;
+#[cfg(feature = "tricontinent-c3000mp")]
+pub mod tricontinent_c3000mp;
 
 /// A protocol client the simulator tests connect to its simulated device.
 pub trait SimClient: Sized {
@@ -49,6 +52,16 @@ pub struct Timing {
     /// Generous bound, in real time, for things that must happen, so slow CI machines do not flake.
     pub eventually: Duration,
 }
+
+/// The fastest pace the tests' bounds hold at, so the watchdog suite's 35 s of silence take under 2 s.
+/// A timeout fired 31 to 55 ms late on the run's clock over 30 runs on a laptop, a few ms of real latency; the
+/// scheduling allowance is about ten times that.
+pub const TIMING: Timing = Timing {
+    speed: 20.0,
+    timeout: Duration::from_millis(100),
+    scheduling: Duration::from_millis(25),
+    eventually: Duration::from_secs(5),
+};
 
 /// A simulator hosting one device, and the clock it shares with every client; the simulator stops when dropped.
 pub struct Run<C> {

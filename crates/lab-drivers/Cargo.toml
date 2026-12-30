@@ -6,13 +6,19 @@ rust-version.workspace = true
 publish = false
 
 [features]
-default = ["ika-rct-digital"]
+default = ["ika-rct-digital", "tricontinent-c3000mp"]
 # One feature per driver, `<vendor>-<driver>`, enabling only what that driver needs.
 ika-rct-digital = [
     "dep:lab-capabilities",
     "dep:lab-clock",
     "dep:lab-device-specs",
     "dep:lab-quantities",
+    "dep:lab-transport",
+    "dep:tokio",
+]
+tricontinent-c3000mp = [
+    "dep:lab-clock",
+    "dep:lab-device-specs",
     "dep:lab-transport",
     "dep:tokio",
 ]
@@ -41,6 +47,14 @@ required-features = ["ika-rct-digital"]
 [[test]]
 name = "ika_rct_digital_sim"
 required-features = ["ika-rct-digital"]
+
+[[test]]
+name = "tricontinent_c3000mp"
+required-features = ["tricontinent-c3000mp"]
+
+[[test]]
+name = "tricontinent_c3000mp_sim"
+required-features = ["tricontinent-c3000mp"]
 
 [lints]
 workspace = true

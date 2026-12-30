@@ -22,11 +22,13 @@ rust-format check="":
 
 # Each driver and each server sits behind its own Cargo feature, so a deployment builds only its own; with none, the
 # drivers crate and the gateway's core must still build.
-# Clippy over the workspace, then over the crates that must build with no features, then over the gateway as production
-# builds it, without `sim`.
+# Clippy over the workspace, then over the crates that must build with no features, then over each driver on its own, then
+# over the gateway as production builds it, without `sim`.
 rust-lint:
     cargo clippy --workspace --all-targets -- -D warnings
     cargo clippy -p lab-drivers --no-default-features --all-targets -- -D warnings
+    cargo clippy -p lab-drivers --no-default-features --features ika-rct-digital --all-targets -- -D warnings
+    cargo clippy -p lab-drivers --no-default-features --features tricontinent-c3000mp --all-targets -- -D warnings
     cargo clippy -p lab-gateway --no-default-features --all-targets -- -D warnings
     cargo clippy -p lab-gateway --no-default-features --features cell-api,ika-rct-digital --all-targets -- -D warnings
 

@@ -115,6 +115,7 @@ The gateway is meant to be the only way to the devices in a cell, letting one cl
 The [device actor page](architecture/device-actor.md) shows how the core runs each device, and how the rest of the gateway reads it.
 The [cell description page](architecture/cell-description.md) shows how the cell API tells a client what the cell is, from the same handles.
 The [capability services page](architecture/capability-services.md) shows how a client then commands and reads each device.
+The [deployment page](architecture/deployment.md) shows how each cell gets only the drivers its devices need.
 
 ## When something fails
 
