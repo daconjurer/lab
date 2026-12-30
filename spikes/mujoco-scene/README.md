@@ -1,152 +1,178 @@
-# Spike: a lab scene that follows the simulated arm
+# Spike: a lab scene that follows simulated robots
 
-**Question:** can MuJoCo show a robot arm moving liquid between two plates, following the joint positions of Universal Robots' own simulator, URSim?
+**Question:** can MuJoCo draw robots that move liquid, each following its own controller, with no hardware?
 
-**Answer:** yes, for a UR5e and a UR3e, on an ARM Mac and without a screen.
-The tip in the scene is within 0.001 mm of where URSim says it is.
-MuJoCo also catches what URSim does not: an arm that goes through the table.
+**Answer:** yes, for three kinds of robot, on an ARM Mac and without a screen.
+
+| Robot | Its controller | What it does here |
+|---|---|---|
+| Universal Robots UR5e or UR3e, a jointed arm | URSim, Universal Robots' own simulator | Moves 200 µL in each of three wells, between two 96-well plates |
+| Opentrons Flex, an XYZ liquid handler | Opentrons' own robot server, changed to move in real time | Picks up tips and moves 200 µL in each of three wells, between two plates |
+| A plain gantry of our own | grblHAL's firmware in its simulator, with limit switches added | Fills a beaker, a vial and a round flask through a needle |
+
+The scene also catches what the controllers do not: a robot that goes through a table, a plate or a flask.
+
+This is a demo and an experiment, not part of the product: nothing in the gateway or the drivers uses it.
+
+## Run it
+
+Needs Docker, `uv`, `ffmpeg`, `git`, `curl` and `nc`, and the internet the first time.
+Nothing here depends on the rest of the repository, so a copy of this folder is enough.
+Run every command from this folder.
+
+Each robot has a script that starts its controller in Docker, a program that runs the move, and a window.
+The gantry is the quickest to try, with the smallest download.
+
+| Robot | Image size | Ports, on this machine only |
+|---|---|---|
+| Gantry | 0.1 GB, built the first time | 2323 |
+| Flex | 1.4 GB, built the first time | 31950 and 31951 |
+| UR5e or UR3e | 1.9 GB, downloaded | 29999, 30002, 30004 and 6080 |
+
+The windows were tried on macOS only, where MuJoCo needs `mjpython`; on Linux, `python` should do.
+
+### The gantry
+
+```sh
+./gantry.sh start
+uv run mjpython gantry.py watch  # fills the vessels over and over in a window, until it is closed
+uv run python gantry.py run      # or once, with the checks and the video out/gantry.mp4
+./gantry.sh stop
+```
+
+Use `watch` or `run`, not both at once: the controller takes one connection.
+It keeps one CPU core busy until it is stopped.
+
+### The Opentrons Flex
+
+```sh
+./flex.sh start
+uv run mjpython flex.py view &   # the window, which follows any run
+uv run python flex.py run        # the transfer, the checks and the video out/flex.mp4
+./flex.sh stop
+```
+
+### The UR5e and the UR3e
+
+```sh
+./fetch.sh                         # the arms' dimensions and meshes, once
+./ursim.sh start ur3e              # or ur5e, the default everywhere
+uv run mjpython view.py ur3e &     # the window
+uv run python capture.py ur3e      # the move, recorded in out/ur3e.csv
+uv run python render.py ur3e       # the checks and the video out/ur3e.mp4
+./ursim.sh stop
+```
+
+The window follows whatever moves the arm, so URSim's own screen at <http://localhost:6080/vnc.html> works too.
+`capture.py` may print that URSim's safety setup is not confirmed yet; the move runs all the same.
+
+### In the window
+
+Drag to turn, scroll to zoom, and drag with the right button to move.
+Many letters switch a drawing option on or off, and pressing the same one again undoes it.
+Closing and opening the window resets everything.
+
+## How it works
+
+1. **The controller moves the robot.** It plans the motion and reports where the joints are.
+2. **The scene only follows.** It sets the joints to what was reported, and MuJoCo draws them. No physics is simulated, and nothing goes back to the controller.
+3. **Liquid is a volume, drawn as a level.** It moves when a piston does, and only into the vessel the tip is in.
+4. **The checks follow the same recording,** so they see what the video shows. `render.py`, `flex.py run` and `gantry.py run` exit non-zero if the tip is not where the controller says, the robot runs into something, or a volume is wrong.
+
+### Change it
+
+- **The gantry's doses:** `DOSES` in `gantry.py`.
+- **The gantry's vessels:** `VESSELS` in `gantry_scene.py`. A vessel is the radius of its wall at each height, so any round shape works, and its level and collisions follow from that.
+- **The gantry's tool:** `NEEDLE` in `gantry_scene.py`, a list of cylinders. Only the needle was tried.
+- **The Flex's transfer:** `flex_transfer.py`, an ordinary Opentrons protocol. The scene knows only one tip rack and two plates, in the slots of `PLACES` in `flex_scene.py`.
+- **The arm's plates and home:** `ARMS` in `arm.py`; the move itself is in `robot.py`.
 
 ## What is here
 
 | Path | What it is |
 |---|---|
-| `ursim.sh` | Starts and stops URSim in Docker, reachable from this machine only, one arm at a time |
-| `fetch.sh` | Fetches the dimensions and meshes of both arms from [Universal Robots' repository](https://github.com/UniversalRobots/Universal_Robots_ROS2_Description), BSD-3-Clause, at a pinned commit |
-| `arm.py` | The arms, built from those files, and where each finds the plates |
-| `scene.py` | The scene: arm, table, pipette, plates and liquid |
-| `robot.py` | URSim: power, the pipetting move in URScript, and the stream of joint positions |
-| `view.py` | A window that follows URSim live |
-| `capture.py` | Runs the move and writes `out/<arm>.csv` |
-| `render.py` | Draws that file as `out/<arm>.mp4`, and checks it |
-| `flex.sh` | Starts and stops the simulated Opentrons Flex in Docker, building its image the first time |
-| `flex_sim.py` | Runs in that container: makes the Flex's simulator take the time a real move does, and streams its motors' positions |
-| `flex_transfer.py` | The Flex's transfer, an ordinary Opentrons protocol |
-| `flex_scene.py`, `flex.py` | The Flex's scene, and its window, run, checks and video |
-| `gantry.sh` | Builds, starts and stops the grblHAL simulator, the gantry's controller, in Docker |
-| `grbl_machine.patch` | Gives that simulator limit switches and reports where the machine is; GPL-3.0-or-later, like grblHAL |
-| `gantry_scene.py`, `gantry.py` | The gantry's scene with its glassware and pump, and its driver, window, checks and video |
-| `film.py` | Writes a scene as a video |
-| `assets/` | Opentrons' definitions of the plate, the tip rack and the pipette's calibration, Apache-2.0, unchanged, from [its repository](https://github.com/Opentrons/opentrons/tree/edge/shared-data) |
-
-## Run it
-
-Needs Docker, `uv`, `ffmpeg`, `git`, `curl` and `nc`, and the internet the first time.
-Nothing here depends on the rest of the repository: all three simulators were run from a copy of this folder alone, with the images built from scratch.
-
-```sh
-./fetch.sh
-./ursim.sh start ur3e              # or ur5e, the default everywhere
-uv run mjpython view.py ur3e &     # the window; `python` instead of `mjpython` on Linux, not tried
-uv run python capture.py ur3e      # the move
-uv run python render.py ur3e       # the video and the checks
-./ursim.sh stop
-```
-
-The window follows whatever moves the arm, so URSim's own screen at <http://localhost:6080/vnc.html> works too.
-
-For the Flex, an XYZ robot:
-
-```sh
-./flex.sh start
-uv run mjpython flex.py view &
-uv run python flex.py run     # the transfer, the checks and the video
-./flex.sh stop
-```
-
-For the gantry that carries any tool:
-
-```sh
-./gantry.sh start
-uv run python gantry.py run      # fills the vessels once, with the checks and the video
-uv run mjpython gantry.py watch  # or over and over, in a window; one of the two at a time
-./gantry.sh stop
-```
+| `gantry.sh` | Builds, starts and stops the gantry's controller |
+| `grbl_machine.patch` | Gives grblHAL's simulator limit switches, and reports where the machine really is |
+| `gantry.py`, `gantry_scene.py` | The gantry's driver, window and checks, and its scene |
+| `flex.sh` | Builds, starts and stops the simulated Flex |
+| `flex_sim.py` | Runs in the Flex's container: makes its simulator take the time a real move does, and streams its motors' positions |
+| `flex_transfer.py` | The Flex's transfer |
+| `flex.py`, `flex_scene.py` | The Flex's window, run and checks, and its scene |
+| `ursim.sh` | Starts and stops URSim, one arm at a time |
+| `fetch.sh` | Fetches Universal Robots' dimensions and meshes into `ur_description/` |
+| `arm.py`, `scene.py` | The arms, and the scene around them |
+| `robot.py` | Talks to URSim: power, the move in URScript, and the stream of joint positions |
+| `view.py`, `capture.py`, `render.py` | The arm's window, its run, and its checks and video |
+| `film.py` | Writes the Flex's and the gantry's videos |
+| `assets/` | Opentrons' definitions of the plate, the tip rack and the pipette's calibration |
+| `out/` | Recordings and videos, not committed |
 
 ## Results
 
-Run on 2026-12-27 on an M3 Max, with MuJoCo 4.2.0 and URSim 5.26.3.
+Run between 2026-12-27 and 2026-12-30 on an M3 Max, with MuJoCo 4.2.0, URSim 5.26.3, Opentrons at `e17f591` and grblHAL's simulator at `e95f5c0`.
+The UR5e, the Flex and the gantry were also run from a copy of this folder alone, with the Flex's and the gantry's images built from scratch.
 
-The results are the same for both arms.
+| Check | UR5e and UR3e | Flex | Gantry |
+|---|---|---|---|
+| Position | Tip within 0.001 mm of URSim's | Tip within 0.001 mm of the server's, in six strokes | Machine within one motor step, 0.013 mm, of the controller's, at rest |
+| What the robot runs into | Nothing | Nothing | Nothing |
+| Volumes | 200 µL in each well | 199.9 µL of 200 in each well | 25, 8 and 18 mL as asked, nothing spilt |
+| Where the volume comes from | A constant rate while the arm signals | The plunger's position and Opentrons' calibration | The piston's position |
 
-| Check | Result |
-|---|---|
-| Tip against the pose URSim reports, at worst | 0.001 mm |
-| What the arm runs into | Nothing |
-| Volume moved, three wells of 200 µL | 200 µL each, with the tip inside the right well |
-| Frames per second at 1280x720 | 40 on the Mac, with the inset and the encoding; 8 in a Linux arm64 container with no GPU, without them (UR5e, from Menagerie's model) |
-| URSim's clock | About 0.86 of real time, under emulation |
+**The checks can fail.**
+The arm's caught two real mistakes: a move through the table, and a start below it.
+The gantry's fail when its recording is moved 8 mm sideways, 25 mm down, or 1 mm away from the controller's position.
 
-`render.py` exits non-zero if the tip is more than 0.5 mm off, the arm touches the table or a plate, a volume is wrong, or a frame is blank.
+**Speed:** 40 frames a second at 1280x720 on the Mac, with the inset and the encoding.
+A Linux arm64 container with no GPU drew 8, without them, with an earlier model of the UR5e.
+URSim runs at about 0.86 of real time, under emulation.
 
 ## What we learnt
 
+### The arms
+
 - **Build the arm from Universal Robots' own files.** MuJoCo Menagerie has a UR5e and a UR10e but no UR3e, and it rounds the link lengths, which put the UR5e's tip up to 0.77 mm off. A real arm has its own calibration.
 - **The scene's origin is the frame URSim calls its base,** which is turned by 180° from the `base_link` that ROS uses.
-- **URSim knows nothing of the table.** The first version of this move drove the arm through it, and URSim finished without a complaint. The scene now reports it, but does not stop the arm.
+- **URSim knows nothing of the table.** The first version of this move drove the arm through it, and URSim finished without a complaint. The scene reports it, but does not stop the arm.
 - **URSim wakes the arm in a pose of its own.** On the UR3e it holds the pipette 10 mm below the table, so `capture.py` sends the arm home before it records.
-- **Capture and render are separate**, since neither URSim nor a machine without a GPU keeps real time. The video runs at the robot's speed all the same.
+- **Capture and render are separate,** since neither URSim nor a machine without a GPU keeps real time. The video runs at the robot's speed all the same.
+
+### The Flex
+
+- **Its simulator has no motion of its own.** It jumps to each target, and the transfer takes 0.2 s. `flex_sim.py` replaces the jump with the motion planner the real robot uses, with its own speed and acceleration limits, and the same transfer takes about 65 s.
+- **It brings the most:** pipettes, tips, labware, safe heights and volumes are all Opentrons'.
+- **It is bound to its own pipettes and labware,** which is why there is a gantry too.
+
+### The gantry
+
+- **The simulator could not home:** it has no limit switches, so it searched for ever. `grbl_machine.patch` adds them, and reports the machine's real position, counted from the step pulses.
+- **grblHAL reports nothing while it homes** unless `$10` asks for it.
+- **Homing the pump pushes out what the syringe holds,** wherever the needle is. The simulated machine wakes up with an empty syringe; a real one would have to home over a waste vessel.
+- **It refuses a move beyond its travel,** but knows nothing of the glassware, so safe heights are the driver's job.
 
 ## Known gaps
 
-- **The volume is a stand-in.** The arm raises a digital output, and the scene fills the tip at a constant rate. `labsim`'s syringe pump replaces it once it is on `main` ([PR 55](https://github.com/daconjurer/lab/pull/55)).
-- **Collisions are checked for the arm and its pipette,** against the table and the solid base of each plate, not against the walls of the wells or the arm itself.
-- **The pipette is made of plain cylinders.** Opentrons' repository has only placeholder files for its pipettes.
-- Nothing was compared with a real UR5e, and nothing was run on GitHub's runners.
+- **Nothing was compared with a real robot,** and nothing was run on GitHub's runners.
+- **Two volumes are stand-ins.** The arm's scene fills the tip at a constant rate, and the gantry's pump is a 10 mL syringe with check valves on the controller's fourth axis. `labsim`'s simulated Tricontinent C3000MP could replace both.
+- **Collisions are checked, not avoided,** and not everywhere: the arm is not checked against itself or the walls of the wells, and the gantry's tubes are only drawn.
+- **Shapes drawn by us:** the arm's pipette, the Flex and the whole gantry. The gantry's vessels have typical dimensions, and not a maker's.
+- **The Flex's timing between steps is ours,** and it homes as a plain move. `flex_sim.py` replaces functions inside Opentrons' code, so a new version of theirs may break it.
+- **Two base images are not pinned:** `uv`'s for the Flex and Debian's for the gantry. Everything else is, at a commit, a version or in `uv.lock`.
 
-## An XYZ robot: the Opentrons Flex
-
-Run on 2026-12-27, from Opentrons' source at `e17f591`.
-
-- **It runs without hardware,** natively on an ARM Mac: their robot server, over HTTP, with its own pipettes.
-- **Its simulator has no motion of its own.** It jumps to each target, and a transfer of three wells takes 0.2 s. `flex_sim.py` replaces the jump with the motion planner the real robot uses, with its own speed and acceleration limits, and the same transfer takes about 65 s.
-- **The tip is where the server says** in all six strokes, to within 0.001 mm.
-- **It runs into nothing:** the gantry, both pipettes and the tip, against the deck, the frame, the rack, the plates, the walls of the wells and the trash bin.
-- **The volume comes from the plunger's position,** through Opentrons' own calibration: 199.9 µL of 200 in each well.
-
-**What is ours and not Opentrons':** the timing between steps, homing as a plain move, and the shapes, which are drawn by hand.
-`flex_sim.py` replaces functions inside their code, so a new version of theirs may break it; the commit is pinned.
-Timing was not compared with a real Flex.
-
-### Other XYZ robots
+## Other XYZ robots
 
 | Candidate | Runs without hardware | Motion to follow | Licence | Tried |
 |---|---|---|---|---|
 | **Opentrons Flex** | Docker, native on ARM | Only with `flex_sim.py` | Apache-2.0 | Yes |
-| **[grblHAL simulator](https://github.com/grblHAL/Simulator)** | Docker, native on ARM, 3 MB of memory and one full CPU core | Yes: real firmware, its position over TCP while it moves | GPL-3.0 | Yes, one move of three axes |
+| **[grblHAL simulator](https://github.com/grblHAL/Simulator)** | Docker, native on ARM, 3 MB of memory and one full CPU core | Yes: real firmware, its position over TCP while it moves | GPL-3.0 | Yes, with four axes |
 | [Zaber virtual devices](https://software.zaber.com/motion-library/docs/guides/product_specific/virtual_device/) | In Zaber's cloud, not in Docker | Yes, says Zaber: the same firmware as the real device | Closed | No |
 | [PI's PIVirtualMove](https://www.physikinstrumente.com/en/products/software-suite/simulation-emulation) | A virtual machine; for hexapods and PI's controllers | Not looked into | Closed | No |
 | [LinuxCNC](https://github.com/LinuxCNC/linuxcnc) | Not looked into | Not looked into | GPL-2.0 | No |
 | igus, Festo, Bosch Rexroth, Hamilton, Tecan | No public simulator of the controller found | - | - | No |
 
-grblHAL is the closest to URSim: the controller moves by itself and the scene only follows.
-It is a bare controller for three axes, so the pipette, the deck and the robot around it would be ours.
-The Flex is a real liquid handler, with its own pipettes, labware and protocols.
-**Chosen: both.** The Flex is the ready-made liquid handler, and grblHAL drives a gantry of our own for everything else.
-
-## A flexible gantry on grblHAL
-
-Run on 2026-12-30, with the simulator at `e95f5c0`.
-
-A plain gantry with a needle fills a beaker, a vial and a round flask from a bottle, through a syringe pump on the controller's fourth axis.
-The controller is grblHAL's own firmware, and the scene draws the machine that its step pulses move.
-
-| Check | Result |
-|---|---|
-| The controller's position against the simulated machine's, at rest | Within one motor step, 0.013 mm |
-| What the robot runs into, with the walls and necks of the vessels | Nothing |
-| Doses of 25, 8 and 18 mL | 25.000, 8.000 and 18.000 mL, nothing spilt, and the total unchanged |
-
-Moving the recorded run 8 mm sideways, 25 mm down, or 1 mm off the controller's position makes the checks fail.
-
-- **The simulator could not home:** it has no limit switches, so it searched for ever. `grbl_machine.patch` adds them, 150, 100 and 60 mm from where the machine wakes up. It also reports the machine's real position, counted from the step pulses.
-- **grblHAL reports nothing while it homes** unless `$10` asks for it.
-- **Homing the pump pushes out what the syringe holds,** wherever the needle is. The simulated machine wakes up with an empty syringe; a real one would have to home over a waste vessel.
-- **It refuses a move beyond its travel,** but knows nothing of the glassware.
-- **A tool is a list of cylinders** in `gantry_scene.py`, and a vessel is a profile of its wall, so both can be replaced. Only the needle was tried.
-
-**What is ours:** the machine's shape and speeds, and the vessels, which have typical dimensions and not a maker's.
-The pump stands in for the Tricontinent pump: a 10 mL syringe with check valves.
-The tubes are drawn, but not checked for collisions, and no liquid is held in them.
+**Chosen (D83): both of the first two.**
+The Flex is the ready-made liquid handler, and grblHAL drives a gantry of our own for other tools and vessels.
+Another open design could give the gantry a real machine's shape: [Jubilee](https://github.com/machineagency/jubilee), under CC BY 4.0, was found but not tried.
 
 ## MuJoCo, Gazebo or Isaac Sim
 
@@ -166,7 +192,17 @@ Cameras and lights are not converted.
 It needs Linux or Windows, and `tinyobjloader` 2.0.0rc13, since it fails with 2.0.1.
 The result has not been opened in Isaac Sim, and following URSim would be written again.
 
-**Decision (D81, 2026-12-27):** MuJoCo, for demos.
+**Decision (D82, 2026-12-27):** MuJoCo, for demos.
 Gazebo is worth another look if the arm's driver ends up on ROS 2 (VS-769), and Isaac Sim if a demo needs realistic images.
 
-Sources: [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), [the arms' description](https://github.com/UniversalRobots/Universal_Robots_ROS2_Description), [UR's Gazebo package](https://github.com/UniversalRobots/Universal_Robots_ROS2_GZ_Simulation), [Gazebo rendering on macOS](https://github.com/gazebosim/gz-sim/issues/2877), [Isaac Sim's requirements](https://docs.isaacsim.omniverse.nvidia.com/6.0.0/installation/requirements.html), [its MuJoCo importer](https://docs.isaacsim.omniverse.nvidia.com/latest/importer_exporter/import_mjcf.html).
+## Licences and sources
+
+| What | Licence | Kept here |
+|---|---|---|
+| [Opentrons' definitions](https://github.com/Opentrons/opentrons/tree/edge/shared-data) in `assets/` | Apache-2.0, in `assets/LICENSE-opentrons` | Yes, unchanged |
+| [Opentrons' robot server](https://github.com/Opentrons/opentrons) | Apache-2.0 | No, fetched by `flex.sh` |
+| `grbl_machine.patch`, which changes [grblHAL's simulator](https://github.com/grblHAL/Simulator) | GPL-3.0-or-later | The patch only; the simulator is fetched by `gantry.sh`. Publishing the image it builds would mean offering its source |
+| [Universal Robots' description of the arms](https://github.com/UniversalRobots/Universal_Robots_ROS2_Description) | BSD-3-Clause | No, fetched by `fetch.sh` |
+| [URSim](https://hub.docker.com/r/universalrobots/ursim_e-series) | Universal Robots' own terms, not looked into here | No, downloaded by Docker |
+
+For the comparison: [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), [UR's Gazebo package](https://github.com/UniversalRobots/Universal_Robots_ROS2_GZ_Simulation), [Gazebo rendering on macOS](https://github.com/gazebosim/gz-sim/issues/2877), [Isaac Sim's requirements](https://docs.isaacsim.omniverse.nvidia.com/6.0.0/installation/requirements.html) and [its MuJoCo importer](https://docs.isaacsim.omniverse.nvidia.com/latest/importer_exporter/import_mjcf.html).
