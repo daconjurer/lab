@@ -34,7 +34,7 @@ use lab_clock::ClockTime;
 use lab_device_specs::command::InvalidCommand;
 use lab_device_specs::dt::{Address, ErrorCode, Reply, Status};
 use lab_device_specs::tricontinent::c3000mp::{
-    Command, CommandKind, DEFAULT_TOP_VELOCITY, Line, PORT, TOP_VELOCITY_WHILE_BUSY,
+    DEFAULT_TOP_VELOCITY, ImmediateKind, Line, PORT, RunCommand, RunKind, TOP_VELOCITY_WHILE_BUSY,
     VELOCITY_PER_INCREMENT, format,
 };
 use lab_transport::line::LineCodec;
@@ -254,7 +254,7 @@ impl C3000mpSim {
     }
 
     /// Accepts the commands of a line to run, or says why not, in which case none of them runs.
-    fn run(&mut self, commands: &[Command]) -> Result<(), ErrorCode> {
+    fn run(&mut self, commands: &[RunCommand]) -> Result<(), ErrorCode> {
         if self.busy() {
             return self.change_velocity(commands);
         }
@@ -266,15 +266,13 @@ impl C3000mpSim {
             if overload
                 && matches!(
                     kind,
-                    CommandKind::MoveTo
-                        | CommandKind::TurnClockwise
-                        | CommandKind::TurnCounterclockwise
+                    RunKind::MoveTo | RunKind::TurnClockwise | RunKind::TurnCounterclockwise
                 )
             {
                 return Err(ErrorCode::InitializationFailure);
             }
             match (kind, command.args()) {
-                (CommandKind::Initialize, &[_, _, output]) => {
+                (RunKind::Initialize, &[_, _, output]) => {
                     (initialized, overload) = (true, false);
                     // ponytail: every drive runs at the default velocity, right for 0 to 2, one per syringe size; the
                     // manual gives the others their own. The short way back from the stop is left out too.
@@ -288,24 +286,24 @@ impl C3000mpSim {
                         Step::Initialized,
                     ]);
                 }
-                (CommandKind::MoveTo, &[position]) => {
+                (RunKind::MoveTo, &[position]) => {
                     if !initialized {
                         return Err(ErrorCode::NotInitialized);
                     }
                     steps.push_back(Step::MoveTo(position));
                 }
-                (CommandKind::TurnClockwise, &[port]) => steps.push_back(Step::Turn {
+                (RunKind::TurnClockwise, &[port]) => steps.push_back(Step::Turn {
                     port,
                     clockwise: true,
                 }),
-                (CommandKind::TurnCounterclockwise, &[port]) => steps.push_back(Step::Turn {
+                (RunKind::TurnCounterclockwise, &[port]) => steps.push_back(Step::Turn {
                     port,
                     clockwise: false,
                 }),
-                (CommandKind::SetTopVelocity, &[velocity]) => {
+                (RunKind::SetTopVelocity, &[velocity]) => {
                     steps.push_back(Step::SetTopVelocity(velocity))
                 }
-                // The mode the pump is always in here, or a kind that does not run, which a line to run never has.
+                // `N0`: the pump is always in this mode here.
                 _ => {}
             }
         }
@@ -316,11 +314,11 @@ impl C3000mpSim {
     }
 
     /// What a busy pump does with a line to run: `V` alone changes the current move, and anything else is ignored.
-    fn change_velocity(&mut self, commands: &[Command]) -> Result<(), ErrorCode> {
+    fn change_velocity(&mut self, commands: &[RunCommand]) -> Result<(), ErrorCode> {
         let [command] = commands else {
             return Err(ErrorCode::CommandOverflow);
         };
-        let (CommandKind::SetTopVelocity, &[new]) = (command.kind(), command.args()) else {
+        let (RunKind::SetTopVelocity, &[new]) = (command.kind(), command.args()) else {
             return Err(ErrorCode::CommandOverflow);
         };
         if !TOP_VELOCITY_WHILE_BUSY.contains(&new) {
@@ -388,20 +386,16 @@ impl SimDevice for C3000mpSim {
         let result = match Line::parse(&self.format, &line) {
             Err(InvalidCommand::OutOfRange(_)) => Err(ErrorCode::InvalidOperand),
             Err(InvalidCommand::Malformed(_)) => Err(ErrorCode::InvalidCommand),
-            Ok(line) if line.runs() => self.run(line.commands()),
-            Ok(line) => {
-                for command in line.commands() {
-                    match command.kind() {
-                        CommandKind::Stop => self.stop(),
-                        CommandKind::Status => busy = self.busy(),
-                        CommandKind::Position => data = format!("{:.0}", self.mechanics.position),
-                        CommandKind::Port => data = self.mechanics.port.to_string(),
-                        CommandKind::Initialized => data = u8::from(self.initialized).to_string(),
-                        CommandKind::Firmware => data = FIRMWARE.into(),
-                        CommandKind::Configuration => data = CONFIGURATION.into(),
-                        // The kinds that run, which this line does not have.
-                        _ => {}
-                    }
+            Ok(Line::Run(line)) => self.run(line.commands()),
+            Ok(Line::Immediate(command)) => {
+                match command.kind() {
+                    ImmediateKind::Stop => self.stop(),
+                    ImmediateKind::Status => busy = self.busy(),
+                    ImmediateKind::Position => data = format!("{:.0}", self.mechanics.position),
+                    ImmediateKind::Port => data = self.mechanics.port.to_string(),
+                    ImmediateKind::Initialized => data = u8::from(self.initialized).to_string(),
+                    ImmediateKind::Firmware => data = FIRMWARE.into(),
+                    ImmediateKind::Configuration => data = CONFIGURATION.into(),
                 }
                 Ok(())
             }
@@ -416,6 +410,7 @@ impl SimDevice for C3000mpSim {
 mod tests {
     use lab_device_specs::dt::CommandTable;
     use lab_device_specs::dt::Data;
+    use lab_device_specs::tricontinent::c3000mp::{ImmediateCommand, RunLine};
     use lab_device_specs::variants::Variants;
 
     use super::*;
@@ -680,16 +675,21 @@ mod tests {
     }
 
     #[test]
-    fn every_report_replies_what_the_spec_says() {
-        for &kind in CommandKind::ALL {
+    fn every_command_replies_with_the_data_the_spec_says() {
+        for &kind in RunKind::ALL {
             let args: Vec<_> = kind
                 .spec()
                 .args
                 .iter()
                 .map(|range| *range.start())
                 .collect();
-            let command = Command::new(kind, &args).expect("the lowest arguments are accepted");
-            let line = Line::new(vec![command.clone()]).expect("one command makes a line");
+            let command = RunCommand::new(kind, &args).expect("the lowest arguments are accepted");
+            let line = Line::Run(RunLine::new(vec![command]).expect("one command makes a line"));
+            assert_eq!(data(&mut ready(), 0.0, &line.text()), "", "{kind:?}");
+        }
+        for &kind in ImmediateKind::ALL {
+            let command = ImmediateCommand::new(kind, &[]).expect("it has no arguments");
+            let line = Line::Immediate(command.clone());
             let reply = send(&mut ready(), 0.0, &line.text());
             match kind.spec().data {
                 Data::Nothing => assert_eq!(reply.data, "", "{kind:?}"),

@@ -2,8 +2,9 @@
 //! arguments glued on, and replies that all carry a status byte.
 //!
 //! This is a protocol, which the line transport carries; [`namur`](crate::namur) is another.
-//! A device declares its kinds of command with [`variants!`](macro@crate::variants), states each one's [`Spec`] in
-//! [`CommandTable::spec`], and uses [`Command`] and [`Line`] with its kinds.
+//! A device declares its kinds of command with [`variants!`](macro@crate::variants), those that run apart from the
+//! immediate ones, states each one's [`Spec`] in [`CommandTable::spec`], and uses [`Command`] and [`Line`] with its
+//! kinds.
 //! A line is `/`, the pump's address, one or more commands, and CR; what ends and precedes it is the `LineFormat`'s,
 //! which [`format`](fn@format) gives.
 //! A [`Reply`] is `/0`, a [`Status`] character, the data, and ETX, then CR LF.
@@ -90,21 +91,8 @@ pub struct Spec {
     pub word: &'static str,
     /// What each of its arguments accepts, in order; a command always carries all of them.
     pub args: &'static [RangeInclusive<u16>],
-    /// How the pump carries it out.
-    pub execution: Execution,
     /// The data its reply carries, besides the status.
     pub data: Data,
-}
-
-/// How the pump carries out a command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Execution {
-    /// Once the line's closing `R` arrives, after the commands before it on the line; the pump is busy until the last
-    /// one ends, and refuses the whole line if it is busy already.
-    Run,
-    /// At once and alone on its line, whether or not the pump is busy: reports and the stop.
-    /// Never sent with an `R`, which would run what a stop left unfinished.
-    Immediate,
 }
 
 /// The data in a command's reply.
@@ -182,36 +170,50 @@ impl<K: CommandTable> Command<K> {
     }
 }
 
-/// The commands of one line, which the pump takes or refuses together: one or more to [run](Execution::Run) in order,
-/// or a single [immediate](Execution::Immediate) one.
+/// The commands of a line to run, in order: at least one.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Line<K>(Vec<Command<K>>);
+pub struct RunLine<K>(Vec<Command<K>>);
 
-impl<K: CommandTable> Line<K> {
-    /// The line of `commands`; fails for none, and for an immediate command with any other.
+impl<K: CommandTable> RunLine<K> {
+    /// The line that runs `commands`; fails for none.
     pub fn new(commands: Vec<Command<K>>) -> Result<Self, InvalidCommand> {
-        let line = Self(commands);
-        let alone = line.0.len() == 1;
-        if alone || (!line.0.is_empty() && line.runs()) {
-            Ok(line)
-        } else {
-            Err(InvalidCommand::Malformed(line.text()))
+        if commands.is_empty() {
+            return Err(InvalidCommand::Malformed(RUN.into()));
         }
+        Ok(Self(commands))
     }
 
     /// The commands, in the order the pump carries them out.
     pub fn commands(&self) -> &[Command<K>] {
         &self.0
     }
+}
 
-    /// The commands as sent, with the closing `R` if they need one, and without the format's prefix and terminator:
+/// One line, which the pump takes or refuses whole.
+///
+/// `R` is the device's kinds of command that run, and `I` its immediate ones: two types, so that no line mixes them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Line<R, I> {
+    /// Commands that run once the line's closing `R` arrives, one after another; the pump is busy until the last one
+    /// ends, and refuses the whole line if it is busy already.
+    Run(RunLine<R>),
+    /// A command carried out at once and alone on its line, whether or not the pump is busy: a report or the stop.
+    /// Never sent with an `R`, which would run what a stop left unfinished.
+    Immediate(Command<I>),
+}
+
+impl<R: CommandTable, I: CommandTable> Line<R, I> {
+    /// The line as sent, with the closing `R` if it runs, and without the format's prefix and terminator:
     /// `V1000A1500R`.
     pub fn text(&self) -> String {
-        let mut text: String = self.0.iter().map(Command::text).collect();
-        if self.runs() {
-            text.push_str(RUN);
+        match self {
+            Self::Run(line) => {
+                let mut text: String = line.0.iter().map(Command::text).collect();
+                text.push_str(RUN);
+                text
+            }
+            Self::Immediate(command) => command.text(),
         }
-        text
     }
 
     /// Parses a line in `format` as the pump receives it, framed and trimmed: the inverse of [`Line::text`] with the
@@ -221,21 +223,16 @@ impl<K: CommandTable> Line<K> {
     pub fn parse(format: &LineFormat, line: &str) -> Result<Self, InvalidCommand> {
         let malformed = || InvalidCommand::Malformed(line.into());
         let text = line.strip_prefix(format.prefix).ok_or_else(malformed)?;
-        let of = |execution| {
-            K::ALL
-                .iter()
-                .copied()
-                .filter(move |kind| kind.spec().execution == execution)
-        };
         // Matched whole, so `?` does not pass for the start of `?6`.
-        if let Some(kind) = of(Execution::Immediate).find(|kind| kind.spec().word == text) {
-            return Self::new(Vec::from([Command::new(kind, &[])?]));
+        if let Some(&kind) = I::ALL.iter().find(|kind| kind.spec().word == text) {
+            return Ok(Self::Immediate(Command::new(kind, &[])?));
         }
         let mut rest = text.strip_suffix(RUN).ok_or_else(malformed)?;
         let mut commands = Vec::new();
         while !rest.is_empty() {
-            let (kind, after) = of(Execution::Run)
-                .find_map(|kind| Some((kind, rest.strip_prefix(kind.spec().word)?)))
+            let (kind, after) = R::ALL
+                .iter()
+                .find_map(|&kind| Some((kind, rest.strip_prefix(kind.spec().word)?)))
                 .ok_or_else(malformed)?;
             let end = after
                 .find(|c: char| !c.is_ascii_digit() && c != ',')
@@ -251,14 +248,7 @@ impl<K: CommandTable> Line<K> {
             commands.push(Command::new(kind, &args)?);
             rest = next;
         }
-        Self::new(commands)
-    }
-
-    /// Whether the line runs its commands, and so ends with `R`.
-    pub fn runs(&self) -> bool {
-        self.0
-            .iter()
-            .all(|command| command.kind.spec().execution == Execution::Run)
+        RunLine::new(commands).map(Self::Run)
     }
 }
 
@@ -405,38 +395,53 @@ mod tests {
     const FORMAT: LineFormat = format(Address::FIRST, 255, Duration::ZERO);
 
     variants! {
-        /// Commands of each shape, two of them with words that start alike.
-        enum Toy {
+        /// Commands that run.
+        enum ToyRun {
             Home,
             Speed,
+        }
+    }
+
+    variants! {
+        /// Immediate commands, two of them with words that start alike.
+        enum ToyImmediate {
             Stop,
             Position,
             Port,
         }
     }
 
-    impl CommandTable for Toy {
+    type ToyLine = Line<ToyRun, ToyImmediate>;
+
+    impl CommandTable for ToyRun {
         fn spec(self) -> Spec {
-            use Execution::{Immediate, Run};
-            let (word, args, execution, data): (_, &'static [RangeInclusive<u16>], _, _) =
-                match self {
-                    Self::Home => ("Z", &[0..=2, 1..=6], Run, Data::Nothing),
-                    Self::Speed => ("V", &[1..=100], Run, Data::Nothing),
-                    Self::Stop => ("T", &[], Immediate, Data::Nothing),
-                    Self::Position => ("?", &[], Immediate, Data::Number(0..=3000)),
-                    Self::Port => ("?6", &[], Immediate, Data::Number(1..=6)),
-                };
-            Spec {
-                word,
-                args,
-                execution,
-                data,
-            }
+            let (word, args): (_, &'static [RangeInclusive<u16>]) = match self {
+                Self::Home => ("Z", &[0..=2, 1..=6]),
+                Self::Speed => ("V", &[1..=100]),
+            };
+            let data = Data::Nothing;
+            Spec { word, args, data }
         }
     }
 
-    fn command(kind: Toy, args: &[u16]) -> Command<Toy> {
+    impl CommandTable for ToyImmediate {
+        fn spec(self) -> Spec {
+            let (word, data) = match self {
+                Self::Stop => ("T", Data::Nothing),
+                Self::Position => ("?", Data::Number(0..=3000)),
+                Self::Port => ("?6", Data::Number(1..=6)),
+            };
+            let args = &[];
+            Spec { word, args, data }
+        }
+    }
+
+    fn command<K: CommandTable>(kind: K, args: &[u16]) -> Command<K> {
         Command::new(kind, args).expect("a command the toy spec accepts")
+    }
+
+    fn run(commands: &[Command<ToyRun>]) -> ToyLine {
+        Line::Run(RunLine::new(commands.to_vec()).expect("at least one command"))
     }
 
     fn reply(data: &str) -> Reply {
@@ -452,47 +457,39 @@ mod tests {
 
     #[test]
     fn lines_parse_back_from_their_text() {
+        let immediate = |kind| Line::Immediate(command(kind, &[]));
+        let speed = |value| command(ToyRun::Speed, &[value]);
         let cases = [
             (
-                [command(Toy::Speed, &[50]), command(Toy::Home, &[0, 6])].to_vec(),
+                run(&[speed(50), command(ToyRun::Home, &[0, 6])]),
                 "V50Z0,6R",
             ),
-            ([command(Toy::Speed, &[7])].to_vec(), "V7R"),
-            ([command(Toy::Stop, &[])].to_vec(), "T"),
-            ([command(Toy::Position, &[])].to_vec(), "?"),
-            ([command(Toy::Port, &[])].to_vec(), "?6"),
+            (run(&[speed(7)]), "V7R"),
+            (immediate(ToyImmediate::Stop), "T"),
+            (immediate(ToyImmediate::Position), "?"),
+            (immediate(ToyImmediate::Port), "?6"),
         ];
-        for (commands, text) in cases {
-            let line = Line::new(commands).expect("a line");
+        for (line, text) in cases {
             assert_eq!(line.text(), text);
             assert_eq!(Line::parse(&FORMAT, &format!("/1{text}")), Ok(line));
         }
     }
 
     #[test]
-    fn an_immediate_command_is_alone_on_its_line() {
-        for commands in [
-            Vec::new(),
-            [command(Toy::Speed, &[50]), command(Toy::Stop, &[])].to_vec(),
-            [command(Toy::Stop, &[]), command(Toy::Position, &[])].to_vec(),
-        ] {
-            assert!(
-                matches!(
-                    Line::new(commands.clone()),
-                    Err(InvalidCommand::Malformed(_))
-                ),
-                "{commands:?}"
-            );
-        }
+    fn a_line_to_run_has_a_command() {
+        assert_eq!(
+            RunLine::<ToyRun>::new(Vec::new()),
+            Err(InvalidCommand::Malformed("R".into()))
+        );
     }
 
     #[test]
     fn a_command_needs_the_arguments_its_kind_takes_each_within_range() {
-        let malformed = |text: &str| Err(InvalidCommand::Malformed(text.into()));
-        assert_eq!(Command::new(Toy::Home, &[0]), malformed("Z0"));
-        assert_eq!(Command::new(Toy::Stop, &[1]), malformed("T1"));
+        let malformed = |text: &str| InvalidCommand::Malformed(text.into());
+        assert_eq!(Command::new(ToyRun::Home, &[0]), Err(malformed("Z0")));
+        assert_eq!(Command::new(ToyImmediate::Stop, &[1]), Err(malformed("T1")));
         assert_eq!(
-            Command::new(Toy::Home, &[0, 7]),
+            Command::new(ToyRun::Home, &[0, 7]),
             Err(InvalidCommand::OutOfRange(OutOfRange {
                 value: 7,
                 range: 1..=6
@@ -522,14 +519,14 @@ mod tests {
             "/1V50RR",
         ] {
             assert_eq!(
-                Line::<Toy>::parse(&FORMAT, line)
+                ToyLine::parse(&FORMAT, line)
                     .map_err(|e| matches!(e, InvalidCommand::Malformed(_))),
                 Err(true),
                 "{line:?}"
             );
         }
         assert!(matches!(
-            Line::<Toy>::parse(&FORMAT, "/1V50Z0,7R"),
+            ToyLine::parse(&FORMAT, "/1V50Z0,7R"),
             Err(InvalidCommand::OutOfRange(_))
         ));
     }
@@ -588,7 +585,7 @@ mod tests {
 
     #[test]
     fn numbers_are_read_within_what_the_spec_says() {
-        let position = command(Toy::Position, &[]);
+        let position = command(ToyImmediate::Position, &[]);
         assert_eq!(position.parse_number(&reply("0")), Ok(0));
         assert_eq!(position.parse_number(&reply("3000")), Ok(3000));
         for data in ["", "3001", "-1", "12.5", "i"] {
@@ -598,7 +595,7 @@ mod tests {
             );
         }
         assert_eq!(
-            command(Toy::Stop, &[]).parse_number(&reply("1")),
+            command(ToyImmediate::Stop, &[]).parse_number(&reply("1")),
             Err(MalformedReply("T is not answered with a number".into()))
         );
     }

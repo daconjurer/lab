@@ -23,7 +23,7 @@ use core::time::Duration;
 
 use lab_transport_specs::line::LineFormat;
 
-use crate::dt::{self, Address, CommandTable, Data, Execution, Spec};
+use crate::dt::{self, Address, CommandTable, Data, Spec};
 use crate::variants;
 
 /// The line format of the pump at `address`.
@@ -57,8 +57,8 @@ pub const DRIVE: RangeInclusive<u16> = 0..=40;
 pub const VALVE_TYPE: &str = "6WD";
 
 variants! {
-    /// One kind of command the C3000MP accepts; arguments are plain numbers in the device's units.
-    pub enum CommandKind {
+    /// One kind of command the C3000MP runs; arguments are plain numbers in the device's units.
+    pub enum RunKind {
         /// `N0`: normal increment mode, which this spec's positions and velocities are in.
         SetNormalIncrements,
         /// `Z<drive>,<in>,<out>`: initialises the valve and the plunger, which pushes the syringe's liquid out through
@@ -72,6 +72,12 @@ variants! {
         SetTopVelocity,
         /// `A<position>`: moves the plunger to a position, in increments within [`POSITION`].
         MoveTo,
+    }
+}
+
+variants! {
+    /// One kind of command the C3000MP carries out at once, busy or not: the stop and the reports; none has arguments.
+    pub enum ImmediateKind {
         /// `T`: stops the plunger at once; a valve that is turning finishes its turn.
         Stop,
         /// `Q`: the status alone; the only reply whose busy flag can be trusted.
@@ -89,37 +95,45 @@ variants! {
     }
 }
 
-/// A C3000MP command: a [`CommandKind`] and its arguments.
-pub type Command = dt::Command<CommandKind>;
-/// A line of C3000MP commands.
-pub type Line = dt::Line<CommandKind>;
+/// A command the C3000MP runs: a [`RunKind`] and its arguments.
+pub type RunCommand = dt::Command<RunKind>;
+/// A command the C3000MP carries out at once: an [`ImmediateKind`].
+pub type ImmediateCommand = dt::Command<ImmediateKind>;
+/// The commands of a line the C3000MP runs.
+pub type RunLine = dt::RunLine<RunKind>;
+/// A line to the C3000MP.
+pub type Line = dt::Line<RunKind, ImmediateKind>;
 
-impl CommandTable for CommandKind {
+impl CommandTable for RunKind {
+    fn spec(self) -> Spec {
+        let (word, args): (_, &'static [RangeInclusive<u16>]) = match self {
+            // One of the mode command's three arguments, stated as its own word since the others are not used.
+            Self::SetNormalIncrements => ("N0", &[]),
+            Self::Initialize => ("Z", &[DRIVE, PORT, PORT]),
+            Self::TurnClockwise => ("I", &[PORT]),
+            Self::TurnCounterclockwise => ("O", &[PORT]),
+            Self::SetTopVelocity => ("V", &[TOP_VELOCITY]),
+            Self::MoveTo => ("A", &[POSITION]),
+        };
+        let data = Data::Nothing;
+        Spec { word, args, data }
+    }
+}
+
+impl CommandTable for ImmediateKind {
     fn spec(self) -> Spec {
         use Data::{Nothing, Number, Text};
-        use Execution::{Immediate, Run};
-        let (word, args, execution, data): (_, &'static [RangeInclusive<u16>], _, _) = match self {
-            // One of the mode command's three arguments, stated as its own word since the others are not used.
-            Self::SetNormalIncrements => ("N0", &[], Run, Nothing),
-            Self::Initialize => ("Z", &[DRIVE, PORT, PORT], Run, Nothing),
-            Self::TurnClockwise => ("I", &[PORT], Run, Nothing),
-            Self::TurnCounterclockwise => ("O", &[PORT], Run, Nothing),
-            Self::SetTopVelocity => ("V", &[TOP_VELOCITY], Run, Nothing),
-            Self::MoveTo => ("A", &[POSITION], Run, Nothing),
-            Self::Stop => ("T", &[], Immediate, Nothing),
-            Self::Status => ("Q", &[], Immediate, Nothing),
-            Self::Position => ("?", &[], Immediate, Number(POSITION)),
-            Self::Port => ("?6", &[], Immediate, Number(PORT)),
-            Self::Initialized => ("?19", &[], Immediate, Number(0..=1)),
-            Self::Firmware => ("?23", &[], Immediate, Text),
-            Self::Configuration => ("?76", &[], Immediate, Text),
+        let (word, data) = match self {
+            Self::Stop => ("T", Nothing),
+            Self::Status => ("Q", Nothing),
+            Self::Position => ("?", Number(POSITION)),
+            Self::Port => ("?6", Number(PORT)),
+            Self::Initialized => ("?19", Number(0..=1)),
+            Self::Firmware => ("?23", Text),
+            Self::Configuration => ("?76", Text),
         };
-        Spec {
-            word,
-            args,
-            execution,
-            data,
-        }
+        let args = &[];
+        Spec { word, args, data }
     }
 }
 
@@ -132,69 +146,66 @@ mod tests {
     use crate::command::{InvalidCommand, OutOfRange};
     use crate::variants::Variants;
 
-    /// A kind of command and its arguments.
-    type Part<'a> = (CommandKind, &'a [u16]);
+    /// A kind of command that runs and its arguments.
+    type Part<'a> = (RunKind, &'a [u16]);
 
     fn address(number: u8) -> Address {
         Address::new(number).expect("an address the protocol has")
     }
 
-    fn line(commands: &[Part]) -> Line {
+    fn run(commands: &[Part]) -> Line {
         let commands = commands
             .iter()
-            .map(|(kind, args)| Command::new(*kind, args).expect("a command the spec accepts"))
+            .map(|(kind, args)| RunCommand::new(*kind, args).expect("a command the spec accepts"))
             .collect();
-        Line::new(commands).expect("a line the spec accepts")
+        Line::Run(RunLine::new(commands).expect("at least one command"))
+    }
+
+    fn immediate(kind: ImmediateKind) -> Line {
+        Line::Immediate(ImmediateCommand::new(kind, &[]).expect("a command without arguments"))
     }
 
     #[test]
     fn every_command_parses_back_at_both_ends_of_its_ranges() {
         let format = format(address(1));
-        for &kind in CommandKind::ALL {
+        let ends = RunKind::ALL.iter().flat_map(|&kind| {
             let ranges = kind.spec().args;
-            for args in [
-                ranges
-                    .iter()
-                    .map(|range| *range.start())
-                    .collect::<Vec<_>>(),
-                ranges.iter().map(|range| *range.end()).collect(),
-            ] {
-                let line = line(&[(kind, &args)]);
-                assert_eq!(
-                    Line::parse(&format, &text!("/1{}", line.text())),
-                    Ok(line),
-                    "{kind:?} {args:?}"
-                );
-            }
+            let lowest: Vec<_> = ranges.iter().map(|range| *range.start()).collect();
+            let highest: Vec<_> = ranges.iter().map(|range| *range.end()).collect();
+            [run(&[(kind, &lowest)]), run(&[(kind, &highest)])]
+        });
+        for line in ends.chain(ImmediateKind::ALL.iter().copied().map(immediate)) {
+            assert_eq!(Line::parse(&format, &text!("/1{}", line.text())), Ok(line));
         }
     }
 
     #[test]
     fn lines_are_the_manuals() {
-        use CommandKind::*;
-        let cases: [(&[Part], &str); 13] = [
+        use ImmediateKind::*;
+        use RunKind::*;
+        let cases = [
             (
-                &[(SetNormalIncrements, &[]), (Initialize, &[0, 1, 6])],
+                run(&[(SetNormalIncrements, &[]), (Initialize, &[0, 1, 6])]),
                 "N0Z0,1,6R",
             ),
-            (&[(TurnClockwise, &[2])], "I2R"),
-            (&[(TurnCounterclockwise, &[3])], "O3R"),
-            (&[(MoveTo, &[300])], "A300R"),
+            (run(&[(TurnClockwise, &[2])]), "I2R"),
+            (run(&[(TurnCounterclockwise, &[3])]), "O3R"),
+            (run(&[(MoveTo, &[300])]), "A300R"),
             (
-                &[(SetTopVelocity, &[1000]), (MoveTo, &[1500])],
+                run(&[(SetTopVelocity, &[1000]), (MoveTo, &[1500])]),
                 "V1000A1500R",
             ),
-            (&[(SetTopVelocity, &[1000])], "V1000R"),
-            (&[(Stop, &[])], "T"),
-            (&[(Status, &[])], "Q"),
-            (&[(Position, &[])], "?"),
-            (&[(Port, &[])], "?6"),
-            (&[(Initialized, &[])], "?19"),
-            (&[(Firmware, &[])], "?23"),
-            (&[(Configuration, &[])], "?76"),
+            (run(&[(SetTopVelocity, &[1000])]), "V1000R"),
+            (immediate(Stop), "T"),
+            (immediate(Status), "Q"),
+            (immediate(Position), "?"),
+            (immediate(Port), "?6"),
+            (immediate(Initialized), "?19"),
+            (immediate(Firmware), "?23"),
+            (immediate(Configuration), "?76"),
         ];
-        for (commands, text) in cases {
-            assert_eq!(line(commands).text(), text);
+        for (line, text) in cases {
+            assert_eq!(line.text(), text);
         }
     }
 
@@ -237,7 +248,7 @@ mod tests {
     fn each_pump_answers_to_its_own_address() {
         let second = format(address(2));
         assert_eq!(
-            second.command(&line(&[(CommandKind::Status, &[])]).text(), &[]),
+            second.command(&immediate(ImmediateKind::Status).text(), &[]),
             "/2Q"
         );
         assert!(Line::parse(&second, "/1Q").is_err());
