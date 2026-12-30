@@ -38,6 +38,8 @@ use lab_transport::TransportError;
 use lab_transport::line::LineTransport;
 use tokio::net::ToSocketAddrs;
 
+use crate::shared::reading;
+
 /// The C3000MP's DT commands, one method each, over one connection.
 ///
 /// The pump answers every line at once, before what it started ends, so a method that starts a move returns once the
@@ -436,8 +438,10 @@ impl Stateful<VolumeControlState> for C3000mpDriver {
     async fn read_state(&mut self) -> Result<VolumeControlState, CapabilityError> {
         let busy = self.busy().await?;
         let position = f64::from(self.client.position().await?);
-        let volume = Volume::from_milliliters(position * self.config.syringe.increment())
-            .map_err(|e| CapabilityError::Device(format!("an impossible reading: {e}")))?;
+        let volume = reading(
+            position * self.config.syringe.increment(),
+            Volume::from_milliliters,
+        )?;
         Ok(VolumeControlState { volume, busy })
     }
 }
