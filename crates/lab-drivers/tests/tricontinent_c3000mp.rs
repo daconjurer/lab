@@ -9,10 +9,13 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use lab_capabilities::CapabilityError;
 use lab_clock::Clock;
 use lab_device_specs::dt::{Address, ErrorCode, Status};
 use lab_device_specs::tricontinent::c3000mp::{DRIVE, PORT, POSITION, TOP_VELOCITY};
-use lab_drivers::tricontinent::c3000mp::{C3000mpDeviceClient, C3000mpError};
+use lab_drivers::tricontinent::c3000mp::{
+    C3000mpConfig, C3000mpDeviceClient, C3000mpDriver, C3000mpError, Syringe,
+};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -170,5 +173,56 @@ async fn the_error_in_a_reply_fails_the_call() {
     assert_eq!(
         client.initialize(0, 1, 5).await,
         Err(C3000mpError::Pump(overflow))
+    );
+}
+
+/// Verifies: tricontinent_c3000mp.setup_checked
+#[tokio::test]
+async fn a_setup_the_pump_does_not_have_is_refused() {
+    let config = |input, waste| C3000mpConfig {
+        syringe: Syringe::Ml5,
+        input,
+        waste,
+    };
+    for (input, waste) in [(0, 6), (1, 7)] {
+        let (addr, pump) = pump(&[]).await;
+        let client = connect(addr, 1).await.expect("the pump accepts");
+        let result = C3000mpDriver::new(client, config(input, waste)).await;
+        assert!(
+            matches!(result, Err(CapabilityError::NoSuchPort(_))),
+            "{result:?}"
+        );
+        assert!(
+            pump.await
+                .expect("the scripted pump does not panic")
+                .is_empty()
+        );
+    }
+    // A Y valve.
+    let (addr, _pump) = pump(&[("/1?76", "`3P-Y/9600/100K")]).await;
+    let client = connect(addr, 1).await.expect("the pump accepts");
+    let result = C3000mpDriver::new(client, config(1, 6)).await;
+    assert!(
+        matches!(result, Err(CapabilityError::Device(_))),
+        "{result:?}"
+    );
+}
+
+/// Verifies: tricontinent_c3000mp.flow_rate
+#[test]
+fn limits_come_from_the_syringe_and_the_valve() {
+    let limits = |syringe: Syringe| {
+        let limits = syringe.limits().expect("the syringe's limits are valid");
+        (limits.volume.to_string(), limits.rate.to_string())
+    };
+    // The manual's own example: 1 mL at the top velocity is 1000 µL/s.
+    assert_eq!(
+        limits(Syringe::Ml1),
+        ("0 mL to 1 mL".into(), "0.01 mL/min to 60 mL/min".into())
+    );
+    // 5 mL could move at 5000 µL/s, but the valve should not see more than 1500.
+    assert_eq!(
+        limits(Syringe::Ml5),
+        ("0 mL to 5 mL".into(), "0.05 mL/min to 90 mL/min".into())
     );
 }

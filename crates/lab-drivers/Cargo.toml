@@ -17,8 +17,10 @@ ika-rct-digital = [
     "dep:tokio",
 ]
 tricontinent-c3000mp = [
+    "dep:lab-capabilities",
     "dep:lab-clock",
     "dep:lab-device-specs",
+    "dep:lab-quantities",
     "dep:lab-transport",
     "dep:tokio",
 ]
@@ -50,6 +52,10 @@ required-features = ["ika-rct-digital"]
 
 [[test]]
 name = "tricontinent_c3000mp"
+required-features = ["tricontinent-c3000mp"]
+
+[[test]]
+name = "tricontinent_c3000mp_conformance"
 required-features = ["tricontinent-c3000mp"]
 
 [[test]]

@@ -12,16 +12,16 @@ Each entry runs from a clean clone with the command under it.
   cargo run -p labsim --example ika_rct_digital
   ```
 
-- **Line transport and RCT digital driver,** tested against the simulator, faults included.
+- **Line transport, and the RCT digital's and C3000MP's drivers,** tested against the simulator, faults included.
 
   ```sh
   cargo test -p lab-transport -p lab-drivers
   ```
 
-- **Capability traits:** `Heating`, `Stirring` and `CommsWatchdog`, each with a conformance suite that the driver passes.
+- **Capability traits:** `Heating`, `Stirring`, `CommsWatchdog`, `VolumeControl`, `ValvePositioning` and `Initialising`, each with a conformance suite that the drivers which have it pass.
 
   ```sh
-  cargo test -p lab-drivers --test ika_rct_digital_conformance
+  cargo test -p lab-drivers --test ika_rct_digital_conformance --test tricontinent_c3000mp_conformance
   ```
 
 - **Gateway device actor:** the gateway runs the devices listed in a cell's `cell.toml`, one actor each, which polls the device, keeps its watchdog armed and rides out short faults; tested against the simulator and traced to its requirements.
