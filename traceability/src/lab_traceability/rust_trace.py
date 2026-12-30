@@ -19,8 +19,8 @@ Usage:
 import json
 import re
 import sys
-from collections.abc import Callable
 from pathlib import Path
+from typing import Protocol
 from xml.etree import ElementTree as ET
 
 VERIFIES = re.compile(r"^\s*///\s*Verifies:\s*(?P<ids>.+?)\s*$")
@@ -32,7 +32,15 @@ LOOKAHEAD = 12
 Tagged = dict[str, tuple[Path, int, list[str]]]
 
 
-def tagged(crate: Path, tag: re.Pattern[str], name: Callable[[Path, Path, str, str], str]) -> Tagged:
+class TracedName(Protocol):
+    """How a tagged function is named in the trace."""
+
+    def __call__(self, crate: Path, source: Path, owner: str, function: str, /) -> str:
+        """The name of `function`, a method of `owner` or free if that is empty, in the file `source` of `crate`."""
+        ...
+
+
+def tagged(crate: Path, tag: re.Pattern[str], name: TracedName) -> Tagged:
     """Every function in `crate` under a `tag`: its traced name, file, line and requirement IDs."""
     found: Tagged = {}
     for source in sorted(crate.rglob("*.rs")):
