@@ -18,7 +18,13 @@ Each entry runs from a clean clone with the command under it.
   cargo test -p lab-transport -p lab-drivers
   ```
 
-- **Capability traits:** `Heating`, `Stirring`, `CommsWatchdog`, `VolumeControl`, `ValvePositioning` and `Initialising`, each with a conformance suite that the drivers which have it pass.
+- **Capability traits,** each with a conformance suite that its drivers pass:
+  - `Heating`: the RCT digital
+  - `Stirring`: the RCT digital
+  - `CommsWatchdog`: the RCT digital
+  - `VolumeControl`: the C3000MP
+  - `ValvePositioning`: the C3000MP
+  - `Initialising`: the C3000MP
 
   ```sh
   cargo test -p lab-drivers --test ika_rct_digital_conformance --test tricontinent_c3000mp_conformance
