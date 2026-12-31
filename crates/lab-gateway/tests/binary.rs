@@ -157,9 +157,9 @@ async fn simulated(name: &str) -> (labsim::Simulator, PathBuf, String) {
     (sim, path, control)
 }
 
-/// Takes the RCT digital offline for 10 s of the simulator's time.
+/// Takes the RCT digital offline for `outage` of the simulator's time.
 #[cfg(feature = "sim")]
-fn take_offline(sim: &labsim::Simulator) {
+fn take_offline(sim: &labsim::Simulator, outage: Duration) {
     use labsim::{Fault, FaultKind, Span};
 
     sim.control()
@@ -167,7 +167,7 @@ fn take_offline(sim: &labsim::Simulator) {
             ID,
             Fault {
                 kind: FaultKind::Offline,
-                span: Span::For(Duration::from_secs(10)),
+                span: Span::For(outage),
             },
         )
         .expect("the device is hosted");
@@ -209,7 +209,7 @@ async fn a_device_offline_for_10_s_is_reported_unavailable_and_back() {
         &format!("lab-gateway: device {ID} is available"),
     )
     .await;
-    take_offline(&sim);
+    take_offline(&sim, Duration::from_secs(10));
     for availability in ["recovering", "unavailable", "available"] {
         expect_line(
             &mut stderr,
@@ -253,7 +253,7 @@ async fn the_gateway_serves_its_cell_s_description_over_tls() {
     assert_eq!(cell.devices[0].kind, "ika_rct_digital");
     assert_eq!(cell.devices[0].availability(), Availability::Available);
 
-    take_offline(&sim);
+    take_offline(&sim, Duration::from_secs(10));
     expect_line(
         &mut stderr,
         &format!("lab-gateway: device {ID} is unavailable"),
@@ -450,6 +450,73 @@ async fn after_the_gateway_starts_a_client_is_refused_a_start_until_a_person_con
         .await
         .expect("the target is set once the device is confirmed");
     assert!(heats(), "the device does not heat");
+}
+
+/// An outage longer than the device's watchdog: it switched itself off, which it cannot report, so starting it must not
+/// look accepted while the plate stays cold; confirming it lets starts through again.
+#[cfg(all(feature = "sim", feature = "cell-api"))]
+#[tokio::test]
+async fn after_an_outage_past_the_watchdog_a_client_is_refused_a_start() {
+    use lab_gateway::servers::cell_api::proto::heating::v1::SetTargetTemperatureRequest;
+    use lab_gateway::servers::cell_api::proto::heating::v1::heating_client::HeatingClient;
+    use tonic_types::StatusExt;
+
+    let (sim, path, control) = simulated("tripped").await;
+    let api = CellApi::new("tripped");
+    let mut vars = vec![
+        ("GATEWAY_CELL", path.to_str().expect("the path is UTF-8")),
+        ("GATEWAY_CLOCK", &control),
+    ];
+    vars.extend(api.vars());
+    let mut child = gateway(&vars).spawn().expect("the gateway runs");
+    let mut stderr = BufReader::new(child.stderr.take().expect("stderr is piped")).lines();
+    let addr = line_starting(&mut stderr, "lab-gateway: cell API on ", false)
+        .await
+        .parse()
+        .expect("the cell API's address");
+    let available = format!("lab-gateway: device {ID} is available");
+    expect_line(&mut stderr, &available).await;
+    let channel = common::connect(addr, Some((&api.pki.ca, "localhost")))
+        .await
+        .expect("the gateway answers");
+    confirm_safe(channel.clone()).await;
+    let mut heating = HeatingClient::new(channel.clone());
+    let target = || SetTargetTemperatureRequest {
+        device_id: ID.to_owned(),
+        target_celsius: Some(60.0),
+    };
+    heating
+        .set_target_temperature(target())
+        .await
+        .expect("the target is set");
+
+    take_offline(&sim, Duration::from_secs(40));
+    expect_line(
+        &mut stderr,
+        &format!("lab-gateway: device {ID} is unavailable"),
+    )
+    .await;
+    expect_line(&mut stderr, &available).await;
+
+    let result = heating.set_target_temperature(target()).await;
+    let state = sim.control().state(ID).expect("the device is hosted");
+    let Err(status) = result else {
+        panic!("the target was accepted, and the device shows {state:?}");
+    };
+    assert_eq!(status.code(), tonic::Code::FailedPrecondition);
+    let details = status.get_error_details();
+    let reason = details.error_info().map(|info| info.reason.as_str());
+    assert_eq!(reason, Some("DEVICE_NEEDS_CONFIRMATION"));
+    assert!(
+        state.contains(&("er02", "on".to_owned())),
+        "the device did not trip: {state:?}"
+    );
+
+    confirm_safe(channel).await;
+    heating
+        .set_target_temperature(target())
+        .await
+        .expect("the target is set once the device is confirmed");
 }
 
 #[cfg(feature = "cell-api")]

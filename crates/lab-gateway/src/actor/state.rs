@@ -96,7 +96,7 @@ pub struct DeviceState {
     pub availability: Availability,
     /// Whether commands that start the device are refused until a person
     /// [confirms that it is safe](super::DeviceHandle::confirm_safe), as after every start of the gateway, which cannot
-    /// know what happened to the device meanwhile.
+    /// know what happened to the device meanwhile, and once the device's own watchdog may have switched it off.
     pub needs_confirmation: bool,
     /// One state for each of the device's capabilities while it has current readings, and none otherwise.
     pub states: Vec<CapabilityState>,
@@ -164,8 +164,10 @@ impl StatePublisher {
     /// Whether a person has to confirm the device, as the actor's guard says.
     // Implements: device_actor.confirmed
     pub(super) fn needs_confirmation(&self, needs_confirmation: bool) {
-        self.sender
-            .send_modify(|state| state.needs_confirmation = needs_confirmation);
+        self.sender.send_if_modified(|state| {
+            std::mem::replace(&mut state.needs_confirmation, needs_confirmation)
+                != needs_confirmation
+        });
     }
 }
 

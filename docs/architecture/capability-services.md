@@ -30,7 +30,7 @@ It is answered once the device was told, not once the load is hot or the stirrer
   Once started, it is carried out.
 - **`DEVICE_UNAVAILABLE` leaves the outcome unknown:** the command may have been refused before it was sent, or lost on its way.
   Setting a target again, or stopping again, is safe.
-- **`DEVICE_NEEDS_CONFIRMATION` refuses a new target, and trying again does not help:** after every start of the gateway, a person has to check the device and confirm it with `Cell.ConfirmSafe`.
+- **`DEVICE_NEEDS_CONFIRMATION` refuses a new target, and trying again does not help:** after every start of the gateway, and once the device's own watchdog may have switched it off, a person has to check the device and confirm it with `Cell.ConfirmSafe`.
   Stops and reads still work; see [when a person has to confirm the device](device-actor.md#when-a-person-has-to-confirm-the-device).
 
 ## Reading the state

@@ -11,6 +11,7 @@
 //!
 //! Every device [needs confirmation](DeviceState::needs_confirmation) when the gateway starts: requests that start it are
 //! refused until a person confirms that it is safe.
+//! So does one whose watchdog may have run out while the gateway could not arm it.
 
 mod device;
 mod guard;
@@ -122,7 +123,7 @@ pub fn spawn<D: Driver>(
     let (publisher, states) = StatePublisher::new(clock, guard.needs_confirmation());
     let (sender, requests) = mpsc::channel(MAILBOX);
     let handle =
-        DeviceHandle::new(id.clone(), D::KIND, D::capabilities(), states).with_requests(sender);
+        DeviceHandle::new(id.clone(), D::KIND, D::capabilities(), states).with_actor(sender, clock);
     let mut task = JoinSet::new();
     let kept = Kept { requests, guard };
     task.spawn(supervise(id, config, settings, clock, publisher, kept));
