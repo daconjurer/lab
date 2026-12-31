@@ -94,6 +94,10 @@ pub struct DeviceState {
     pub at: SystemTime,
     /// Whether clients can use the device.
     pub availability: Availability,
+    /// Whether commands that start the device are refused until a person
+    /// [confirms that it is safe](super::DeviceHandle::confirm_safe), as after every start of the gateway, which cannot
+    /// know what happened to the device meanwhile.
+    pub needs_confirmation: bool,
     /// One state for each of the device's capabilities while it has current readings, and none otherwise.
     pub states: Vec<CapabilityState>,
 }
@@ -103,7 +107,8 @@ pub(crate) fn unavailable() -> CapabilityError {
     CapabilityError::Unavailable("the gateway is not connected to the device".into())
 }
 
-/// The actor's end of the state channel: one method per availability the device is published with, each stamped with the time.
+/// The actor's end of the state channel: one method per availability the device is published with, each stamped with the
+/// time, and one for whether it needs confirmation, which its availability never changes.
 /// The supervisor and each actor it starts publish through clones of it.
 ///
 /// Dropping a clone publishes the device as unavailable, so whichever goes last, whether the actor stopped or panicked,
@@ -116,18 +121,26 @@ pub(super) struct StatePublisher {
 
 impl StatePublisher {
     /// A channel whose device starts unavailable, and the receiver its handles read.
-    pub(super) fn new(clock: Clock) -> (Self, watch::Receiver<DeviceState>) {
-        let (sender, receiver) = watch::channel(Self::unavailable_state(clock));
+    pub(super) fn new(
+        clock: Clock,
+        needs_confirmation: bool,
+    ) -> (Self, watch::Receiver<DeviceState>) {
+        let (sender, receiver) = watch::channel(DeviceState {
+            at: clock.timestamp(),
+            availability: Availability::Unavailable,
+            needs_confirmation,
+            states: Vec::new(),
+        });
         (Self { sender, clock }, receiver)
     }
 
     /// The device answered, with these readings.
     // Implements: device_actor.state
     pub(super) fn available(&self, states: Vec<CapabilityState>) {
-        self.sender.send_replace(DeviceState {
-            at: self.clock.timestamp(),
-            availability: Availability::Available,
-            states,
+        self.sender.send_modify(|state| {
+            state.at = self.clock.timestamp();
+            state.availability = Availability::Available;
+            state.states = states;
         });
     }
 
@@ -141,16 +154,18 @@ impl StatePublisher {
     /// The device is not there: no readings.
     // Implements: device_actor.state
     pub(super) fn unavailable(&self) {
-        self.sender
-            .send_replace(Self::unavailable_state(self.clock));
+        self.sender.send_modify(|state| {
+            state.at = self.clock.timestamp();
+            state.availability = Availability::Unavailable;
+            state.states = Vec::new();
+        });
     }
 
-    fn unavailable_state(clock: Clock) -> DeviceState {
-        DeviceState {
-            at: clock.timestamp(),
-            availability: Availability::Unavailable,
-            states: Vec::new(),
-        }
+    /// Whether a person has to confirm the device, as the actor's guard says.
+    // Implements: device_actor.confirmed
+    pub(super) fn needs_confirmation(&self, needs_confirmation: bool) {
+        self.sender
+            .send_modify(|state| state.needs_confirmation = needs_confirmation);
     }
 }
 

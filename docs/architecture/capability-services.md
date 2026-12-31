@@ -30,6 +30,8 @@ It is answered once the device was told, not once the load is hot or the stirrer
   Once started, it is carried out.
 - **`DEVICE_UNAVAILABLE` leaves the outcome unknown:** the command may have been refused before it was sent, or lost on its way.
   Setting a target again, or stopping again, is safe.
+- **`DEVICE_NEEDS_CONFIRMATION` refuses a new target, and trying again does not help:** after every start of the gateway, a person has to check the device and confirm it with `Cell.ConfirmSafe`.
+  Stops and reads still work; see [when a person has to confirm the device](device-actor.md#when-a-person-has-to-confirm-the-device).
 
 ## Reading the state
 
@@ -59,6 +61,7 @@ Each error has a gRPC status and a `google.rpc.ErrorInfo` detail, whose domain i
 | `INVALID_VALUE` | `INVALID_ARGUMENT` | The number is no temperature or speed, as one below absolute zero |
 | `OUT_OF_RANGE` | `OUT_OF_RANGE` | The target is outside the device's limits |
 | `OFF_STEP` | `INVALID_ARGUMENT` | The target is finer than the device can be set |
+| `DEVICE_NEEDS_CONFIRMATION` | `FAILED_PRECONDITION` | The gateway cannot tell whether the device is safe to start, so it is not started until a person confirms it |
 | `NO_SUCH_PORT` | `OUT_OF_RANGE` | The device's valve does not have this port |
 | `DEVICE_BUSY` | `FAILED_PRECONDITION` | The device is still carrying out a move, and ignored this one |
 | `DEVICE_UNAVAILABLE` | `UNAVAILABLE` | The device could not be reached |

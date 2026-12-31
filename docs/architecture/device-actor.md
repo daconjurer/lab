@@ -108,3 +108,26 @@ Then `serve` or `serve_watched` returns, and `run` opens the recovery window and
 - **Back within the window:** `run` first asks again the read the device was lost on, once; a command that was under way has already failed with `Unavailable`, and is never sent again.
 - **Not back when the window ends,** even in the middle of an attempt to connect: `reconnect` publishes the device as unavailable, refuses the read it held and every request waiting, and refuses every later one at once.
 - **A panic, whatever the availability:** `supervise` publishes the device as unavailable, and starts a new actor on the same channels, so the handles keep working; only the request under way is lost.
+
+## When a person has to confirm the device
+
+A gateway that has just started cannot know how long it was down, or what happened to its devices meanwhile.
+When in doubt, it does not start one: each device has a `SafetyGuard`, which begins closed, with or without a watchdog.
+
+While the guard is closed, the state says that the device needs confirmation, beside its availability: it can answer, and be read and stopped, but requests that start it are refused with `NeedsConfirmation`, which trying again does not help.
+A person checks the device, and confirms that it is safe with the cell API's `Cell.ConfirmSafe`, once it is available; reconnecting never does.
+
+This is how the actor treats a request once the device is available:
+
+```mermaid
+flowchart TD
+    request["A request, for an available device"] --> starts{"Would it start<br/>heating or stirring?"}
+    starts -- "no: a read or a stop" --> carry["Carry it out"]
+    starts -- yes --> guard{"Is the guard open?"}
+    guard -- yes --> carry
+    guard -- no --> refuse["Refuse with NeedsConfirmation"]
+    refuse --> confirm["A person checks the device, and<br/>Cell.ConfirmSafe opens the guard"]
+```
+
+The guard is the one owner of that answer, and the published state is a copy of it for clients.
+It outlives a panic of the actor, and is kept in memory only, so each device needs one confirmation after every start of the gateway.

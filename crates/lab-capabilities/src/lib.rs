@@ -90,6 +90,10 @@ pub enum CapabilityError {
     Unavailable(String),
     /// The device answered something that makes no sense for the command.
     Device(String),
+    /// The host cannot tell whether the device is safe to start, so it refused a command that starts it; nothing was
+    /// sent.
+    /// Trying again does not help: a person checks the device and confirms it first.
+    NeedsConfirmation,
 }
 
 impl fmt::Display for CapabilityError {
@@ -101,6 +105,9 @@ impl fmt::Display for CapabilityError {
             Self::Busy => f.write_str("device busy with another move"),
             Self::Unavailable(detail) => write!(f, "device unavailable: {detail}"),
             Self::Device(detail) => write!(f, "device error: {detail}"),
+            Self::NeedsConfirmation => f.write_str(
+                "the device needs confirmation: check that it is safe to start, then confirm it",
+            ),
         }
     }
 }

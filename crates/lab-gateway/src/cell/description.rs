@@ -29,6 +29,7 @@
 //! let (_publisher, state) = watch::channel(DeviceState {
 //!     at: SystemTime::UNIX_EPOCH,
 //!     availability: Availability::Available,
+//!     needs_confirmation: false,
 //!     states: Vec::new(),
 //! });
 //! let handle = DeviceHandle::new("rct-1".parse()?, "ika_rct_digital", vec![heating], state);
@@ -62,7 +63,12 @@
 //! let stirring = Capability::Stirring(StirringLimits {
 //!     target: Limits { min: rpm(0), max: rpm(1500), step: Some(rpm(1)) },
 //! });
-//! let state = |availability| DeviceState { at: SystemTime::UNIX_EPOCH, availability, states: Vec::new() };
+//! let state = |availability| DeviceState {
+//!     at: SystemTime::UNIX_EPOCH,
+//!     availability,
+//!     needs_confirmation: false,
+//!     states: Vec::new(),
+//! };
 //! let (publisher, states) = watch::channel(state(Availability::Available));
 //! let handle = DeviceHandle::new("rct-1".parse()?, "ika_rct_digital", vec![stirring], states);
 //! let cell = Cell::new("demo", [handle])?;
@@ -98,8 +104,11 @@ pub struct DeviceDescription {
     pub id: DeviceId,
     /// The kind of device, as `ika_rct_digital`.
     pub kind: &'static str,
-    /// Whether clients can use the device now; the rest is fixed while the gateway runs.
+    /// Whether clients can use the device now.
     pub availability: Availability,
+    /// Whether commands that start the device are refused until a person confirms it is safe, as
+    /// [`DeviceState::needs_confirmation`](crate::actor::DeviceState::needs_confirmation) says.
+    pub needs_confirmation: bool,
     /// What the device can do, with its limits, whether or not it is available.
     pub capabilities: Vec<Capability>,
 }
@@ -113,11 +122,15 @@ impl Cell {
             devices: self
                 .devices
                 .values()
-                .map(|device| DeviceDescription {
-                    id: device.id().clone(),
-                    kind: device.kind(),
-                    availability: device.state().availability,
-                    capabilities: device.capabilities().to_vec(),
+                .map(|device| {
+                    let state = device.state();
+                    DeviceDescription {
+                        id: device.id().clone(),
+                        kind: device.kind(),
+                        availability: state.availability,
+                        needs_confirmation: state.needs_confirmation,
+                        capabilities: device.capabilities().to_vec(),
+                    }
                 })
                 .collect(),
         }
@@ -165,6 +178,7 @@ mod tests {
             let (_, state) = watch::channel(DeviceState {
                 at: SystemTime::UNIX_EPOCH,
                 availability: *availability,
+                needs_confirmation: false,
                 states: Vec::new(),
             });
             DeviceHandle::new(id, "ika_rct_digital", capabilities.clone(), state)
@@ -211,6 +225,7 @@ mod tests {
                 id: "rct-1".parse().expect("a valid ID"),
                 kind: "ika_rct_digital",
                 availability: Availability::Unavailable,
+                needs_confirmation: false,
                 capabilities: vec![heating(), stirring()],
             }]
         );

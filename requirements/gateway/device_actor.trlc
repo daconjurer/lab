@@ -135,7 +135,37 @@ Requirements.Gateway_Requirement served {
   title     = "an available device carries out requests"
   shape     = Requirements.Shape.Operation_Contract
   ears      = Requirements.Ears.State_Driven
-  statement = "While the device is available, the actor carries out every request it receives on the device, and answers it with the driver's result."
+  statement = "While the device is available, the actor carries out every request it receives on the device, except the starts that `device_actor.start_refused` refuses, and answers it with the driver's result."
+}
+
+// Safety: a gateway that was down cannot know what happened to the device meanwhile.
+Requirements.Gateway_Requirement confirmed_at_start {
+  title     = "every device needs a person's confirmation when the gateway starts"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Event_Driven
+  category  = Requirements.Category.Safety
+  tier      = Requirements.Tier.Invariant
+  statement = "When the gateway starts, every device, with or without a comms watchdog, is published as needing confirmation."
+}
+
+// Safety: when in doubt, the device is not started.
+Requirements.Gateway_Requirement start_refused {
+  title     = "a device that needs confirmation is not started"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.State_Driven
+  category  = Requirements.Category.Safety
+  tier      = Requirements.Tier.Invariant
+  statement = "While the device is available and needs confirmation, every request that starts heating or stirring fails with `CapabilityError::NeedsConfirmation` and sends nothing to the device, and the actor still carries out reads and the requests that stop heating and stirring."
+}
+
+Requirements.Gateway_Requirement confirmed {
+  title     = "only a person's confirmation lets a device be started"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Event_Driven
+  category  = Requirements.Category.Safety
+  tier      = Requirements.Tier.Invariant
+  statement = '''When a person's confirmation that the device is safe arrives while it is available, the actor publishes it as no longer needing confirmation, and carries out the starts that follow; while the device is unavailable, the confirmation fails with `CapabilityError::Unavailable` and changes nothing.
+    Reconnecting never confirms a device.'''
 }
 
 Requirements.Gateway_Requirement lost {
@@ -189,7 +219,7 @@ Requirements.Gateway_Requirement panic {
   ears      = Requirements.Ears.Unwanted_Behaviour
   category  = Requirements.Category.Fault_Tolerance
   tier      = Requirements.Tier.Invariant
-  statement = "If the actor panics, whatever its availability and during any call to the driver, then the request under way, if any, fails with `CapabilityError::Unavailable`, the device is published as unavailable, and a new actor connects to it and serves the same handles."
+  statement = "If the actor panics, whatever its availability and during any call to the driver, then the request under way, if any, fails with `CapabilityError::Unavailable`, the device is published as unavailable, and a new actor connects to it and serves the same handles, needing a person's confirmation only if the last one did."
 }
 
 Requirements.Gateway_Requirement stopped {

@@ -30,7 +30,7 @@ Each entry runs from a clean clone with the command under it.
   cargo test -p lab-drivers --test ika_rct_digital_conformance --test tricontinent_c3000mp_conformance
   ```
 
-- **Gateway device actor:** the gateway runs the devices listed in a cell's `cell.toml`, one actor each, which polls the device, keeps its watchdog armed and rides out short faults; tested against the simulator and traced to its requirements.
+- **Gateway device actor:** the gateway runs the devices listed in a cell's `cell.toml`, one actor each, which polls the device, keeps its watchdog armed, rides out short faults, and starts the device only once a person confirms that it is safe; tested against the simulator and traced to its requirements.
 
   ```sh
   cargo test -p lab-gateway

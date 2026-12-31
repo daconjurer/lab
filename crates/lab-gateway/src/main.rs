@@ -108,16 +108,30 @@ async fn simulator_clock(_addr: &str) -> Result<Clock, String> {
     Err("this gateway was built without the sim feature, so it runs only on the real clock".into())
 }
 
-/// Prints each change of the device's availability.
+/// Prints each change of the device's availability, and of whether it needs a person's confirmation.
 async fn report_availability(device: DeviceHandle) {
     let mut states = device.states();
     let mut availability = states.borrow_and_update().availability;
+    let mut needs_confirmation = false;
     while let Ok(state) = states
-        .wait_for(|state| state.availability != availability)
+        .wait_for(|state| {
+            state.availability != availability || state.needs_confirmation != needs_confirmation
+        })
         .await
     {
-        availability = state.availability;
-        eprintln!("lab-gateway: device {} is {availability}", device.id());
+        if state.needs_confirmation != needs_confirmation {
+            needs_confirmation = state.needs_confirmation;
+            let change = if needs_confirmation {
+                "needs confirmation: it is not started until a person confirms it is safe"
+            } else {
+                "can be started: a person confirmed it is safe"
+            };
+            eprintln!("lab-gateway: device {} {change}", device.id());
+        }
+        if state.availability != availability {
+            availability = state.availability;
+            eprintln!("lab-gateway: device {} is {availability}", device.id());
+        }
     }
 }
 

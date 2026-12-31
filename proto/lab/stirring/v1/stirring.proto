@@ -19,6 +19,8 @@ service Stirring {
   // Sets the target and starts stirring at it; stirring already on moves to the new speed.
   // It is answered once the device has the target, not once the stirrer turns at it.
   // DEVICE_UNAVAILABLE leaves it unknown whether the device took the target; setting it again is safe.
+  // DEVICE_NEEDS_CONFIRMATION refuses it until a person has checked the device and confirmed it with the cell's
+  // ConfirmSafe, so do not retry it.
   rpc SetTargetSpeed(SetTargetSpeedRequest) returns (SetTargetSpeedResponse);
   // Stops stirring; the device keeps its target speed.
   // It is answered once the stop was sent, which not every device can confirm.
