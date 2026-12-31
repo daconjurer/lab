@@ -95,9 +95,14 @@ fn messages<M: Message + Default>(file: &[u8], topic: &str) -> Vec<(u64, M)> {
 async fn a_recording_has_each_reading_once_and_a_lost_device_when_it_was_lost() {
     let clock = clock();
     let directory = directory("outage");
-    let mut telemetry = Telemetry::start("demo", clock, None, Some(&directory))
-        .await
-        .expect("the recording starts");
+    let mut telemetry = Telemetry::start(
+        &"demo".parse().expect("a valid ID"),
+        clock,
+        None,
+        Some(&directory),
+    )
+    .await
+    .expect("the recording starts");
     let path = telemetry.recording().expect("a recording").to_owned();
     assert_eq!(path, directory.join("demo-1000.mcap"));
     let (publisher, handle) = device(available(clock.timestamp(), 60));
@@ -159,9 +164,14 @@ async fn a_recording_has_each_reading_once_and_a_lost_device_when_it_was_lost() 
 async fn a_gateway_killed_outright_leaves_all_but_the_last_minute() {
     let clock = clock();
     let directory = directory("killed");
-    let mut telemetry = Telemetry::start("demo", clock, None, Some(&directory))
-        .await
-        .expect("the recording starts");
+    let mut telemetry = Telemetry::start(
+        &"demo".parse().expect("a valid ID"),
+        clock,
+        None,
+        Some(&directory),
+    )
+    .await
+    .expect("the recording starts");
     let (_publisher, handle) = device(available(clock.timestamp(), 60));
     telemetry.follow(&handle);
     clock.sleep(Duration::from_secs(61)).await;
@@ -183,7 +193,13 @@ async fn an_existing_recording_is_not_overwritten() {
     let directory = directory("existing");
     let path = directory.join("demo-1000.mcap");
     std::fs::write(&path, "an earlier run").expect("the directory is writable");
-    let started = Telemetry::start("demo", clock(), None, Some(&directory)).await;
+    let started = Telemetry::start(
+        &"demo".parse().expect("a valid ID"),
+        clock(),
+        None,
+        Some(&directory),
+    )
+    .await;
     let error = started.err().expect("the recording is refused");
     assert!(error.contains("demo-1000.mcap"), "{error}");
     assert_eq!(read(&path), "an earlier run");
@@ -197,9 +213,14 @@ fn read(path: &Path) -> String {
 async fn the_live_view_offers_the_device_s_topics_and_the_cell_s_time() {
     let clock = clock();
     let any_port = "127.0.0.1:0".parse().expect("an address");
-    let mut telemetry = Telemetry::start("demo", clock, Some(any_port), None)
-        .await
-        .expect("the live view starts");
+    let mut telemetry = Telemetry::start(
+        &"demo".parse().expect("a valid ID"),
+        clock,
+        Some(any_port),
+        None,
+    )
+    .await
+    .expect("the live view starts");
     let (_publisher, handle) = device(available(clock.timestamp(), 60));
     telemetry.follow(&handle);
 

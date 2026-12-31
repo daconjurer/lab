@@ -76,7 +76,7 @@ async fn start(pki: &Pki) -> Running {
         vec![heating],
         states,
     );
-    let cell = Cell::new("demo", [handle]).expect("one device");
+    let cell = Cell::new("demo".parse().expect("a valid ID"), [handle]).expect("one device");
     let tls = Tls::from_pem(
         pki.certificate.clone().into_bytes(),
         pki.key.clone().into_bytes(),

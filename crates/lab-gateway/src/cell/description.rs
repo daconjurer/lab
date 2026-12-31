@@ -31,11 +31,11 @@
 //!     states: Vec::new(),
 //! });
 //! let handle = DeviceHandle::new("rct-1".parse()?, "ika_rct_digital", vec![heating], state);
-//! let cell = Cell::new("demo", [handle])?;
+//! let cell = Cell::new("demo".parse()?, [handle])?;
 //!
 //! let description = cell.describe();
 //!
-//! assert_eq!(description.id, "demo");
+//! assert_eq!(description.id.as_str(), "demo");
 //! let device = &description.devices[0];
 //! assert_eq!(device.id.as_str(), "rct-1");
 //! assert_eq!(device.kind, "ika_rct_digital");
@@ -63,7 +63,7 @@
 //! let state = |availability| DeviceState { at: SystemTime::UNIX_EPOCH, availability, states: Vec::new() };
 //! let (publisher, states) = watch::channel(state(Availability::Available));
 //! let handle = DeviceHandle::new("rct-1".parse()?, "ika_rct_digital", vec![stirring], states);
-//! let cell = Cell::new("demo", [handle])?;
+//! let cell = Cell::new("demo".parse()?, [handle])?;
 //!
 //! // The actor gives the device up.
 //! publisher.send_replace(state(Availability::Unavailable));
@@ -77,13 +77,13 @@
 
 use lab_capabilities::Capability;
 
-use super::{Availability, Cell, DeviceId};
+use super::{Availability, Cell, CellId, DeviceId};
 
 /// A cell, as it advertises itself.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CellDescription {
     /// The cell's name.
-    pub id: String,
+    pub id: CellId,
     /// Every device the cell runs, ordered by ID.
     pub devices: Vec<DeviceDescription>,
 }
@@ -166,7 +166,7 @@ mod tests {
             });
             DeviceHandle::new(id, "ika_rct_digital", capabilities.clone(), state)
         });
-        Cell::new("demo", handles).expect("the IDs differ")
+        Cell::new("demo".parse().expect("a valid ID"), handles).expect("the IDs differ")
     }
 
     #[test]
@@ -178,7 +178,7 @@ mod tests {
 
         let description = cell.describe();
 
-        assert_eq!(description.id, "demo");
+        assert_eq!(description.id.as_str(), "demo");
         let ids: Vec<_> = description.devices.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(ids, ["rct-1", "rct-2"]);
     }

@@ -29,7 +29,7 @@ use lab_capabilities::stirring::v1::StirringState;
 use lab_clock::Clock;
 use tokio::task::JoinSet;
 
-use crate::cell::{self, DeviceHandle, DeviceState};
+use crate::cell::{self, CellId, DeviceHandle, DeviceState};
 
 /// How often the recording is written out to its file, on the cell's clock: what a gateway that is killed outright can
 /// lose of it.
@@ -41,7 +41,7 @@ type Recording = McapWriterHandle<BufWriter<File>>;
 ///
 /// Dropping it closes the recording without reporting an error; [`stop`](Self::stop) reports it.
 pub struct Telemetry {
-    cell: String,
+    cell: CellId,
     clock: Clock,
     context: Arc<Context>,
     live: Option<Arc<WebSocketServerHandle>>,
@@ -56,7 +56,7 @@ impl Telemetry {
     ///
     /// The live view has no TLS and no authentication, so its address should not be reachable from outside the cell.
     pub async fn start(
-        cell: &str,
+        cell: &CellId,
         clock: Clock,
         live: Option<SocketAddr>,
         recordings: Option<&Path>,
@@ -86,7 +86,7 @@ impl Telemetry {
             tasks.spawn(write_out(path.clone(), Arc::clone(recording), clock));
         }
         Ok(Self {
-            cell: cell.to_owned(),
+            cell: cell.clone(),
             clock,
             context,
             live,
@@ -148,7 +148,7 @@ impl Telemetry {
 
 /// Creates the recording's file in `directory`, with the cell's ID in its metadata.
 fn record(
-    cell: &str,
+    cell: &CellId,
     clock: Clock,
     context: &Arc<Context>,
     directory: &Path,
@@ -163,7 +163,7 @@ fn record(
         .context(context)
         .create_new_buffered_file(&path)
         .map_err(failed)?;
-    let metadata = BTreeMap::from([("id".to_owned(), cell.to_owned())]);
+    let metadata = BTreeMap::from([("id".to_owned(), cell.to_string())]);
     recording.write_metadata("cell", metadata).map_err(failed)?;
     Ok((path, Arc::new(recording)))
 }

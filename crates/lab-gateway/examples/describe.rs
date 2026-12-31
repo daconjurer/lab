@@ -44,7 +44,7 @@ async fn main() -> Result<(), String> {
         let _ = clock.timeout(ANSWER, answered).await;
     }
 
-    print(&Cell::new(&config.id, devices)?.describe());
+    print(&Cell::new(config.id, devices)?.describe());
     Ok(())
 }
 

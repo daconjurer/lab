@@ -25,7 +25,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use lab_clock::Clock;
-use lab_gateway::cell::{Cell, DeviceHandle};
+use lab_gateway::cell::{Cell, CellId, DeviceHandle};
 use lab_gateway::config::CellConfig;
 use lab_gateway::telemetry::Telemetry;
 use tokio::signal::unix::{SignalKind, signal};
@@ -73,7 +73,7 @@ async fn run() -> Result<(), String> {
         reports.spawn(report_availability(device.clone()));
         telemetry.follow(device);
     }
-    let cell = Cell::new(&config.id, devices)?;
+    let cell = Cell::new(config.id, devices)?;
 
     #[cfg(feature = "cell-api")]
     {
@@ -118,7 +118,7 @@ fn stop_requested() -> Result<impl Future<Output = ()>, String> {
 }
 
 /// The cell's telemetry, as the environment asks for it.
-async fn telemetry(cell: &str, clock: Clock) -> Result<Telemetry, String> {
+async fn telemetry(cell: &CellId, clock: Clock) -> Result<Telemetry, String> {
     let live = match variable("GATEWAY_FOXGLOVE_PORT")? {
         Some(port) => {
             let port = port
