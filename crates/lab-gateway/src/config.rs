@@ -13,16 +13,17 @@ use lab_clock::Clock;
 use serde::de::Error;
 use serde::{Deserialize, Deserializer};
 
-use crate::cell::DeviceHandle;
 use crate::cell::actor::DeviceTask;
+use crate::cell::{CellId, DeviceHandle};
 use crate::devices::DeviceConfig;
 
 /// A whole `cell.toml`: one cell, served by one gateway.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CellConfig {
-    /// The cell's name.
-    pub id: String,
+    /// The cell's name, by the same rule as a device's: ASCII letters, digits, `-` and `_`.
+    #[serde(deserialize_with = "parsed")]
+    pub id: CellId,
     /// The cell's devices, one `[[device]]` table each; at least one.
     #[serde(rename = "device")]
     pub devices: Vec<DeviceConfig>,
@@ -32,9 +33,6 @@ impl CellConfig {
     /// Parses a `cell.toml`; the error names what is at fault.
     pub fn from_toml(text: &str) -> Result<Self, String> {
         let cell: Self = toml::from_str(text).map_err(|e| e.to_string().trim_end().to_owned())?;
-        if cell.id.trim().is_empty() {
-            return Err("the cell's id is empty".into());
-        }
         if cell.devices.is_empty() {
             return Err("the cell has no devices".into());
         }
@@ -111,6 +109,9 @@ mod tests {
         ] {
             assert!(CellConfig::from_toml(text).is_err(), "{text:?}");
         }
+        let error = CellConfig::from_toml("id = \"my cell/1\"\ndevice = []");
+        let error = error.expect_err("the ID is refused");
+        assert!(error.contains("\"my cell/1\" is not a cell ID"), "{error}");
     }
 
     #[test]
@@ -142,7 +143,7 @@ mod tests {
         fn the_demo_cell_parses() {
             let cell = CellConfig::from_toml(include_str!("../../../cells/demo/cell.toml"))
                 .expect("the demo cell is valid");
-            assert_eq!(cell.id, "demo");
+            assert_eq!(cell.id.as_str(), "demo");
             let [device] = cell.devices.as_slice() else {
                 panic!("the demo cell has one device");
             };

@@ -1,0 +1,74 @@
+{
+  "configById": {
+    "Plot!heating": {
+      "foxglovePanelTitle": "Heating (°C)",
+      "paths": [
+        { "value": "/demo/rct-1/heating.temperature_c", "label": "Measured", "color": "#e8590c", "enabled": true, "timestampMethod": "receiveTime" },
+        { "value": "/demo/rct-1/heating.target_c", "label": "Target", "color": "#868e96", "enabled": true, "timestampMethod": "receiveTime" }
+      ],
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "yAxisLabel": "°C",
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 240
+    },
+    "Plot!stirring": {
+      "foxglovePanelTitle": "Stirring (rpm)",
+      "paths": [
+        { "value": "/demo/rct-1/stirring.speed_rpm", "label": "Measured", "color": "#1c7ed6", "enabled": true, "timestampMethod": "receiveTime" },
+        { "value": "/demo/rct-1/stirring.target_rpm", "label": "Target", "color": "#868e96", "enabled": true, "timestampMethod": "receiveTime" }
+      ],
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "yAxisLabel": "rpm",
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 240
+    },
+    "StateTransitions!availability": {
+      "foxglovePanelTitle": "Availability over time",
+      "isSynced": true,
+      "paths": [
+        { "value": "/demo/rct-1/availability.availability", "label": "rct-1", "enabled": true, "timestampMethod": "receiveTime" }
+      ]
+    },
+    "Indicator!availability": {
+      "foxglovePanelTitle": "rct-1",
+      "path": "/demo/rct-1/availability.availability",
+      "style": "background",
+      "fallbackColor": "#868e96",
+      "fallbackLabel": "No data",
+      "rules": [
+        { "operator": "=", "rawValue": "0", "color": "#2f9e44", "label": "Available" },
+        { "operator": "=", "rawValue": "1", "color": "#f08c00", "label": "Recovering" },
+        { "operator": "=", "rawValue": "2", "color": "#e03131", "label": "Unavailable" }
+      ]
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": { "speed": 1 },
+  "layout": {
+    "direction": "column",
+    "first": "Plot!heating",
+    "second": {
+      "direction": "column",
+      "first": "Plot!stirring",
+      "second": {
+        "direction": "row",
+        "first": "Indicator!availability",
+        "second": "StateTransitions!availability",
+        "splitPercentage": 20
+      },
+      "splitPercentage": 65
+    },
+    "splitPercentage": 42
+  }
+}

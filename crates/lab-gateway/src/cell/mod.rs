@@ -23,33 +23,73 @@ pub use handle::{DeviceHandle, HeatingHandle, HeatingRequests, StirringHandle, S
 /// The cell the gateway runs: its name and its devices.
 #[derive(Debug, Clone)]
 pub struct Cell {
-    id: String,
+    id: CellId,
     devices: BTreeMap<DeviceId, DeviceHandle>,
 }
 
 impl Cell {
-    /// The cell `id`, of `devices`, whose actors run elsewhere; two devices with one ID are refused.
-    pub fn new(id: &str, devices: impl IntoIterator<Item = DeviceHandle>) -> Result<Self, String> {
+    /// Creates the cell `id` from the handles of its devices, whose actors run elsewhere.
+    ///
+    /// Fails if two devices have the same ID.
+    pub fn new(
+        id: CellId,
+        devices: impl IntoIterator<Item = DeviceHandle>,
+    ) -> Result<Self, String> {
         let mut by_id = BTreeMap::new();
         for device in devices {
             if let Some(device) = by_id.insert(device.id().clone(), device) {
                 return Err(format!("two devices have the ID {}", device.id()));
             }
         }
-        Ok(Self {
-            id: id.to_owned(),
-            devices: by_id,
-        })
+        Ok(Self { id, devices: by_id })
     }
 
     /// The cell's name.
-    pub fn id(&self) -> &str {
+    pub fn id(&self) -> &CellId {
         &self.id
     }
 }
 
-/// The cell's name for a device, as `rct-1`: one or more ASCII letters, digits, `-` and `_`, so it can be part of a
-/// telemetry topic or an API call as it is.
+/// The one rule for a cell's and a device's ID, `kind` saying which: one or more ASCII letters, digits, `-` and `_`, so
+/// it can be part of a telemetry topic, a file name or an API call as it is.
+fn check_id(kind: &'static str, id: &str) -> Result<String, InvalidId> {
+    let allowed = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if !id.is_empty() && id.chars().all(allowed) {
+        Ok(id.to_owned())
+    } else {
+        Err(InvalidId {
+            kind,
+            id: id.to_owned(),
+        })
+    }
+}
+
+/// A cell's name, as `demo`: one or more ASCII letters, digits, `-` and `_`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CellId(String);
+
+impl CellId {
+    /// The ID as text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for CellId {
+    type Err = InvalidId;
+
+    fn from_str(id: &str) -> Result<Self, Self::Err> {
+        check_id("cell", id).map(Self)
+    }
+}
+
+impl fmt::Display for CellId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The cell's name for a device, as `rct-1`, by the same rule as a [`CellId`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DeviceId(String);
 
@@ -68,15 +108,10 @@ impl Borrow<str> for DeviceId {
 }
 
 impl FromStr for DeviceId {
-    type Err = InvalidDeviceId;
+    type Err = InvalidId;
 
     fn from_str(id: &str) -> Result<Self, Self::Err> {
-        let allowed = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-        if !id.is_empty() && id.chars().all(allowed) {
-            Ok(Self(id.to_owned()))
-        } else {
-            Err(InvalidDeviceId(id.to_owned()))
-        }
+        check_id("device", id).map(Self)
     }
 }
 
@@ -86,21 +121,24 @@ impl fmt::Display for DeviceId {
     }
 }
 
-/// Text that is not a [`DeviceId`].
+/// Text that is not a [`CellId`] or a [`DeviceId`], whichever it was read as.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InvalidDeviceId(String);
+pub struct InvalidId {
+    kind: &'static str,
+    id: String,
+}
 
-impl fmt::Display for InvalidDeviceId {
+impl fmt::Display for InvalidId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{:?} is not a device ID: use ASCII letters, digits, \"-\" and \"_\"",
-            self.0
+            "{:?} is not a {} ID: use ASCII letters, digits, \"-\" and \"_\"",
+            self.id, self.kind
         )
     }
 }
 
-impl Error for InvalidDeviceId {}
+impl Error for InvalidId {}
 
 /// Whether clients can use a device through its actor: a policy over whether it answers, which an open connection
 /// alone does not show, and not the connection itself, which the transport calls its link.
@@ -144,6 +182,7 @@ mod tests {
 
     #[test]
     fn a_cell_refuses_two_devices_with_one_id() {
+        let demo: CellId = "demo".parse().expect("a valid ID");
         let handle = |id: &str| {
             let (_, state) = watch::channel(DeviceState {
                 at: SystemTime::UNIX_EPOCH,
@@ -158,29 +197,34 @@ mod tests {
             )
         };
         assert_eq!(
-            Cell::new("demo", [handle("rct-1"), handle("rct-2")])
+            Cell::new(demo.clone(), [handle("rct-1"), handle("rct-2")])
                 .map(|c| c.describe().devices.len()),
             Ok(2)
         );
         assert_eq!(
-            Cell::new("demo", [handle("rct-1"), handle("rct-1")]).map(|_| ()),
+            Cell::new(demo, [handle("rct-1"), handle("rct-1")]).map(|_| ()),
             Err("two devices have the ID rct-1".to_owned())
         );
     }
 
     #[test]
-    fn a_device_id_is_ascii_letters_digits_dashes_and_underscores() {
+    fn an_id_is_ascii_letters_digits_dashes_and_underscores() {
         for id in ["rct-1", "RCT_2", "7"] {
             let parsed: DeviceId = id.parse().expect("a valid ID");
             assert_eq!(parsed.as_str(), id);
             assert_eq!(parsed.to_string(), id);
+            let parsed: CellId = id.parse().expect("a valid ID");
+            assert_eq!(parsed.as_str(), id);
+            assert_eq!(parsed.to_string(), id);
         }
         for id in ["", "rct/1", "rct 1", "rct-1\n", "rührer"] {
-            assert_eq!(
-                id.parse::<DeviceId>(),
-                Err(InvalidDeviceId(id.to_owned())),
-                "{id:?}"
-            );
+            let message = |kind| {
+                format!("{id:?} is not a {kind} ID: use ASCII letters, digits, \"-\" and \"_\"")
+            };
+            let error = id.parse::<DeviceId>().expect_err("the ID is refused");
+            assert_eq!(error.to_string(), message("device"));
+            let error = id.parse::<CellId>().expect_err("the ID is refused");
+            assert_eq!(error.to_string(), message("cell"));
         }
     }
 }

@@ -86,6 +86,8 @@ fn gateway(vars: &[(&str, &str)]) -> Command {
         .env_remove("GATEWAY_TLS_KEY")
         .env_remove("GATEWAY_CELL_API_ADDR")
         .env_remove("GATEWAY_CELL_API_PORT")
+        .env_remove("GATEWAY_FOXGLOVE_PORT")
+        .env_remove("GATEWAY_MCAP_DIR")
         .envs(vars.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -365,6 +367,80 @@ async fn a_client_heats_and_stirs_a_device_by_its_id() {
         .timeout(EVENTUALLY, stopped)
         .await
         .expect("the device stops");
+}
+
+/// What an operator does with a run: watches it live, stops the gateway as a container does, and opens the recording.
+#[cfg(feature = "sim")]
+#[tokio::test]
+async fn a_gateway_told_to_stop_leaves_a_complete_recording() {
+    let (_sim, path, control) = simulated("recording").await;
+    let recordings = std::env::temp_dir().join(format!("lab-gateway-{}-mcap", std::process::id()));
+    std::fs::create_dir_all(&recordings).expect("the temporary directory is writable");
+    let mut vars = vec![
+        ("GATEWAY_CELL", path.to_str().expect("the path is UTF-8")),
+        ("GATEWAY_CLOCK", &control),
+        ("GATEWAY_FOXGLOVE_PORT", "0"),
+        (
+            "GATEWAY_MCAP_DIR",
+            recordings.to_str().expect("the path is UTF-8"),
+        ),
+    ];
+    #[cfg(feature = "cell-api")]
+    let api = CellApi::new("recording");
+    #[cfg(feature = "cell-api")]
+    vars.extend(api.vars());
+    let mut child = gateway(&vars).spawn().expect("the gateway runs");
+    let mut stderr = BufReader::new(child.stderr.take().expect("stderr is piped")).lines();
+    line_starting(
+        &mut stderr,
+        "lab-gateway: live view on ws://127.0.0.1:",
+        false,
+    )
+    .await;
+    let recording = line_starting(&mut stderr, "lab-gateway: recording to ", false).await;
+    let available = format!("lab-gateway: device {ID} is available");
+    expect_line(&mut stderr, &available).await;
+
+    let id = child.id().expect("the gateway runs").to_string();
+    let killed = Command::new("kill").args(["-TERM", &id]).status().await;
+    assert!(killed.expect("kill runs").success());
+    let status = Clock::real()
+        .timeout(EVENTUALLY, child.wait())
+        .await
+        .expect("the gateway stops")
+        .expect("the gateway ran");
+    assert!(status.success(), "{status}");
+
+    let file = std::fs::read(&recording).expect("the recording is there");
+    let summary = mcap::Summary::read(&file).expect("the recording is complete");
+    let summary = summary.expect("the recording has a summary");
+    let mut topics: Vec<_> = summary.channels.values().map(|c| c.topic.clone()).collect();
+    topics.sort();
+    assert_eq!(
+        topics,
+        ["availability", "heating", "stirring"].map(|topic| format!("/test/{ID}/{topic}"))
+    );
+}
+
+#[cfg(feature = "sim")]
+#[tokio::test]
+async fn telemetry_that_cannot_start_stops_startup_naming_the_setting() {
+    let path = cell_file("telemetry", &cell("127.0.0.1:9", ""));
+    #[cfg(feature = "cell-api")]
+    let api = CellApi::new("telemetry");
+    for (name, value, named) in [
+        ("GATEWAY_FOXGLOVE_PORT", "http", "GATEWAY_FOXGLOVE_PORT"),
+        ("GATEWAY_MCAP_DIR", "/no/such/dir", "/no/such/dir/test-"),
+    ] {
+        let mut vars = vec![
+            ("GATEWAY_CELL", path.to_str().expect("the path is UTF-8")),
+            (name, value),
+        ];
+        #[cfg(feature = "cell-api")]
+        vars.extend(api.vars());
+        let stderr = refused(&vars).await;
+        assert!(stderr.contains(named), "{stderr}");
+    }
 }
 
 #[cfg(feature = "cell-api")]

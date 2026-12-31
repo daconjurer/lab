@@ -3,6 +3,12 @@
 //! - `GATEWAY_CELL`: the path of the cell's `cell.toml`.
 //! - `GATEWAY_CLOCK`: `host:port` of the simulator's control port, to run on its clock; unset, the clock is real.
 //!   Only a gateway built with the `sim` feature takes it; any other refuses to start with it set.
+//! - `GATEWAY_FOXGLOVE_PORT`: the port of the live view for Foxglove, on `127.0.0.1` only, since it has no TLS; 8765 is
+//!   what Foxglove expects, and unset, there is no live view.
+//! - `GATEWAY_MCAP_DIR`: an existing directory to record the devices' states in, one MCAP file per start of the gateway;
+//!   unset, nothing is recorded.
+//!
+//! SIGINT and SIGTERM stop it, completing the recording; the devices are left to their watchdogs.
 //!
 //! A gateway built with the `cell-api` feature serves the cell API over TLS, and reads:
 //!
@@ -11,25 +17,39 @@
 //! - `GATEWAY_CELL_API_ADDR` and `GATEWAY_CELL_API_PORT`: the IP address and port it listens on, `127.0.0.1` and
 //!   `50051` unless set.
 
-use std::convert::Infallible;
 use std::env::{self, VarError};
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::process::ExitCode;
+#[cfg(feature = "cell-api")]
+use std::time::Duration;
 
 use lab_clock::Clock;
-use lab_gateway::cell::{Cell, DeviceHandle};
+use lab_gateway::cell::{Cell, CellId, DeviceHandle};
 use lab_gateway::config::CellConfig;
+use lab_gateway::telemetry::Telemetry;
+use tokio::signal::unix::{SignalKind, signal};
 use tokio::task::JoinSet;
+
+/// How long calls in flight have to finish once the gateway is told to stop: less than the 10 s a container's stop
+/// allows before it kills the process, so the recording is completed.
+#[cfg(feature = "cell-api")]
+const DRAIN: Duration = Duration::from_secs(5);
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let Err(error) = run().await;
-    eprintln!("lab-gateway: {error}");
-    ExitCode::FAILURE
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("lab-gateway: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
-/// Runs until killed, which leaves the devices to their watchdogs; returns only on a startup error, which the
-/// `Infallible` success type spells out.
-async fn run() -> Result<Infallible, String> {
+/// Runs until told to stop, which leaves the devices to their watchdogs, or until it cannot start or go on.
+async fn run() -> Result<(), String> {
+    let stop = stop_requested()?;
     let path = variable("GATEWAY_CELL")?.ok_or("GATEWAY_CELL must be the path of a cell.toml")?;
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
     let config = CellConfig::from_toml(&text).map_err(|e| format!("{path}: {e}"))?;
@@ -43,6 +63,7 @@ async fn run() -> Result<Infallible, String> {
     // Before any device starts, so a bad setting stops the gateway before it touches one.
     #[cfg(feature = "cell-api")]
     let (listener, tls) = cell_api_settings().await?;
+    let mut telemetry = telemetry(&config.id, clock).await?;
 
     // Dropping a task stops its device's actor, so they are kept for the process's life.
     let (devices, _tasks) = config.spawn(clock)?;
@@ -50,21 +71,72 @@ async fn run() -> Result<Infallible, String> {
     for device in &devices {
         eprintln!("lab-gateway: device {} ({})", device.id(), device.kind());
         reports.spawn(report_availability(device.clone()));
+        telemetry.follow(device);
     }
-    let cell = Cell::new(&config.id, devices)?;
+    let cell = Cell::new(config.id, devices)?;
 
     #[cfg(feature = "cell-api")]
     {
         use lab_gateway::servers::cell_api;
-        let never = std::future::pending();
-        cell_api::serve(listener, tls, cell, never)
-            .await
-            .map_err(|e| format!("the cell API stopped: {e}"))?;
+        let (stop_api, api_stops) = tokio::sync::oneshot::channel::<()>();
+        let mut api = std::pin::pin!(cell_api::serve(listener, tls, cell, async {
+            let _ = api_stops.await;
+        }));
+        tokio::select! {
+            result = &mut api => {
+                let cause = result.err().unwrap_or_else(|| "without an error".into());
+                return Err(format!("the cell API stopped: {cause}"));
+            }
+            () = stop => {}
+        }
+        drop(stop_api);
+        // Calls that outlast it are cut off, as they were when the gateway was killed.
+        let _ = Clock::real().timeout(DRAIN, api).await;
     }
     // Without the cell API, nothing serves the cell yet.
     #[cfg(not(feature = "cell-api"))]
-    let _cell = cell;
-    std::future::pending().await
+    {
+        let _cell = cell;
+        stop.await;
+    }
+    telemetry.stop().await
+}
+
+/// Completes on the first SIGINT or SIGTERM, counted from this call.
+fn stop_requested() -> Result<impl Future<Output = ()>, String> {
+    let listen = |kind| signal(kind).map_err(|e| format!("cannot listen for signals: {e}"));
+    let (mut interrupt, mut terminate) = (
+        listen(SignalKind::interrupt())?,
+        listen(SignalKind::terminate())?,
+    );
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+    })
+}
+
+/// The cell's telemetry, as the environment asks for it.
+async fn telemetry(cell: &CellId, clock: Clock) -> Result<Telemetry, String> {
+    let live = match variable("GATEWAY_FOXGLOVE_PORT")? {
+        Some(port) => {
+            let port = port
+                .parse()
+                .map_err(|_| format!("GATEWAY_FOXGLOVE_PORT: {port:?} is not a port"))?;
+            Some(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+        }
+        None => None,
+    };
+    let recordings = variable("GATEWAY_MCAP_DIR")?.map(PathBuf::from);
+    let telemetry = Telemetry::start(cell, clock, live, recordings.as_deref()).await?;
+    if let Some(port) = telemetry.live_port() {
+        eprintln!("lab-gateway: live view on ws://127.0.0.1:{port}");
+    }
+    if let Some(path) = telemetry.recording() {
+        eprintln!("lab-gateway: recording to {}", path.display());
+    }
+    Ok(telemetry)
 }
 
 /// The cell API's listener, bound, and its certificate and key, read from the environment.

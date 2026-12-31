@@ -147,7 +147,7 @@ pub mod proto {
 /// The description as the cell API sends it: the one place that knows both the core's types and the proto's.
 pub fn to_proto(description: &CellDescription) -> cell_proto::CellDescription {
     cell_proto::CellDescription {
-        id: description.id.clone(),
+        id: description.id.to_string(),
         devices: description
             .devices
             .iter()
@@ -200,7 +200,7 @@ mod tests {
 
     fn cell(devices: Vec<DeviceDescription>) -> CellDescription {
         CellDescription {
-            id: "demo".into(),
+            id: "demo".parse().expect("a valid ID"),
             devices,
         }
     }
