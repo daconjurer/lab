@@ -13,8 +13,7 @@ use lab_capabilities::heating::v1::HeatingState;
 use lab_capabilities::stirring::v1::StirringState;
 use lab_capabilities::{CapabilityError, CapabilityState, WATCHDOG_MARGIN};
 use lab_clock::Clock;
-use lab_gateway::cell::actor::DeviceTask;
-use lab_gateway::cell::{Availability, DeviceHandle, DeviceState, HeatingHandle};
+use lab_gateway::actor::{Availability, DeviceHandle, DeviceState, DeviceTask, HeatingHandle};
 #[cfg(feature = "sim")]
 use lab_gateway::clock::anchored_to;
 use lab_gateway::config::CellConfig;

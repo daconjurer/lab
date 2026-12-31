@@ -17,9 +17,11 @@ use lab_capabilities::{
     WatchdogSettings,
 };
 use lab_clock::{Clock, ClockTime};
-use lab_gateway::cell::actor::{DeviceTask, Driver, StateSettings, spawn};
-use lab_gateway::cell::request::{Handled, Request};
-use lab_gateway::cell::{Availability, DeviceHandle, DeviceState, HeatingHandle};
+use lab_gateway::actor::request::{Handled, Request};
+use lab_gateway::actor::{
+    Availability, DeviceHandle, DeviceState, DeviceTask, Driver, HeatingHandle, StateSettings,
+    spawn,
+};
 use lab_quantities::{Limits, Temperature, Time};
 use tokio::task::JoinSet;
 

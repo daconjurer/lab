@@ -16,7 +16,8 @@ use std::env::{self, VarError};
 use std::process::ExitCode;
 
 use lab_clock::Clock;
-use lab_gateway::cell::{Cell, DeviceHandle};
+use lab_gateway::actor::DeviceHandle;
+use lab_gateway::cell::Cell;
 use lab_gateway::config::CellConfig;
 use tokio::task::JoinSet;
 

@@ -1,4 +1,4 @@
-//! [`DeviceHandle`], the one way to a device from outside the core, and its capabilities, [`Offered`] over its actor.
+//! [`DeviceHandle`], the one way to a device from outside its actor, and its capabilities, [`Offered`] over its actor.
 
 use lab_capabilities::heating::v1::{Heating, HeatingLimits};
 use lab_capabilities::stirring::v1::{Stirring, StirringLimits};
@@ -6,10 +6,10 @@ use lab_capabilities::{Capability, CapabilityError, Offered};
 use lab_quantities::{RotationalSpeed, Temperature};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use super::request::{HeatingRequest, Request, Responder, StirringRequest, unavailable};
-use super::{DeviceId, DeviceState};
+use super::request::{HeatingRequest, Request, Responder, StirringRequest};
+use super::state::{DeviceId, DeviceState, unavailable};
 
-/// A device of the cell, whatever its driver: what it is, what it can do, and its latest state.
+/// A device, whatever its driver: what it is, what it can do, and its latest state.
 ///
 /// Reading any of it is immediate and sends nothing to the device.
 /// [`heating`](Self::heating) and [`stirring`](Self::stirring) command it and read it directly, through its actor.
@@ -27,7 +27,7 @@ impl DeviceHandle {
     /// A handle to the device whose state is published on `state`; `kind` names its driver, as `ika_rct_digital`.
     ///
     /// It has no actor behind it, so commands and direct reads fail as [`Unavailable`](CapabilityError::Unavailable);
-    /// [`spawn`](super::actor::spawn) returns one that has.
+    /// [`spawn`](super::spawn) returns one that has.
     pub fn new(
         id: DeviceId,
         kind: &'static str,
@@ -212,7 +212,7 @@ mod tests {
     use lab_quantities::{Limits, Temperature};
 
     use super::*;
-    use crate::cell::Availability;
+    use crate::actor::Availability;
 
     #[test]
     fn a_handle_tells_what_the_device_is_and_its_latest_state() {

@@ -18,8 +18,9 @@ use tonic::transport::server::TcpIncoming;
 use tonic::transport::{Identity, Server, ServerTlsConfig};
 use tonic::{Request, Response, Status};
 
+use crate::actor::Availability;
+use crate::cell::Cell;
 use crate::cell::description::CellDescription;
-use crate::cell::{Availability, Cell};
 use heating::HeatingService;
 use proto::cell::v1 as cell_proto;
 use proto::heating::v1::heating_server::HeatingServer;
@@ -217,7 +218,7 @@ mod tests {
     #[cfg(feature = "ika-rct-digital")]
     #[test]
     fn the_rct_digital_is_sent_with_every_field_of_its_description() {
-        use crate::cell::actor::Driver;
+        use crate::actor::Driver;
         use lab_drivers::ika::rct_digital::RctDigitalDriver;
 
         let description = cell(vec![device(

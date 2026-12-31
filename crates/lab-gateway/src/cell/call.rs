@@ -10,14 +10,14 @@ use lab_capabilities::stirring::v1::StirringState;
 use lab_capabilities::{CapabilityError, CapabilityState};
 use lab_quantities::{RotationalSpeed, Temperature};
 
-use super::request::unavailable;
-use super::{Cell, DeviceHandle, DeviceId, HeatingHandle, StirringHandle};
+use super::Cell;
+use crate::actor::{DeviceHandle, DeviceId, HeatingHandle, StirringHandle, unavailable};
 
 /// A capability's state, and when it was read from the device, on the cell's clock.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Reading<S> {
     /// When the device was read; it stands still while the device is
-    /// [recovering](super::Availability::Recovering).
+    /// [recovering](crate::actor::Availability::Recovering).
     pub at: SystemTime,
     /// What it reported.
     pub state: S,

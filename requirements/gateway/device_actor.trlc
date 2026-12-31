@@ -3,7 +3,7 @@ import Requirements
 
 Requirements.Document document {
   title = "Device actor"
-  intro = '''What the gateway promises whoever commands a device through it, whatever the device: the device actor in `lab-gateway`, module `cell::actor`, which owns a device's driver, and the `DeviceHandle` that reaches it.
+  intro = '''What the gateway promises whoever commands a device through it, whatever the device: the device actor in `lab-gateway`, module `actor`, which owns a device's driver, and the `DeviceHandle` that reaches it.
     These promises sit above any one device, so they refine nothing.
     Two contracts they rest on are traits' and sit outside these requirements, so they are named where they are used: `Driver`'s, that every call to a driver ends by itself within a bound its device's requirements state, and `CommsWatchdog`'s, that a device whose watchdog is not re-armed in time reaches its own safe state within the timeout plus `WATCHDOG_MARGIN`.
     Comms-loss safety has two layers, and `device_actor.watchdog` and `device_actor.outage` serve the second.

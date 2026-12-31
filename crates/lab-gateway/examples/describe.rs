@@ -19,8 +19,9 @@ use std::time::Duration;
 
 use lab_capabilities::{Capability, heating, stirring};
 use lab_clock::Clock;
+use lab_gateway::actor::Availability;
+use lab_gateway::cell::Cell;
 use lab_gateway::cell::description::CellDescription;
-use lab_gateway::cell::{Availability, Cell};
 use lab_gateway::config::CellConfig;
 
 /// How long each device has to answer before it is described as it is.
