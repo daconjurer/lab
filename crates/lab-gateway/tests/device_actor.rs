@@ -832,6 +832,9 @@ async fn a_connected_device_whose_armings_fail_past_the_timeout_is_not_started()
         .expect("the watchdog is still running");
     run.clock.sleep(seconds(2.0)).await;
     assert_needs_confirmation(heating.set_target_temperature(celsius(80.0)).await);
+    // No one can vouch for a device that is still unwatched.
+    assert_unavailable(run.confirm_safe().await);
+    assert_needs_confirmation(heating.set_target_temperature(celsius(80.0)).await);
     assert_eq!(run.times("set").len(), 1);
     assert_eq!(run.times("connect").len(), 1);
 }
@@ -853,6 +856,28 @@ async fn a_fractional_timeout_is_taken_as_the_whole_seconds_a_device_may_round_i
             "{timeout} s"
         );
     }
+}
+
+/// Confirmed while the device recovers, before its watchdog's timeout was found to have passed.
+/// Verifies: device_actor.confirmed, device_actor.watchdog_ran_out
+#[tokio::test(start_paused = true)]
+async fn a_confirmation_from_before_the_watchdog_ran_out_does_not_count() {
+    let run = Run::start_with(None, settings(4.0, 3.0, 1.0));
+    run.until(Availability::Available).await;
+    run.confirm_safe().await.expect("the confirmation is taken");
+    run.clock.sleep(seconds(1.5)).await;
+    run.connections_fail_after(Some(Duration::ZERO));
+    run.fault("poll", Fault::Lost);
+    run.until(Availability::Recovering).await;
+    let handle = run.handle.clone();
+    let early = tokio::spawn(async move { handle.confirm_safe().await });
+    run.clock.sleep(seconds(2.0)).await;
+    assert_eq!(run.handle.state().availability, Availability::Recovering);
+    run.connections_fail_after(None);
+    run.until(Availability::Available).await;
+
+    assert_unavailable(early.await.expect("the confirmation is answered"));
+    starts_only_once_confirmed(&run).await;
 }
 
 /// Verifies: device_actor.panic

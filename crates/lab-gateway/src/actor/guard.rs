@@ -16,6 +16,8 @@ pub(super) struct SafetyGuard<D> {
     /// `None` for a device without one.
     pub(super) watchdog: Option<Watchdog<D>>,
     confirmed: bool,
+    /// When the watchdog was last found to have possibly run out; a confirmation from before then does not count.
+    ran_out_at: Option<ClockTime>,
 }
 
 impl<D> SafetyGuard<D> {
@@ -25,6 +27,7 @@ impl<D> SafetyGuard<D> {
         Self {
             watchdog,
             confirmed: false,
+            ran_out_at: None,
         }
     }
 
@@ -48,12 +51,23 @@ impl<D> SafetyGuard<D> {
         let ran_out = |watchdog: &Watchdog<D>| watchdog.may_have_run_out(now);
         if self.watchdog.as_ref().is_some_and(ran_out) {
             self.confirmed = false;
+            self.ran_out_at = Some(now);
         }
     }
 
-    /// Opens the guard: a person checked the device, and it is safe to start.
-    pub(super) fn confirm_safe(&mut self) {
+    /// Opens the guard, for a person who said at `asked` that they checked the device and it is safe to start; `now` is
+    /// when the actor got to it.
+    /// Returns whether it counts: not if the watchdog may have run out since, or is still not armed again.
+    pub(super) fn confirm_safe(&mut self, asked: ClockTime, now: ClockTime) -> bool {
+        self.check(now);
+        let unwatched = |watchdog: &Watchdog<D>| watchdog.may_have_run_out(now);
+        if self.watchdog.as_ref().is_some_and(unwatched)
+            || self.ran_out_at.is_some_and(|ran_out_at| asked < ran_out_at)
+        {
+            return false;
+        }
         self.confirmed = true;
+        true
     }
 }
 
@@ -65,7 +79,7 @@ mod tests {
     fn it_is_closed_until_a_person_confirms_the_device() {
         let mut guard = SafetyGuard::<()>::new(None);
         assert!(guard.needs_confirmation());
-        guard.confirm_safe();
+        assert!(guard.confirm_safe(ClockTime::START, ClockTime::START));
         assert!(!guard.needs_confirmation());
     }
 }

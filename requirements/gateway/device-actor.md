@@ -106,7 +106,7 @@ Tests:
 - **Requirement:** If the settings' timeout (30 s), in whole seconds, has passed since the actor sent the last arming of the watchdog that the device answered, then the device needs confirmation from the next time that the device answers an arming or a request that starts it arrives, whether or not the connection was lost, and before a reconnected device is published as available.
   A shorter time leaves it as it was, and so does a panic of the actor.
   The timeout is cut to whole seconds since a device may round it down, by `CommsWatchdog`'s contract.
-- **Verified by:** `a_device_back_after_its_watchdog_s_timeout_is_not_started_until_a_person_confirms_it`, `a_device_back_before_its_watchdog_s_timeout_is_started_at_once`, `a_connected_device_whose_armings_fail_past_the_timeout_is_not_started`, `a_fractional_timeout_is_taken_as_the_whole_seconds_a_device_may_round_it_to` in `crates/lab-gateway/tests/device_actor.rs`; `an_outage_that_trips_the_watchdog_is_noticed_although_the_device_cannot_report_it` in `crates/lab-gateway/tests/ika_rct_digital.rs`.
+- **Verified by:** `a_device_back_after_its_watchdog_s_timeout_is_not_started_until_a_person_confirms_it`, `a_device_back_before_its_watchdog_s_timeout_is_started_at_once`, `a_connected_device_whose_armings_fail_past_the_timeout_is_not_started`, `a_fractional_timeout_is_taken_as_the_whole_seconds_a_device_may_round_it_to`, `a_confirmation_from_before_the_watchdog_ran_out_does_not_count` in `crates/lab-gateway/tests/device_actor.rs`; `an_outage_that_trips_the_watchdog_is_noticed_although_the_device_cannot_report_it` in `crates/lab-gateway/tests/ika_rct_digital.rs`.
 
 <a id="device_actor.whole_requests"></a>
 ## device_actor.whole_requests: a request reaches the device whole, one at a time
@@ -190,9 +190,10 @@ Tests:
 - **Category:** Safety.
 - **Verification tier:** Invariant.
 - **Requirement:** When a person's confirmation that the device is safe arrives while it is available, the actor publishes it as no longer needing confirmation, and carries out the starts that follow; while the device is unavailable, the confirmation fails with `CapabilityError::Unavailable` and changes nothing.
+  So does one given before the actor last found that the watchdog's timeout may have passed ([`device_actor.watchdog_ran_out`](#device_actor.watchdog_ran_out)), or while it still has, since the person cannot have checked the device after that.
   Reconnecting never confirms a device.
   That a person at the device can clear a trip, by the manual's general error procedure (switch off, fix, switch on), is assumed: the manual does not say how Er02 is cleared, and it has not been checked on a real device.
-- **Verified by:** `a_device_is_not_started_until_a_person_confirms_it`, `a_device_without_a_watchdog_is_not_started_until_a_person_confirms_it`, `reconnecting_does_not_confirm_a_device`, `an_unavailable_device_cannot_be_confirmed`, `a_device_back_after_its_watchdog_s_timeout_is_not_started_until_a_person_confirms_it` in `crates/lab-gateway/tests/device_actor.rs`.
+- **Verified by:** `a_device_is_not_started_until_a_person_confirms_it`, `a_device_without_a_watchdog_is_not_started_until_a_person_confirms_it`, `reconnecting_does_not_confirm_a_device`, `an_unavailable_device_cannot_be_confirmed`, `a_device_back_after_its_watchdog_s_timeout_is_not_started_until_a_person_confirms_it`, `a_confirmation_from_before_the_watchdog_ran_out_does_not_count` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.lost"></a>
 ## device_actor.lost: a device that stops answering is recovering, not available

@@ -177,6 +177,7 @@ Requirements.Gateway_Requirement confirmed {
   category  = Requirements.Category.Safety
   tier      = Requirements.Tier.Invariant
   statement = '''When a person's confirmation that the device is safe arrives while it is available, the actor publishes it as no longer needing confirmation, and carries out the starts that follow; while the device is unavailable, the confirmation fails with `CapabilityError::Unavailable` and changes nothing.
+    So does one given before the actor last found that the watchdog's timeout may have passed (`device_actor.watchdog_ran_out`), or while it still has, since the person cannot have checked the device after that.
     Reconnecting never confirms a device.
     That a person at the device can clear a trip, by the manual's general error procedure (switch off, fix, switch on), is assumed: the manual does not say how Er02 is cleared, and it has not been checked on a real device.'''
 }

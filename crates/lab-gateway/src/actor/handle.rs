@@ -3,6 +3,7 @@
 use lab_capabilities::heating::v1::{Heating, HeatingLimits};
 use lab_capabilities::stirring::v1::{Stirring, StirringLimits};
 use lab_capabilities::{Capability, CapabilityError, Offered};
+use lab_clock::Clock;
 use lab_quantities::{RotationalSpeed, Temperature};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -22,6 +23,8 @@ pub struct DeviceHandle {
     capabilities: Vec<Capability>,
     state: watch::Receiver<DeviceState>,
     requests: mpsc::Sender<Message>,
+    /// The actor's clock, for when a confirmation was given.
+    clock: Clock,
 }
 
 impl DeviceHandle {
@@ -42,12 +45,17 @@ impl DeviceHandle {
             capabilities,
             state,
             requests,
+            clock: Clock::real(),
         }
     }
 
-    /// This handle, sending its requests on `requests`.
-    pub(super) fn with_requests(self, requests: mpsc::Sender<Message>) -> Self {
-        Self { requests, ..self }
+    /// This handle, sending its requests on `requests` to an actor on `clock`.
+    pub(super) fn with_actor(self, requests: mpsc::Sender<Message>, clock: Clock) -> Self {
+        Self {
+            requests,
+            clock,
+            ..self
+        }
     }
 
     /// The cell's name for the device.
@@ -94,9 +102,14 @@ impl DeviceHandle {
     }
 
     /// Tells the device's actor that a person checked that the device is safe, so it takes commands that start it.
-    /// It covers the device as it is now, so it is given once the device is available.
+    /// It covers the device as it is now, so it is given once the device is available: one from before the watchdog was
+    /// found to have possibly run out fails as [`Unavailable`](CapabilityError::Unavailable), and has to be given again.
     pub async fn confirm_safe(&self) -> Result<(), CapabilityError> {
-        send(&self.requests, Message::ConfirmSafe).await
+        let asked = self.clock.now();
+        send(&self.requests, |responder| {
+            Message::ConfirmSafe(asked, responder)
+        })
+        .await
     }
 
     /// The limits of the one capability whose limits are `L`, if the device has it: each capability's limits know

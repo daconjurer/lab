@@ -205,12 +205,19 @@ impl<D: Driver> DeviceActor<'_, D> {
                         return request;
                     }
                 }
-                Event::Message(Message::ConfirmSafe(responder)) => {
+                Event::Message(Message::ConfirmSafe(asked, responder)) => {
                     // A caller that gave up may not know it was taken, so its confirmation is not: it can ask again.
                     if !responder.is_closed() {
-                        self.kept.guard.confirm_safe();
+                        let counts = self.kept.guard.confirm_safe(asked, self.clock.now());
                         self.publish_guard();
-                        let _ = responder.send(Ok(()));
+                        let _ = responder.send(if counts {
+                            Ok(())
+                        } else {
+                            Err(CapabilityError::Unavailable(
+                                "its watchdog may have run out since it was confirmed: check it and confirm it again"
+                                    .into(),
+                            ))
+                        });
                     }
                 }
             }
