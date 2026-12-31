@@ -13,8 +13,7 @@ use lab_clock::Clock;
 use serde::de::Error;
 use serde::{Deserialize, Deserializer};
 
-use crate::cell::DeviceHandle;
-use crate::cell::actor::DeviceTask;
+use crate::actor::{DeviceHandle, DeviceTask};
 use crate::devices::DeviceConfig;
 
 /// A whole `cell.toml`: one cell, served by one gateway.

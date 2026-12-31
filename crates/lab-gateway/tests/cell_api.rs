@@ -13,7 +13,8 @@ use std::time::{Duration, SystemTime};
 use lab_capabilities::heating::v1::{HeatingLimits, HeatingState};
 use lab_capabilities::{Capability, CapabilityState};
 use lab_clock::Clock;
-use lab_gateway::cell::{Availability, Cell, DeviceHandle, DeviceState};
+use lab_gateway::actor::{Availability, DeviceHandle, DeviceState};
+use lab_gateway::cell::Cell;
 use lab_gateway::servers::cell_api::proto::cell::v1 as proto;
 use lab_gateway::servers::cell_api::proto::heating::v1::heating_client::HeatingClient;
 use lab_gateway::servers::cell_api::proto::heating::v1::{

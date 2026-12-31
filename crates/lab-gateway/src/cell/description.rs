@@ -16,7 +16,8 @@
 //!
 //! use lab_capabilities::heating::v1::HeatingLimits;
 //! use lab_capabilities::Capability;
-//! use lab_gateway::cell::{Availability, Cell, DeviceHandle, DeviceState};
+//! use lab_gateway::actor::{Availability, DeviceHandle, DeviceState};
+//! use lab_gateway::cell::Cell;
 //! use lab_quantities::{Limits, Temperature};
 //! use tokio::sync::watch;
 //!
@@ -53,7 +54,8 @@
 //! # use std::time::SystemTime;
 //! # use lab_capabilities::stirring::v1::StirringLimits;
 //! # use lab_capabilities::Capability;
-//! # use lab_gateway::cell::{Availability, Cell, DeviceHandle, DeviceState};
+//! # use lab_gateway::actor::{Availability, DeviceHandle, DeviceState};
+//! # use lab_gateway::cell::Cell;
 //! # use lab_quantities::{Limits, RotationalSpeed};
 //! # use tokio::sync::watch;
 //! let rpm = RotationalSpeed::from_whole_rpm;
@@ -77,7 +79,8 @@
 
 use lab_capabilities::Capability;
 
-use super::{Availability, Cell, DeviceId};
+use super::Cell;
+use crate::actor::{Availability, DeviceId};
 
 /// A cell, as it advertises itself.
 #[derive(Debug, Clone, PartialEq)]
@@ -131,7 +134,7 @@ mod tests {
     use tokio::sync::watch;
 
     use super::*;
-    use crate::cell::{DeviceHandle, DeviceState};
+    use crate::actor::{DeviceHandle, DeviceState};
 
     fn heating() -> Capability {
         let celsius = Temperature::from_whole_celsius;

@@ -10,6 +10,8 @@ use lab_capabilities::stirring::v1::Stirring;
 use lab_quantities::{RotationalSpeed, Temperature};
 use tokio::sync::oneshot;
 
+use super::state::unavailable;
+
 /// Where the response to a request goes: the actor sends it once, and the handle that asked returns it.
 ///
 /// It is the sending end of a `oneshot` channel, which travels to the actor inside the request; the caller keeps the
@@ -152,11 +154,6 @@ impl StirringRequest {
             }
         }
     }
-}
-
-/// What a caller gets when its request cannot reach the device.
-pub(super) fn unavailable() -> CapabilityError {
-    CapabilityError::Unavailable("the gateway is not connected to the device".into())
 }
 
 // Implements: device_actor.command_not_resent

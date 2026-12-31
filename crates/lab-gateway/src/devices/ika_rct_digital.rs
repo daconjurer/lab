@@ -9,8 +9,8 @@ use lab_clock::Clock;
 use lab_drivers::ika::rct_digital::{RctDigitalDeviceClient, RctDigitalDriver, TemperatureSensor};
 use serde::Deserialize;
 
-use crate::cell::actor::Driver;
-use crate::cell::request::{Handled, Request};
+use crate::actor::Driver;
+use crate::actor::request::{Handled, Request};
 use crate::config::{Address, parsed};
 use lab_capabilities::{Capability, CapabilityState};
 
