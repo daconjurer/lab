@@ -171,6 +171,7 @@ impl<D: Driver> DeviceActor<'_, D> {
                             guard.armed(sent, now);
                         } else {
                             watchdog.garbled(now, self.settings.poll());
+                            guard.check(now);
                         }
                     }
                     self.publish_guard();

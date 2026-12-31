@@ -880,6 +880,22 @@ async fn a_confirmation_from_before_the_watchdog_ran_out_does_not_count() {
     starts_only_once_confirmed(&run).await;
 }
 
+/// The connection is up all along, and no one tries a start.
+/// Verifies: device_actor.watchdog_ran_out
+#[tokio::test(start_paused = true)]
+async fn a_connected_device_whose_armings_fail_past_the_timeout_shows_that_it_needs_confirmation() {
+    let run = Run::available().await;
+    for _ in 0..100 {
+        run.fault("arm", Fault::Garbled);
+    }
+    run.clock.sleep(seconds(29.0)).await;
+    assert!(!run.handle.state().needs_confirmation);
+    run.clock.sleep(seconds(3.0)).await;
+    let state = run.handle.state();
+    assert_eq!(state.availability, Availability::Available);
+    assert!(state.needs_confirmation);
+}
+
 /// Verifies: device_actor.panic
 #[tokio::test(start_paused = true)]
 async fn a_panic_does_not_confirm_a_device() {
