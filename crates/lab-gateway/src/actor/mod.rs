@@ -11,6 +11,7 @@
 
 mod device;
 mod handle;
+mod message;
 pub mod request;
 mod state;
 
@@ -26,6 +27,7 @@ use tokio::task::JoinSet;
 
 use device::DeviceActor;
 pub use handle::{DeviceHandle, HeatingHandle, HeatingRequests, StirringHandle, StirringRequests};
+use message::Message;
 use request::{Handled, Request};
 use state::StatePublisher;
 pub(crate) use state::unavailable;
@@ -130,7 +132,7 @@ async fn supervise<D: Driver + CommsWatchdog>(
     settings: StateSettings,
     clock: Clock,
     publisher: StatePublisher,
-    requests: mpsc::Receiver<Request>,
+    requests: mpsc::Receiver<Message>,
 ) {
     // Unlike the standard library's, tokio's mutex does not stay poisoned by the actor that panicked holding it.
     let requests = Arc::new(Mutex::new(requests));

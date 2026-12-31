@@ -6,6 +6,7 @@ use lab_capabilities::{Capability, CapabilityError, Offered};
 use lab_quantities::{RotationalSpeed, Temperature};
 use tokio::sync::{mpsc, oneshot, watch};
 
+use super::message::Message;
 use super::request::{HeatingRequest, Request, Responder, StirringRequest};
 use super::state::{DeviceId, DeviceState, unavailable};
 
@@ -20,7 +21,7 @@ pub struct DeviceHandle {
     kind: &'static str,
     capabilities: Vec<Capability>,
     state: watch::Receiver<DeviceState>,
-    requests: mpsc::Sender<Request>,
+    requests: mpsc::Sender<Message>,
 }
 
 impl DeviceHandle {
@@ -45,7 +46,7 @@ impl DeviceHandle {
     }
 
     /// This handle, sending its requests on `requests`.
-    pub(super) fn with_requests(self, requests: mpsc::Sender<Request>) -> Self {
+    pub(super) fn with_requests(self, requests: mpsc::Sender<Message>) -> Self {
         Self { requests, ..self }
     }
 
@@ -119,20 +120,20 @@ pub type StirringHandle = Offered<StirringLimits, StirringRequests>;
 /// It is the same type for every device: it only sends requests, and which device carries them out, and whether it can,
 /// is decided behind the mailbox by the device's driver.
 #[derive(Debug, Clone)]
-pub struct HeatingRequests(mpsc::Sender<Request>);
+pub struct HeatingRequests(mpsc::Sender<Message>);
 
 /// A device's [`Stirring`], carried out by its actor as [`HeatingRequests`] describes.
 #[derive(Debug, Clone)]
-pub struct StirringRequests(mpsc::Sender<Request>);
+pub struct StirringRequests(mpsc::Sender<Message>);
 
 /// Sends the request `request` builds around a new [`Responder`], and returns the response the actor sends through it.
 async fn ask<T>(
-    requests: &mpsc::Sender<Request>,
+    requests: &mpsc::Sender<Message>,
     request: impl FnOnce(Responder<T>) -> Request,
 ) -> Result<T, CapabilityError> {
     let (responder, response) = oneshot::channel();
     requests
-        .send(request(responder))
+        .send(Message::Request(request(responder)))
         .await
         .map_err(|_| unavailable())?;
     // The actor drops a request without a response only if it stopped, or panicked while carrying it out.

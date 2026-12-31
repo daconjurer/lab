@@ -7,6 +7,7 @@ use lab_capabilities::{CapabilityError, CapabilityState, CommsWatchdog, Watchdog
 use lab_clock::{Clock, ClockTime};
 use tokio::sync::mpsc;
 
+use super::message::Message;
 use super::request::{Handled, Request};
 use super::state::{DeviceId, StatePublisher};
 use super::{Driver, StateSettings};
@@ -32,7 +33,7 @@ fn backoff(attempt: u32) -> Duration {
 enum Event {
     RefreshWatchdog,
     Poll,
-    Request(Request),
+    Message(Message),
 }
 
 /// The actor of one device, from when it starts until it panics.
@@ -43,7 +44,7 @@ pub(super) struct DeviceActor<'a, D: Driver> {
     pub(super) settings: StateSettings,
     pub(super) clock: Clock,
     pub(super) publisher: StatePublisher,
-    pub(super) requests: &'a mut mpsc::Receiver<Request>,
+    pub(super) requests: &'a mut mpsc::Receiver<Message>,
     /// Which attempt to connect comes next, for its [`backoff`].
     pub(super) attempt: u32,
 }
@@ -92,7 +93,7 @@ impl<D: Driver + CommsWatchdog> DeviceActor<'_, D> {
                         }
                     }
                     connected = &mut connecting => break connected,
-                    Some(request) = self.requests.recv(), if recover_until.is_none() => request.refuse(),
+                    Some(message) = self.requests.recv(), if recover_until.is_none() => message.refuse(),
                 }
             };
             match connected {
@@ -137,7 +138,7 @@ impl<D: Driver + CommsWatchdog> DeviceActor<'_, D> {
                 biased;
                 () = self.clock.sleep_until(refresh_at) => Event::RefreshWatchdog,
                 () = self.clock.sleep_until(poll_at) => Event::Poll,
-                Some(request) = self.requests.recv() => Event::Request(request),
+                Some(message) = self.requests.recv() => Event::Message(message),
             };
             match event {
                 Event::RefreshWatchdog => {
@@ -172,8 +173,8 @@ impl<D: Driver + CommsWatchdog> DeviceActor<'_, D> {
                     poll_at = self.clock.now() + self.settings.poll();
                 }
                 // Withdrawn by its caller, which may already have done something else about it.
-                Event::Request(request) if request.is_abandoned() => {}
-                Event::Request(request) => {
+                Event::Message(Message::Request(request)) if request.is_abandoned() => {}
+                Event::Message(Message::Request(request)) => {
                     if let Handled::Lost(request) = driver.handle(request).await {
                         return request;
                     }
