@@ -53,6 +53,7 @@ mod tests {
             let (_, state) = watch::channel(DeviceState {
                 at: SystemTime::UNIX_EPOCH,
                 availability: Availability::Available,
+                needs_confirmation: false,
                 states: Vec::new(),
             });
             DeviceHandle::new(

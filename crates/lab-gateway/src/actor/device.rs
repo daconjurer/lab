@@ -5,13 +5,12 @@ use std::time::Duration;
 
 use lab_capabilities::{CapabilityError, CapabilityState};
 use lab_clock::{Clock, ClockTime};
-use tokio::sync::mpsc;
 
 use super::message::Message;
 use super::request::{Handled, Request};
 use super::state::{DeviceId, StatePublisher};
 use super::watchdog::Watchdog;
-use super::{Driver, StateSettings};
+use super::{Driver, Kept, StateSettings};
 
 /// Polls in a row that may fail on replies that make no sense before the connection is given up.
 const BAD_POLLS: u32 = 3;
@@ -41,12 +40,10 @@ enum Event {
 pub(super) struct DeviceActor<'a, D: Driver> {
     pub(super) id: DeviceId,
     pub(super) config: D::Config,
-    /// The device's comms watchdog, or `None` for a device without one.
-    pub(super) watchdog: Option<Watchdog<D>>,
     pub(super) settings: StateSettings,
     pub(super) clock: Clock,
     pub(super) publisher: StatePublisher,
-    pub(super) requests: &'a mut mpsc::Receiver<Message>,
+    pub(super) kept: &'a mut Kept<D>,
     /// Which attempt to connect comes next, for its [`backoff`].
     pub(super) attempt: u32,
 }
@@ -76,8 +73,8 @@ impl<D: Driver> DeviceActor<'_, D> {
         // Why the last attempt failed, so an outage prints each reason once rather than every few seconds.
         let mut reported = String::new();
         loop {
-            let (clock, config, watchdog) =
-                (self.clock, self.config.clone(), self.watchdog.clone());
+            let (clock, config) = (self.clock, self.config.clone());
+            let watchdog = self.kept.guard.watchdog.clone();
             let wait = backoff(self.attempt);
             self.attempt = self.attempt.saturating_add(1);
             let mut connecting = pin!(async move {
@@ -96,7 +93,7 @@ impl<D: Driver> DeviceActor<'_, D> {
                         }
                     }
                     connected = &mut connecting => break connected,
-                    Some(message) = self.requests.recv(), if recover_until.is_none() => message.refuse(),
+                    Some(message) = self.kept.requests.recv(), if recover_until.is_none() => message.refuse(),
                 }
             };
             match connected {
@@ -121,7 +118,7 @@ impl<D: Driver> DeviceActor<'_, D> {
 
     /// Serves requests, polls and keeps the watchdog armed, if there is one, until the device is lost; returns the read
     /// it was lost on.
-    // Implements: device_actor.served, device_actor.lost, device_actor.whole_requests, device_actor.withdrawn_request, device_actor.watchdog, device_actor.poll, device_actor.garbled_replies, device_actor.garbled_echo, device_actor.no_watchdog, device_actor.read_retried
+    // Implements: device_actor.served, device_actor.lost, device_actor.whole_requests, device_actor.withdrawn_request, device_actor.watchdog, device_actor.poll, device_actor.garbled_replies, device_actor.garbled_echo, device_actor.no_watchdog, device_actor.read_retried, device_actor.start_refused, device_actor.confirmed
     async fn serve(&mut self, mut driver: D, unanswered: Option<Request>) -> Option<Request> {
         if let Some(request) = unanswered
             && let Handled::Lost(request) = driver.handle(request).await
@@ -133,24 +130,24 @@ impl<D: Driver> DeviceActor<'_, D> {
             return None;
         }
         // Connecting armed it.
-        if let Some(watchdog) = &mut self.watchdog {
+        if let Some(watchdog) = &mut self.kept.guard.watchdog {
             watchdog.armed(self.clock.now());
         }
         let mut poll_at = self.clock.now() + self.settings.poll();
         let mut bad_polls = 0;
         loop {
-            let watchdog_due = self.watchdog.as_ref().and_then(Watchdog::due);
+            let watchdog_due = self.kept.guard.watchdog.as_ref().and_then(Watchdog::due);
             // Only waiting happens in the `select!`: the work below runs to its end, since a driver must not be cut off.
             // The watchdog and the poll come first, so no number of requests can hold them up.
             let event = tokio::select! {
                 biased;
                 () = sleep_until(self.clock, watchdog_due) => Event::RefreshWatchdog,
                 () = self.clock.sleep_until(poll_at) => Event::Poll,
-                Some(message) = self.requests.recv() => Event::Message(message),
+                Some(message) = self.kept.requests.recv() => Event::Message(message),
             };
             match event {
                 Event::RefreshWatchdog => {
-                    if let Some(watchdog) = &mut self.watchdog {
+                    if let Some(watchdog) = &mut self.kept.guard.watchdog {
                         let armed = watchdog.arm(&mut driver).await;
                         if is_lost(&armed) {
                             return None;
@@ -183,9 +180,24 @@ impl<D: Driver> DeviceActor<'_, D> {
                 }
                 // Withdrawn by its caller, which may already have done something else about it.
                 Event::Message(Message::Request(request)) if request.is_abandoned() => {}
+                Event::Message(Message::Request(request))
+                    if request.starts_the_device() && self.kept.guard.needs_confirmation() =>
+                {
+                    request.refuse_with(CapabilityError::NeedsConfirmation);
+                }
                 Event::Message(Message::Request(request)) => {
                     if let Handled::Lost(request) = driver.handle(request).await {
                         return request;
+                    }
+                }
+                Event::Message(Message::ConfirmSafe(responder)) => {
+                    // A caller that gave up may not know it was taken, so its confirmation is not: it can ask again.
+                    if !responder.is_closed() {
+                        let guard = &mut self.kept.guard;
+                        guard.confirm_safe();
+                        self.publisher
+                            .needs_confirmation(guard.needs_confirmation());
+                        let _ = responder.send(Ok(()));
                     }
                 }
             }

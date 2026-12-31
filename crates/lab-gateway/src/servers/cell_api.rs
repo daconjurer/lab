@@ -25,6 +25,7 @@ use heating::HeatingService;
 use proto::cell::v1 as cell_proto;
 use proto::heating::v1::heating_server::HeatingServer;
 use proto::stirring::v1::stirring_server::StirringServer;
+use status::failed;
 use stirring::StirringService;
 
 /// The port the cell API listens on unless configured otherwise.
@@ -118,6 +119,17 @@ impl cell_proto::cell_server::Cell for CellService {
             cell: Some(cell),
         }))
     }
+
+    async fn confirm_safe(
+        &self,
+        request: Request<cell_proto::ConfirmSafeRequest>,
+    ) -> Result<Response<cell_proto::ConfirmSafeResponse>, Status> {
+        self.cell
+            .confirm_safe(&request.into_inner().device_id)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(cell_proto::ConfirmSafeResponse {}))
+    }
 }
 
 /// The types generated from the protos, for the server and for Rust clients, one module per package.
@@ -184,6 +196,7 @@ pub fn to_proto(description: &CellDescription) -> cell_proto::CellDescription {
                     kind: device.kind.to_owned(),
                     availability: availability.into(),
                     capabilities: Some(capabilities),
+                    needs_confirmation: device.needs_confirmation,
                 }
             })
             .collect(),
@@ -211,6 +224,7 @@ mod tests {
             id: "rct-1".parse().expect("a valid ID"),
             kind: "ika_rct_digital",
             availability,
+            needs_confirmation: true,
             capabilities,
         }
     }
@@ -248,6 +262,7 @@ mod tests {
                             step_rpm: Some(1.0),
                         }),
                     }),
+                    needs_confirmation: true,
                 }],
             }
         );

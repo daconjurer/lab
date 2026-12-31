@@ -16,6 +16,7 @@ use lab_clock::Clock;
 use lab_gateway::actor::{Availability, DeviceHandle, DeviceState};
 use lab_gateway::cell::Cell;
 use lab_gateway::servers::cell_api::proto::cell::v1 as proto;
+use lab_gateway::servers::cell_api::proto::cell::v1::cell_client::CellClient;
 use lab_gateway::servers::cell_api::proto::heating::v1::heating_client::HeatingClient;
 use lab_gateway::servers::cell_api::proto::heating::v1::{
     GetHeatingStateRequest, GetHeatingStateResponse, SetTargetTemperatureRequest,
@@ -54,6 +55,7 @@ fn state(availability: Availability) -> DeviceState {
     DeviceState {
         at: SystemTime::UNIX_EPOCH,
         availability,
+        needs_confirmation: false,
         states: Vec::new(),
     }
 }
@@ -171,6 +173,38 @@ async fn clients_that_do_not_complete_the_tls_handshake_are_refused_and_the_serv
         .expect("a trusted client is still served");
 }
 
+#[tokio::test]
+async fn a_device_that_needs_confirmation_is_described_as_such_and_confirmed_by_id() {
+    let pki = Pki::new(&[NAME]);
+    let running = start(&pki).await;
+    let tls = Some((pki.ca.as_str(), NAME));
+
+    for needs_confirmation in [true, false] {
+        running.publisher.send_replace(DeviceState {
+            needs_confirmation,
+            ..state(Availability::Available)
+        });
+        let cell = describe(running.addr, tls).await.expect("the description");
+        assert_eq!(cell.devices[0].needs_confirmation, needs_confirmation);
+    }
+
+    let channel = connect(running.addr, tls)
+        .await
+        .expect("the server answers");
+    let mut cell = CellClient::new(channel);
+    for (device, code, reason) in [
+        ("rct-9", Code::NotFound, "UNKNOWN_DEVICE"),
+        // The handle has no actor behind it.
+        ("rct-1", Code::Unavailable, "DEVICE_UNAVAILABLE"),
+    ] {
+        let request = proto::ConfirmSafeRequest {
+            device_id: device.into(),
+        };
+        let refused = refusal(cell.confirm_safe(request).await);
+        assert_eq!(refused, (code, reason.into()), "{device}");
+    }
+}
+
 /// The status code and the `ErrorInfo` reason a call was refused with.
 fn refusal<T: std::fmt::Debug>(result: Result<T, Status>) -> (Code, String) {
     let status = result.expect_err("the call is refused");
@@ -269,6 +303,7 @@ async fn the_state_is_the_latest_reading_until_the_device_is_unavailable() {
         running.publisher.send_replace(DeviceState {
             at,
             availability,
+            needs_confirmation: false,
             states: vec![CapabilityState::Heating(HeatingState {
                 target: Temperature::from_whole_celsius(80),
                 temperature: Temperature::from_whole_celsius(22),

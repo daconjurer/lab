@@ -8,8 +8,12 @@
 //! short fault reaches no caller but the one whose command it interrupted.
 //! After that it is [unavailable](Availability::Unavailable) and requests fail at once, so a command never lands long after it
 //! was asked for; the actor keeps reconnecting for as long as it takes.
+//!
+//! Every device [needs confirmation](DeviceState::needs_confirmation) when the gateway starts: requests that start it are
+//! refused until a person confirms that it is safe.
 
 mod device;
+mod guard;
 mod handle;
 mod message;
 pub mod request;
@@ -25,6 +29,7 @@ use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinSet;
 
 use device::DeviceActor;
+use guard::SafetyGuard;
 pub use handle::{DeviceHandle, HeatingHandle, HeatingRequests, StirringHandle, StirringRequests};
 use message::Message;
 use request::{Handled, Request};
@@ -113,14 +118,14 @@ pub fn spawn<D: Driver>(
     settings: StateSettings,
     clock: Clock,
 ) -> (DeviceHandle, DeviceTask) {
-    let (publisher, states) = StatePublisher::new(clock);
+    let guard = SafetyGuard::new(watchdog);
+    let (publisher, states) = StatePublisher::new(clock, guard.needs_confirmation());
     let (sender, requests) = mpsc::channel(MAILBOX);
     let handle =
         DeviceHandle::new(id.clone(), D::KIND, D::capabilities(), states).with_requests(sender);
     let mut task = JoinSet::new();
-    task.spawn(supervise::<D>(
-        id, config, watchdog, settings, clock, publisher, requests,
-    ));
+    let kept = Kept { requests, guard };
+    task.spawn(supervise(id, config, settings, clock, publisher, kept));
     (handle, DeviceTask(task))
 }
 
@@ -129,30 +134,28 @@ pub fn spawn<D: Driver>(
 async fn supervise<D: Driver>(
     id: DeviceId,
     config: D::Config,
-    watchdog: Option<Watchdog<D>>,
     settings: StateSettings,
     clock: Clock,
     publisher: StatePublisher,
-    requests: mpsc::Receiver<Message>,
+    kept: Kept<D>,
 ) {
     // Unlike the standard library's, tokio's mutex does not stay poisoned by the actor that panicked holding it.
-    let requests = Arc::new(Mutex::new(requests));
+    let kept = Arc::new(Mutex::new(kept));
     let mut attempt = 0;
     loop {
-        let (device, config, watchdog) = (id.clone(), config.clone(), watchdog.clone());
-        let (actor_publisher, requests) = (publisher.clone(), Arc::clone(&requests));
+        let (device, config) = (id.clone(), config.clone());
+        let (actor_publisher, kept) = (publisher.clone(), Arc::clone(&kept));
         // A set of one, so that stopping the supervisor stops the actor too.
         let mut actor = JoinSet::new();
         actor.spawn(async move {
-            let mut requests = requests.lock().await;
+            let mut kept = kept.lock().await;
             let actor = DeviceActor::<D> {
                 id: device,
                 config,
-                watchdog,
                 settings,
                 clock,
                 publisher: actor_publisher,
-                requests: &mut requests,
+                kept: &mut kept,
                 attempt,
             };
             actor.run().await;
@@ -164,4 +167,10 @@ async fn supervise<D: Driver>(
         // Not at once, so an actor that panics every time does not spin.
         attempt = 1;
     }
+}
+
+/// What outlives an actor that panics, in memory only: a gateway that starts again begins with a closed guard.
+struct Kept<D> {
+    requests: mpsc::Receiver<Message>,
+    guard: SafetyGuard<D>,
 }

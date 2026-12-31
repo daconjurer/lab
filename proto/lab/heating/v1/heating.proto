@@ -18,6 +18,8 @@ service Heating {
   // Sets the target and starts heating towards it; heating already on moves to the new target.
   // It is answered once the device has the target, not once the load is at it.
   // DEVICE_UNAVAILABLE leaves it unknown whether the device took the target; setting it again is safe.
+  // DEVICE_NEEDS_CONFIRMATION refuses it until a person has checked the device and confirmed it with the cell's
+  // ConfirmSafe, so do not retry it.
   rpc SetTargetTemperature(SetTargetTemperatureRequest) returns (SetTargetTemperatureResponse);
   // Stops adding heat; the device keeps its target.
   // It is answered once the stop was sent, which not every device can confirm.

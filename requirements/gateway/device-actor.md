@@ -147,8 +147,39 @@ Tests:
 
 - **Shape:** Operation contract.
 - **EARS pattern:** State-driven.
-- **Requirement:** While the device is available, the actor carries out every request it receives on the device, and answers it with the driver's result.
+- **Requirement:** While the device is available, the actor carries out every request it receives on the device, except the starts that [`device_actor.start_refused`](#device_actor.start_refused) refuses, and answers it with the driver's result.
 - **Verified by:** `requests_reach_the_device_and_are_answered` in `crates/lab-gateway/tests/device_actor.rs`.
+
+<a id="device_actor.confirmed_at_start"></a>
+## device_actor.confirmed_at_start: every device needs a person's confirmation when the gateway starts
+
+- **Shape:** Operation contract.
+- **EARS pattern:** Event-driven.
+- **Category:** Safety.
+- **Verification tier:** Invariant.
+- **Requirement:** When the gateway starts, every device, with or without a comms watchdog, is published as needing confirmation.
+- **Verified by:** `a_device_is_not_started_until_a_person_confirms_it`, `a_device_without_a_watchdog_is_not_started_until_a_person_confirms_it` in `crates/lab-gateway/tests/device_actor.rs`.
+
+<a id="device_actor.start_refused"></a>
+## device_actor.start_refused: a device that needs confirmation is not started
+
+- **Shape:** Operation contract.
+- **EARS pattern:** State-driven.
+- **Category:** Safety.
+- **Verification tier:** Invariant.
+- **Requirement:** While the device is available and needs confirmation, every request that starts heating or stirring fails with `CapabilityError::NeedsConfirmation` and sends nothing to the device, and the actor still carries out reads and the requests that stop heating and stirring.
+- **Verified by:** `a_device_is_not_started_until_a_person_confirms_it`, `a_device_without_a_watchdog_is_not_started_until_a_person_confirms_it` in `crates/lab-gateway/tests/device_actor.rs`.
+
+<a id="device_actor.confirmed"></a>
+## device_actor.confirmed: only a person's confirmation lets a device be started
+
+- **Shape:** Operation contract.
+- **EARS pattern:** Event-driven.
+- **Category:** Safety.
+- **Verification tier:** Invariant.
+- **Requirement:** When a person's confirmation that the device is safe arrives while it is available, the actor publishes it as no longer needing confirmation, and carries out the starts that follow; while the device is unavailable, the confirmation fails with `CapabilityError::Unavailable` and changes nothing.
+  Reconnecting never confirms a device.
+- **Verified by:** `a_device_is_not_started_until_a_person_confirms_it`, `a_device_without_a_watchdog_is_not_started_until_a_person_confirms_it`, `reconnecting_does_not_confirm_a_device`, `an_unavailable_device_cannot_be_confirmed` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.lost"></a>
 ## device_actor.lost: a device that stops answering is recovering, not available
@@ -207,8 +238,8 @@ Tests:
 - **EARS pattern:** Unwanted behaviour.
 - **Category:** Fault tolerance.
 - **Verification tier:** Invariant.
-- **Requirement:** If the actor panics, whatever its availability and during any call to the driver, then the request under way, if any, fails with `CapabilityError::Unavailable`, the device is published as unavailable, and a new actor connects to it and serves the same handles.
-- **Verified by:** `a_panic_outside_a_request_restarts_the_actor`, `after_a_panic_the_same_handle_works_again` in `crates/lab-gateway/tests/device_actor.rs`.
+- **Requirement:** If the actor panics, whatever its availability and during any call to the driver, then the request under way, if any, fails with `CapabilityError::Unavailable`, the device is published as unavailable, and a new actor connects to it and serves the same handles, needing a person's confirmation only if the last one did.
+- **Verified by:** `a_panic_does_not_confirm_a_device`, `a_panic_outside_a_request_restarts_the_actor`, `after_a_panic_the_same_handle_works_again` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.stopped"></a>
 ## device_actor.stopped: a stopped actor leaves the device to its watchdog
