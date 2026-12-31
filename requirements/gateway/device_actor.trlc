@@ -90,6 +90,18 @@ Requirements.Gateway_Requirement outage {
     The bound holds while each attempt to connect ends within 5 s, by `Driver`'s contract; for other settings, the relation between the outage, the timeout and the refresh is for the configuration's validation to check.'''
 }
 
+// Safety: the device may have switched itself off without being able to report it, as over NAMUR.
+Requirements.Gateway_Requirement watchdog_ran_out {
+  title     = "a device left unwatched for its watchdog's timeout needs a person's confirmation"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.Unwanted_Behaviour
+  category  = Requirements.Category.Safety
+  tier      = Requirements.Tier.Invariant
+  statement = '''If the settings' timeout (30 s), in whole seconds, has passed since the actor sent the last arming of the watchdog that the device answered, then the device needs confirmation from the next time that the device answers an arming or a request that starts it arrives, whether or not the connection was lost, and before a reconnected device is published as available.
+    A shorter time leaves it as it was, and so does a panic of the actor.
+    The timeout is cut to whole seconds since a device may round it down, by `CommsWatchdog`'s contract.'''
+}
+
 Requirements.Gateway_Requirement whole_requests {
   title     = "a request reaches the device whole, one at a time"
   shape     = Requirements.Shape.State_Invariant
@@ -165,7 +177,8 @@ Requirements.Gateway_Requirement confirmed {
   category  = Requirements.Category.Safety
   tier      = Requirements.Tier.Invariant
   statement = '''When a person's confirmation that the device is safe arrives while it is available, the actor publishes it as no longer needing confirmation, and carries out the starts that follow; while the device is unavailable, the confirmation fails with `CapabilityError::Unavailable` and changes nothing.
-    Reconnecting never confirms a device.'''
+    Reconnecting never confirms a device.
+    That a person at the device can clear a trip, by the manual's general error procedure (switch off, fix, switch on), is assumed: the manual does not say how Er02 is cleared, and it has not been checked on a real device.'''
 }
 
 Requirements.Gateway_Requirement lost {

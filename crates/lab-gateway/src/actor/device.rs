@@ -97,7 +97,10 @@ impl<D: Driver> DeviceActor<'_, D> {
                 }
             };
             match connected {
-                Ok((driver, readings)) => {
+                Ok((driver, readings, armed_at)) => {
+                    // Before the device is available, so no one sees it back and not yet in need of confirmation.
+                    self.kept.guard.armed(armed_at, self.clock.now());
+                    self.publish_guard();
                     self.publisher.available(readings);
                     return driver;
                 }
@@ -116,6 +119,19 @@ impl<D: Driver> DeviceActor<'_, D> {
         }
     }
 
+    /// Whether the device may be started now.
+    fn may_start(&mut self) -> bool {
+        self.kept.guard.check(self.clock.now());
+        self.publish_guard();
+        !self.kept.guard.needs_confirmation()
+    }
+
+    /// Publishes a copy of the guard's answer, for clients.
+    fn publish_guard(&self) {
+        self.publisher
+            .needs_confirmation(self.kept.guard.needs_confirmation());
+    }
+
     /// Serves requests, polls and keeps the watchdog armed, if there is one, until the device is lost; returns the read
     /// it was lost on.
     // Implements: device_actor.served, device_actor.lost, device_actor.whole_requests, device_actor.withdrawn_request, device_actor.watchdog, device_actor.poll, device_actor.garbled_replies, device_actor.garbled_echo, device_actor.no_watchdog, device_actor.read_retried, device_actor.start_refused, device_actor.confirmed
@@ -128,10 +144,6 @@ impl<D: Driver> DeviceActor<'_, D> {
                 request.refuse();
             }
             return None;
-        }
-        // Connecting armed it.
-        if let Some(watchdog) = &mut self.kept.guard.watchdog {
-            watchdog.armed(self.clock.now());
         }
         let mut poll_at = self.clock.now() + self.settings.poll();
         let mut bad_polls = 0;
@@ -147,18 +159,21 @@ impl<D: Driver> DeviceActor<'_, D> {
             };
             match event {
                 Event::RefreshWatchdog => {
-                    if let Some(watchdog) = &mut self.kept.guard.watchdog {
+                    let guard = &mut self.kept.guard;
+                    if let Some(watchdog) = &mut guard.watchdog {
+                        let sent = self.clock.now();
                         let armed = watchdog.arm(&mut driver).await;
                         if is_lost(&armed) {
                             return None;
                         }
                         let now = self.clock.now();
                         if armed.is_ok() {
-                            watchdog.armed(now);
+                            guard.armed(sent, now);
                         } else {
                             watchdog.garbled(now, self.settings.poll());
                         }
                     }
+                    self.publish_guard();
                 }
                 Event::Poll => {
                     let readings = driver.read().await;
@@ -181,7 +196,7 @@ impl<D: Driver> DeviceActor<'_, D> {
                 // Withdrawn by its caller, which may already have done something else about it.
                 Event::Message(Message::Request(request)) if request.is_abandoned() => {}
                 Event::Message(Message::Request(request))
-                    if request.starts_the_device() && self.kept.guard.needs_confirmation() =>
+                    if request.starts_the_device() && !self.may_start() =>
                 {
                     request.refuse_with(CapabilityError::NeedsConfirmation);
                 }
@@ -193,10 +208,8 @@ impl<D: Driver> DeviceActor<'_, D> {
                 Event::Message(Message::ConfirmSafe(responder)) => {
                     // A caller that gave up may not know it was taken, so its confirmation is not: it can ask again.
                     if !responder.is_closed() {
-                        let guard = &mut self.kept.guard;
-                        guard.confirm_safe();
-                        self.publisher
-                            .needs_confirmation(guard.needs_confirmation());
+                        self.kept.guard.confirm_safe();
+                        self.publish_guard();
                         let _ = responder.send(Ok(()));
                     }
                 }
@@ -208,18 +221,20 @@ impl<D: Driver> DeviceActor<'_, D> {
 /// Connects and sets the device up, arms its watchdog, if it has one, and reads its state back: an open connection
 /// alone does not show that the device answers, and it may have been switched off, or gone to its safe state, since it
 /// was last read.
+/// Returns the driver, the readings, and when the arming was sent.
 // Implements: device_actor.connect, device_actor.connect_fails
 async fn connect<D: Driver>(
     config: &D::Config,
     watchdog: Option<&Watchdog<D>>,
     clock: Clock,
-) -> Result<(D, Vec<CapabilityState>), CapabilityError> {
+) -> Result<(D, Vec<CapabilityState>, ClockTime), CapabilityError> {
     let mut driver = D::connect(config, clock).await?;
+    let armed_at = clock.now();
     if let Some(watchdog) = watchdog {
         watchdog.arm(&mut driver).await?;
     }
     let readings = driver.read().await?;
-    Ok((driver, readings))
+    Ok((driver, readings, armed_at))
 }
 
 /// Waits until `deadline`, or for ever without one.

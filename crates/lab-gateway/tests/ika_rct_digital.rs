@@ -294,6 +294,7 @@ async fn survives(fault: FaultKind) {
     let target = heating_state(&state).expect("the heating reads").target;
     assert_eq!(target, celsius(60.0), "the refused target was not sent");
     assert_eq!(run.shows("er02"), "off", "the watchdog tripped");
+    assert!(!state.needs_confirmation);
     assert_eq!(run.shows("heating"), "on");
 }
 
@@ -307,6 +308,37 @@ async fn an_offline_device_becomes_unavailable_and_comes_back() {
 #[tokio::test]
 async fn a_silent_device_becomes_unavailable_and_comes_back() {
     survives(FaultKind::NoReply).await;
+}
+
+/// Verifies: device_actor.watchdog_ran_out, device_actor.start_refused
+#[tokio::test]
+async fn an_outage_that_trips_the_watchdog_is_noticed_although_the_device_cannot_report_it() {
+    let run = Run::start().await;
+    run.fault(FaultKind::Offline, Span::For(Duration::from_secs(40)));
+    run.until(Availability::Unavailable).await;
+    let state = run.until(Availability::Available).await;
+    assert_eq!(run.shows("er02"), "on", "the watchdog did not trip");
+    assert!(state.needs_confirmation);
+
+    let mut stirring = run.device.stirring().expect("the device can stir");
+    for result in [
+        run.heating().set_target_temperature(celsius(60.0)).await,
+        stirring.set_target_speed(rpm(300.0)).await,
+    ] {
+        assert!(
+            matches!(result, Err(CapabilityError::NeedsConfirmation)),
+            "got {result:?}"
+        );
+    }
+    run.heating().stop_heating().await.expect("heating stops");
+    stirring.stop_stirring().await.expect("stirring stops");
+    let sent = run.actions();
+    assert!(
+        !sent
+            .iter()
+            .any(|a| a.starts_with("OUT_SP_") || a.starts_with("START_")),
+        "a refused start reached the device: {sent:?}"
+    );
 }
 
 /// Verifies: device_actor.garbled_replies
