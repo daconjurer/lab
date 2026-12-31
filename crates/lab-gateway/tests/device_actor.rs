@@ -896,6 +896,21 @@ async fn a_connected_device_whose_armings_fail_past_the_timeout_shows_that_it_ne
     assert!(state.needs_confirmation);
 }
 
+/// Verifies: device_actor.watchdog_ran_out
+#[tokio::test(start_paused = true)]
+async fn an_outage_past_the_watchdog_s_timeout_shows_that_the_device_needs_confirmation() {
+    let run = Run::available().await;
+    run.connections_fail_after(Some(Duration::ZERO));
+    run.fault("poll", Fault::Lost);
+    run.until(Availability::Unavailable).await;
+    run.clock.sleep(seconds(15.0)).await;
+    assert!(!run.handle.state().needs_confirmation);
+    run.clock.sleep(seconds(20.0)).await;
+    let state = run.handle.state();
+    assert_eq!(state.availability, Availability::Unavailable);
+    assert!(state.needs_confirmation);
+}
+
 /// Verifies: device_actor.panic
 #[tokio::test(start_paused = true)]
 async fn a_panic_does_not_confirm_a_device() {

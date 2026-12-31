@@ -97,7 +97,7 @@ Requirements.Gateway_Requirement watchdog_ran_out {
   ears      = Requirements.Ears.Unwanted_Behaviour
   category  = Requirements.Category.Safety
   tier      = Requirements.Tier.Invariant
-  statement = '''If the settings' timeout (30 s), in whole seconds, has passed since the actor sent the last arming of the watchdog that the device answered, then the device needs confirmation from the next time that the device answers an arming, well or not, or a request that starts it arrives, whether or not the connection was lost, and before a reconnected device is published as available.
+  statement = '''If the settings' timeout (30 s), in whole seconds, has passed since the actor sent the last arming of the watchdog that the device answered, then the device needs confirmation from the next time that the device answers an arming, well or not, an attempt to connect to it fails, or a request that starts it arrives, whether or not the connection was lost, and before a reconnected device is published as available.
     A shorter time leaves it as it was, and so does a panic of the actor.
     The timeout is cut to whole seconds since a device may round it down, by `CommsWatchdog`'s contract.'''
 }

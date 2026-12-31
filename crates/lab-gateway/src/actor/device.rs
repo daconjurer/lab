@@ -110,6 +110,8 @@ impl<D: Driver> DeviceActor<'_, D> {
                         eprintln!("lab-gateway: cannot connect to device {}: {why}", self.id);
                         reported = why;
                     }
+                    self.kept.guard.check(self.clock.now());
+                    self.publish_guard();
                     // Published again at each attempt, so whoever follows the state sees time pass during an outage.
                     if recover_until.is_none() {
                         self.publisher.unavailable();
