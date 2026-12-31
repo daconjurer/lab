@@ -3,13 +3,14 @@
 use std::pin::pin;
 use std::time::Duration;
 
-use lab_capabilities::{CapabilityError, CapabilityState, CommsWatchdog, WatchdogSettings};
+use lab_capabilities::{CapabilityError, CapabilityState};
 use lab_clock::{Clock, ClockTime};
 use tokio::sync::mpsc;
 
 use super::message::Message;
 use super::request::{Handled, Request};
 use super::state::{DeviceId, StatePublisher};
+use super::watchdog::Watchdog;
 use super::{Driver, StateSettings};
 
 /// Polls in a row that may fail on replies that make no sense before the connection is given up.
@@ -40,7 +41,8 @@ enum Event {
 pub(super) struct DeviceActor<'a, D: Driver> {
     pub(super) id: DeviceId,
     pub(super) config: D::Config,
-    pub(super) watchdog: WatchdogSettings,
+    /// The device's comms watchdog, or `None` for a device without one.
+    pub(super) watchdog: Option<Watchdog<D>>,
     pub(super) settings: StateSettings,
     pub(super) clock: Clock,
     pub(super) publisher: StatePublisher,
@@ -49,7 +51,7 @@ pub(super) struct DeviceActor<'a, D: Driver> {
     pub(super) attempt: u32,
 }
 
-impl<D: Driver + CommsWatchdog> DeviceActor<'_, D> {
+impl<D: Driver> DeviceActor<'_, D> {
     pub(super) async fn run(mut self) {
         // Until when requests wait for the device; `None` while it is unavailable.
         let mut recover_until = None;
@@ -74,12 +76,13 @@ impl<D: Driver + CommsWatchdog> DeviceActor<'_, D> {
         // Why the last attempt failed, so an outage prints each reason once rather than every few seconds.
         let mut reported = String::new();
         loop {
-            let (clock, config, watchdog) = (self.clock, self.config.clone(), self.watchdog);
+            let (clock, config, watchdog) =
+                (self.clock, self.config.clone(), self.watchdog.clone());
             let wait = backoff(self.attempt);
             self.attempt = self.attempt.saturating_add(1);
             let mut connecting = pin!(async move {
                 clock.sleep(wait).await;
-                connect::<D>(&config, watchdog, clock).await
+                connect(&config, watchdog.as_ref(), clock).await
             });
             // The attempt goes on when the window ends during it.
             let connected = loop {
@@ -116,8 +119,9 @@ impl<D: Driver + CommsWatchdog> DeviceActor<'_, D> {
         }
     }
 
-    /// Serves requests, polls and keeps the watchdog armed until the device is lost; returns the read it was lost on.
-    // Implements: device_actor.served, device_actor.lost, device_actor.whole_requests, device_actor.withdrawn_request, device_actor.watchdog, device_actor.poll, device_actor.garbled_replies, device_actor.garbled_echo, device_actor.read_retried
+    /// Serves requests, polls and keeps the watchdog armed, if there is one, until the device is lost; returns the read
+    /// it was lost on.
+    // Implements: device_actor.served, device_actor.lost, device_actor.whole_requests, device_actor.withdrawn_request, device_actor.watchdog, device_actor.poll, device_actor.garbled_replies, device_actor.garbled_echo, device_actor.no_watchdog, device_actor.read_retried
     async fn serve(&mut self, mut driver: D, unanswered: Option<Request>) -> Option<Request> {
         if let Some(request) = unanswered
             && let Handled::Lost(request) = driver.handle(request).await
@@ -128,31 +132,36 @@ impl<D: Driver + CommsWatchdog> DeviceActor<'_, D> {
             }
             return None;
         }
-        let mut refresh_at = self.clock.now() + self.watchdog.refresh();
+        // Connecting armed it.
+        if let Some(watchdog) = &mut self.watchdog {
+            watchdog.armed(self.clock.now());
+        }
         let mut poll_at = self.clock.now() + self.settings.poll();
         let mut bad_polls = 0;
         loop {
+            let watchdog_due = self.watchdog.as_ref().and_then(Watchdog::due);
             // Only waiting happens in the `select!`: the work below runs to its end, since a driver must not be cut off.
             // The watchdog and the poll come first, so no number of requests can hold them up.
             let event = tokio::select! {
                 biased;
-                () = self.clock.sleep_until(refresh_at) => Event::RefreshWatchdog,
+                () = sleep_until(self.clock, watchdog_due) => Event::RefreshWatchdog,
                 () = self.clock.sleep_until(poll_at) => Event::Poll,
                 Some(message) = self.requests.recv() => Event::Message(message),
             };
             match event {
                 Event::RefreshWatchdog => {
-                    let armed = driver.arm(self.watchdog.timeout()).await;
-                    if is_lost(&armed) {
-                        return None;
+                    if let Some(watchdog) = &mut self.watchdog {
+                        let armed = watchdog.arm(&mut driver).await;
+                        if is_lost(&armed) {
+                            return None;
+                        }
+                        let now = self.clock.now();
+                        if armed.is_ok() {
+                            watchdog.armed(now);
+                        } else {
+                            watchdog.garbled(now, self.settings.poll());
+                        }
                     }
-                    // After a reply that made no sense, try again soon: the device may not have taken it.
-                    let next = if armed.is_ok() {
-                        self.watchdog.refresh()
-                    } else {
-                        self.settings.poll()
-                    };
-                    refresh_at = self.clock.now() + next;
                 }
                 Event::Poll => {
                     let readings = driver.read().await;
@@ -184,16 +193,19 @@ impl<D: Driver + CommsWatchdog> DeviceActor<'_, D> {
     }
 }
 
-/// Connects and sets the device up, arms its watchdog and reads its state back: an open connection alone does not show
-/// that the device answers, and it may have been switched off, or gone to its safe state, since it was last read.
+/// Connects and sets the device up, arms its watchdog, if it has one, and reads its state back: an open connection
+/// alone does not show that the device answers, and it may have been switched off, or gone to its safe state, since it
+/// was last read.
 // Implements: device_actor.connect, device_actor.connect_fails
-async fn connect<D: Driver + CommsWatchdog>(
+async fn connect<D: Driver>(
     config: &D::Config,
-    watchdog: WatchdogSettings,
+    watchdog: Option<&Watchdog<D>>,
     clock: Clock,
 ) -> Result<(D, Vec<CapabilityState>), CapabilityError> {
     let mut driver = D::connect(config, clock).await?;
-    driver.arm(watchdog.timeout()).await?;
+    if let Some(watchdog) = watchdog {
+        watchdog.arm(&mut driver).await?;
+    }
     let readings = driver.read().await?;
     Ok((driver, readings))
 }

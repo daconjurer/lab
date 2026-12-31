@@ -9,10 +9,10 @@ The rest of the gateway sees the device only through its handle.
 ## How an actor comes to exist
 
 `actor::spawn` starts the actor and returns two things: the handle, to read the device, and the task, which keeps the actor running.
-The device is published as unavailable until the actor has connected, set it up, armed its watchdog and read it back.
+The device is published as unavailable until the actor has connected, set it up, armed its watchdog, if it has one, and read it back.
 From then on the actor polls the device and re-arms its watchdog at the periods its settings give, usually every second and every 5 s.
 The watchdog is the backstop for when the gateway itself is gone, with one fixed safe state.
-While the gateway runs, what it does about a lost device or client is the run's safe policy, which knows the context, and is planned in VS-735; until then, the actor runs only devices with a watchdog of their own.
+While the gateway runs, what it does about a lost device or client is the run's safe policy, which knows the context, and is planned in VS-735; until then, no device without a watchdog of its own is plugged into a cell, although the actor can run one: it never arms it, and does everything else the same.
 When any call fails, it publishes the device as unavailable again and reconnects, with a growing wait between attempts.
 
 ```mermaid
