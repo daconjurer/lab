@@ -114,8 +114,13 @@ Then `serve` returns, and `run` opens the recovery window and publishes the devi
 A gateway that has just started cannot know how long it was down, or what happened to its devices meanwhile.
 When in doubt, it does not start one: each device has a `SafetyGuard`, which begins closed, with or without a watchdog.
 
+The guard closes again once the device's watchdog may have run out.
+A device left unwatched for as long as its timeout has probably switched itself off, and not every device can say so: the RCT digital shows Er02 on its display and reports nothing, so a start would look accepted while the plate stays cold.
+The guard compares the time since the actor last armed the watchdog with the timeout, whenever an arming is answered, an attempt to connect fails, or a start arrives.
+
 While the guard is closed, the state says that the device needs confirmation, beside its availability: it can answer, and be read and stopped, but requests that start it are refused with `NeedsConfirmation`, which trying again does not help.
 A person checks the device, and confirms that it is safe with the cell API's `Cell.ConfirmSafe`, once it is available; reconnecting never does.
+A confirmation given before the guard last found that the watchdog may have run out, or while it still cannot be armed, fails with `Unavailable`, and has to be given again.
 
 This is how the actor treats a request once the device is available:
 

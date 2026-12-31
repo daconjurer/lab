@@ -11,6 +11,7 @@
 //!
 //! Every device [needs confirmation](DeviceState::needs_confirmation) when the gateway starts: requests that start it are
 //! refused until a person confirms that it is safe.
+//! So does one whose watchdog may have run out while the gateway could not arm it.
 
 mod device;
 mod guard;

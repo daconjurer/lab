@@ -134,6 +134,7 @@ Light orange marks what goes wrong, and light green marks how it is contained an
 
 While the connection is down, the gateway cannot reach the hotplate, so the hotplate has to make itself safe.
 Its own watchdog switches heating and stirring off when it hears nothing for a set time, and they stay off until a person resets it.
+The hotplate cannot report that, so the gateway works it out from how long it could not reach it, and refuses to start it again until a person confirms that it is safe.
 If the connection is back before that, the gateway reads the hotplate's state before any new command, and the run carries on.
 
 ```mermaid
