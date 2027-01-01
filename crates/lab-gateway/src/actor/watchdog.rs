@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use lab_capabilities::{CapabilityError, CommsWatchdog, WatchdogSettings};
-use lab_clock::ClockTime;
+use lab_clock::{Clock, ClockTime};
 use lab_quantities::Time;
 
 /// [`CommsWatchdog::arm`] of the driver `D`, kept as a value so that the actor can run drivers that do not have it.
@@ -15,11 +15,11 @@ type Arm<D> = for<'a> fn(
 
 /// The comms watchdog of a device whose driver is `D`: the settings the actor arms it with, and when it is due next.
 ///
-/// It reads no clock and holds no connection: the actor arms it and says how that went, and it says when the next
-/// arming is due.
+/// It holds no connection: the actor arms it and says how that went, and it says when the next arming is due.
 pub struct Watchdog<D> {
     settings: WatchdogSettings,
     arm: Arm<D>,
+    /// `None` until it was armed once.
     due: Option<ClockTime>,
 }
 
@@ -42,9 +42,11 @@ impl<D> Watchdog<D> {
         (self.arm)(driver, self.settings.timeout()).await
     }
 
-    /// When to arm it next; `None` until it was armed once.
-    pub(super) fn due(&self) -> Option<ClockTime> {
-        self.due
+    /// Waits until it must be armed again: at once if it never was.
+    pub(super) async fn refresh_due(&self, clock: Clock) {
+        if let Some(due) = self.due {
+            clock.sleep_until(due).await;
+        }
     }
 
     /// It was armed, so it is due again a refresh after `now`.
@@ -116,12 +118,12 @@ mod tests {
     #[test]
     fn it_is_due_a_refresh_after_an_arming_and_sooner_after_a_garbled_answer() {
         let mut watchdog = watchdog();
-        assert_eq!(watchdog.due(), None);
+        assert_eq!(watchdog.due, None);
         watchdog.schedule_refresh(at(10));
-        assert_eq!(watchdog.due(), Some(at(15)));
+        assert_eq!(watchdog.due, Some(at(15)));
         watchdog.schedule_retry(at(15), Duration::from_secs(1));
-        assert_eq!(watchdog.due(), Some(at(16)));
+        assert_eq!(watchdog.due, Some(at(16)));
         watchdog.schedule_refresh(at(16));
-        assert_eq!(watchdog.due(), Some(at(21)));
+        assert_eq!(watchdog.due, Some(at(21)));
     }
 }

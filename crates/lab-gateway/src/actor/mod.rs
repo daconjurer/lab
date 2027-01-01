@@ -148,14 +148,13 @@ async fn supervise<D: Driver>(
             let actor = DeviceActor::<D> {
                 id: device,
                 config,
-                watchdog,
                 settings,
                 clock,
                 publisher: actor_publisher,
                 requests: &mut requests,
                 attempt,
             };
-            actor.run().await;
+            actor.run(watchdog).await;
         });
         // The actor runs for ever, so it ended in a panic, which the panic hook has reported; dropping its publisher
         // published the device as unavailable.

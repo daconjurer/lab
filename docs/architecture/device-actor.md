@@ -85,7 +85,7 @@ Availability is not the connection, which the transport calls the device's link:
 stateDiagram-v2
     [*] --> Unavailable: spawn
     Unavailable --> Available: reconnect
-    Available --> Recovering: serve, the device is lost
+    Available --> Recovering: run, the device is lost
     Recovering --> Available: reconnect, within the window
     Recovering --> Unavailable: reconnect, after the window
     Available --> Unavailable: supervise, a panic
@@ -97,14 +97,14 @@ Dropping the task, whatever the availability, publishes the device as unavailabl
 | Availability | The actor | The state | A request |
 |---|---|---|---|
 | Unavailable | In `reconnect`: tries `connect` after each `backoff`, and publishes the device as unavailable again after each failed attempt | No readings | Refused at once with `Unavailable` |
-| Available | In `serve`: polls at its poll period, arms the watchdog every refresh, and carries out requests one at a time | The readings of the last poll, with their time | Carried out, after the request, poll or arming under way |
-| Recovering | In `reconnect`, for at most its recovery window (usually 5 s) from when `serve` found the device lost: tries `connect` as when unavailable | The last readings, with the time they were taken | Waits in the mailbox, and is carried out once the device is back |
+| Available | In `serve`: polls at its poll period, and carries out requests one at a time; in `serve_watched` instead for a device with a watchdog, which it also arms every refresh | The readings of the last poll, with their time | Carried out, after the request, poll or arming under way |
+| Recovering | In `reconnect`, for at most its recovery window (usually 5 s) from when the device was lost: tries `connect` as when unavailable | The last readings, with the time they were taken | Waits in the mailbox, and is carried out once the device is back |
 
-`connect` sets the device up, arms its watchdog and reads it back, and only then does `reconnect` publish it as available.
+`connect` sets the device up, arms its watchdog, if it has one, and reads it back, and only then does `reconnect` publish it as available.
 
 The device is lost when a call to the driver fails with `Unavailable`, or when three polls in a row get a reply that makes no sense; one such reply alone keeps the connection, and an arming it garbles is tried again after a poll period.
-Then `serve` returns, and `run` opens the recovery window and publishes the device as recovering.
+Then `serve` or `serve_watched` returns, and `run` opens the recovery window and publishes the device as recovering.
 
-- **Back within the window:** `serve` first asks again the read the device was lost on, once; a command that was under way has already failed with `Unavailable`, and is never sent again.
+- **Back within the window:** `run` first asks again the read the device was lost on, once; a command that was under way has already failed with `Unavailable`, and is never sent again.
 - **Not back when the window ends,** even in the middle of an attempt to connect: `reconnect` publishes the device as unavailable, refuses the read it held and every request waiting, and refuses every later one at once.
 - **A panic, whatever the availability:** `supervise` publishes the device as unavailable, and starts a new actor on the same channels, so the handles keep working; only the request under way is lost.
