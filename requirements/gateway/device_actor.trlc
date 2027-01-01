@@ -9,7 +9,7 @@ Requirements.Document document {
     Comms-loss safety has two layers, and `device_actor.watchdog` and `device_actor.outage` serve the second.
     While the gateway runs, it watches every device, and the run's safe policy decides, in context, what each one does when a device or the client is lost; that layer is planned in VS-735.
     When the gateway itself is gone, only a device's own comms watchdog can act, with one fixed safe state, and the actor keeps it armed.
-    Until the first layer exists, the actor runs only devices with a comms watchdog: `spawn` requires `CommsWatchdog`, so the compiler checks it.
+    The actor also runs a device without a comms watchdog, which nothing makes safe once the gateway is gone, so no such device is plugged into a cell until the first layer exists; `spawn` takes a `Watchdog` or `None`, and the compiler accepts one only for a driver that implements `CommsWatchdog`.
     The periods are the actor's settings, `WatchdogSettings` and `StateSettings`, which the cell's configuration sets for each device; the numbers below are the ones the tests run with, the gateway's usual 30 s watchdog armed every 5 s, a poll every second, and a 5 s recovery window.
 
     Tests:
@@ -22,7 +22,7 @@ Requirements.Gateway_Requirement connect {
   title     = "a device is available only once it answers, set up and watched"
   shape     = Requirements.Shape.Operation_Contract
   ears      = Requirements.Ears.Event_Driven
-  statement = "When a connection to the device opens, the actor sends the device's setup, arms its comms watchdog and reads its state back, in that order, and only then publishes the device as available, with those readings."
+  statement = "When a connection to the device opens, the actor sends the device's setup, arms its comms watchdog, if it has one, and reads its state back, in that order, and only then publishes the device as available, with those readings."
 }
 
 Requirements.Gateway_Requirement connect_fails {
@@ -49,13 +49,20 @@ Requirements.Gateway_Requirement poll {
 
 // Safety: it is what keeps the stirrer from running on after the gateway is gone.
 Requirements.Gateway_Requirement watchdog {
-  title     = "a device is never left unwatched for longer than its timeout"
+  title     = "a device with a comms watchdog is never left unwatched for longer than its timeout"
   shape     = Requirements.Shape.Operation_Contract
   ears      = Requirements.Ears.State_Driven
   category  = Requirements.Category.Safety
   tier      = Requirements.Tier.Invariant
-  statement = '''While the device is available, the actor arms its comms watchdog for its settings' timeout (30 s) on connecting, and again every refresh (5 s), delayed by at most the request or the reading under way, however many requests wait.
+  statement = '''While a device with a comms watchdog is available, the actor arms the watchdog for its settings' timeout (30 s) on connecting, and again every refresh (5 s), delayed by at most the request or the reading under way, however many requests wait.
     So when the actor stops, the device reaches its own safe state within the timeout of the last arming plus `WATCHDOG_MARGIN`, by `CommsWatchdog`'s contract.'''
+}
+
+Requirements.Gateway_Requirement no_watchdog {
+  title     = "a device without a comms watchdog is run as any other, and never armed"
+  shape     = Requirements.Shape.Operation_Contract
+  ears      = Requirements.Ears.State_Driven
+  statement = "While the actor runs a device without a comms watchdog, it connects, polls, serves and reconnects to it as to any other, and never arms a watchdog."
 }
 
 Requirements.Gateway_Requirement reconnect {
@@ -191,7 +198,7 @@ Requirements.Gateway_Requirement stopped {
   ears      = Requirements.Ears.Event_Driven
   category  = Requirements.Category.Safety
   tier      = Requirements.Tier.Invariant
-  statement = "When the actor's task is dropped, whatever its availability, the actor sends the device nothing more and never connects to it again, so the device is left to its comms watchdog."
+  statement = "When the actor's task is dropped, whatever its availability, the actor sends the device nothing more and never connects to it again, so the device is left to its comms watchdog, if it has one."
 }
 
 Requirements.Gateway_Requirement stopped_unavailable {

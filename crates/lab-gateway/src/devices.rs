@@ -12,6 +12,8 @@ use lab_quantities::Time;
 use serde::Deserialize;
 
 use crate::actor::{DeviceHandle, DeviceId, DeviceTask, StateSettings};
+#[cfg(feature = "ika-rct-digital")]
+use crate::actor::{Watchdog, spawn};
 use crate::config::parsed;
 
 #[cfg(feature = "ika-rct-digital")]
@@ -105,9 +107,9 @@ impl DeviceConfig {
         match self.kind {
             #[cfg(feature = "ika-rct-digital")]
             DeviceKind::IkaRctDigital(config) => {
-                Ok(crate::actor::spawn::<
-                    lab_drivers::ika::rct_digital::RctDigitalDriver,
-                >(self.id, config, watchdog, state, clock))
+                type Driver = lab_drivers::ika::rct_digital::RctDigitalDriver;
+                let watchdog = Some(Watchdog::new(watchdog));
+                Ok(spawn::<Driver>(self.id, config, watchdog, state, clock))
             }
         }
     }

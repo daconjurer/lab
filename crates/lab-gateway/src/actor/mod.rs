@@ -1,7 +1,7 @@
 //! The device actor: the one task that owns a device's driver and its connection.
 //!
 //! It carries out the requests of the device's handles one at a time, in order; reads the device's state at the period
-//! its [`StateSettings`] give and publishes it; keeps its comms watchdog armed, as its [`WatchdogSettings`] say; and reconnects when the device stops answering.
+//! its [`StateSettings`] give and publishes it; keeps its comms watchdog armed, if it has one, as its [`Watchdog`] says; and reconnects when the device stops answering.
 //! Every timer runs on the clock it is given.
 //!
 //! A device that stops answering is [recovering](Availability::Recovering) for its [`StateSettings`]' recovery window: requests wait for it, so a
@@ -14,13 +14,12 @@ mod handle;
 mod message;
 pub mod request;
 mod state;
+mod watchdog;
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use lab_capabilities::{
-    Capability, CapabilityError, CapabilityState, CommsWatchdog, WatchdogSettings,
-};
+use lab_capabilities::{Capability, CapabilityError, CapabilityState};
 use lab_clock::Clock;
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinSet;
@@ -32,6 +31,7 @@ use request::{Handled, Request};
 use state::StatePublisher;
 pub(crate) use state::unavailable;
 pub use state::{Availability, DeviceId, DeviceState, InvalidDeviceId};
+pub use watchdog::Watchdog;
 
 /// How the actor keeps the published state current, and how long it waits for a lost device.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -64,10 +64,11 @@ impl StateSettings {
 const MAILBOX: usize = 8;
 
 /// A driver as the actor runs it: how to connect to its device, and which of its capabilities each request goes to.
-/// The actor keeps the device's watchdog armed through [`CommsWatchdog`], which every driver it runs implements.
+/// A driver whose device has a comms watchdog also implements [`CommsWatchdog`](lab_capabilities::CommsWatchdog), which
+/// the actor keeps armed through the [`Watchdog`] given to [`spawn`].
 ///
-/// Every method, and [`CommsWatchdog::arm`], must end by itself when the device does not answer, with
-/// [`Unavailable`](CapabilityError::Unavailable), within a bound the driver's requirements state, such as its
+/// Every method, and [`CommsWatchdog::arm`](lab_capabilities::CommsWatchdog::arm), must end by itself when the device
+/// does not answer, with [`Unavailable`](CapabilityError::Unavailable), within a bound the driver's requirements state, such as its
 /// transport's timeout for each request it sends: the actor never cancels one, since a command cut off halfway would
 /// leave its reply to be read as the next command's, so this bound is what bounds every delay the actor promises.
 /// After `Unavailable` the actor drops the driver and connects a new one.
@@ -98,17 +99,17 @@ pub trait Driver: Sized + Send + 'static {
 
 // Implements: device_actor.stopped
 /// A running device actor; dropping it stops the actor, publishes the device as unavailable, and leaves the device to
-/// its watchdog.
+/// its watchdog, if it has one.
 #[derive(Debug)]
 pub struct DeviceTask(#[expect(dead_code, reason = "held to stop the actor on drop")] JoinSet<()>);
 
 /// Starts the actor of the device `id`, and returns the handle to it.
-/// `watchdog` must be made from the driver's [`CommsWatchdogLimits`](lab_capabilities::CommsWatchdogLimits).
+/// `watchdog` is `None` only for a device without one, which keeps doing what it was last told when the gateway is gone.
 /// The device starts [unavailable](Availability::Unavailable), and the actor connects at once.
-pub fn spawn<D: Driver + CommsWatchdog>(
+pub fn spawn<D: Driver>(
     id: DeviceId,
     config: D::Config,
-    watchdog: WatchdogSettings,
+    watchdog: Option<Watchdog<D>>,
     settings: StateSettings,
     clock: Clock,
 ) -> (DeviceHandle, DeviceTask) {
@@ -125,10 +126,10 @@ pub fn spawn<D: Driver + CommsWatchdog>(
 
 /// Runs the actor, and starts it again if it panics; the handles stay valid, since the mailbox outlives it.
 // Implements: device_actor.panic
-async fn supervise<D: Driver + CommsWatchdog>(
+async fn supervise<D: Driver>(
     id: DeviceId,
     config: D::Config,
-    watchdog: WatchdogSettings,
+    watchdog: Option<Watchdog<D>>,
     settings: StateSettings,
     clock: Clock,
     publisher: StatePublisher,
@@ -138,7 +139,7 @@ async fn supervise<D: Driver + CommsWatchdog>(
     let requests = Arc::new(Mutex::new(requests));
     let mut attempt = 0;
     loop {
-        let (device, config) = (id.clone(), config.clone());
+        let (device, config, watchdog) = (id.clone(), config.clone(), watchdog.clone());
         let (actor_publisher, requests) = (publisher.clone(), Arc::clone(&requests));
         // A set of one, so that stopping the supervisor stops the actor too.
         let mut actor = JoinSet::new();
@@ -147,14 +148,13 @@ async fn supervise<D: Driver + CommsWatchdog>(
             let actor = DeviceActor::<D> {
                 id: device,
                 config,
-                watchdog,
                 settings,
                 clock,
                 publisher: actor_publisher,
                 requests: &mut requests,
                 attempt,
             };
-            actor.run().await;
+            actor.run(watchdog).await;
         });
         // The actor runs for ever, so it ended in a panic, which the panic hook has reported; dropping its publisher
         // published the device as unavailable.

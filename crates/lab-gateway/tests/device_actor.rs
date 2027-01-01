@@ -20,7 +20,7 @@ use lab_clock::{Clock, ClockTime};
 use lab_gateway::actor::request::{Handled, Request};
 use lab_gateway::actor::{
     Availability, DeviceHandle, DeviceState, DeviceTask, Driver, HeatingHandle, StateSettings,
-    spawn,
+    Watchdog, spawn,
 };
 use lab_quantities::{Limits, Temperature, Time};
 use tokio::task::JoinSet;
@@ -38,6 +38,8 @@ enum Fault {
     Lost,
     /// The reply makes no sense: `Device`.
     Garbled,
+    /// The device answers, but only after this much longer.
+    Slow(Duration),
     Panic,
 }
 
@@ -79,6 +81,10 @@ impl FakeDriver {
             None => Ok(()),
             Some(Fault::Lost) => Err(CapabilityError::Unavailable("lost".into())),
             Some(Fault::Garbled) => Err(CapabilityError::Device("garbled".into())),
+            Some(Fault::Slow(longer)) => {
+                self.clock.sleep(longer).await;
+                Ok(())
+            }
             Some(Fault::Panic) => panic!("the fake driver panics, as the test asked"),
         }
     }
@@ -224,6 +230,15 @@ impl Run {
     fn start_with(
         connect_fails_after: Option<Duration>,
         (watchdog, state): (WatchdogSettings, StateSettings),
+    ) -> Self {
+        Self::spawn(connect_fails_after, Some(Watchdog::new(watchdog)), state)
+    }
+
+    /// Starts the actor of a device with this watchdog, or without one.
+    fn spawn(
+        connect_fails_after: Option<Duration>,
+        watchdog: Option<Watchdog<FakeDriver>>,
+        state: StateSettings,
     ) -> Self {
         let clock = Clock::real();
         let device = Arc::new(Mutex::new(Device {
@@ -399,6 +414,35 @@ async fn the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_secon
 #[tokio::test(start_paused = true)]
 async fn the_watchdog_and_the_polls_keep_to_the_settings_they_are_given() {
     keeps_to(60.0, 10.0, 2.0).await;
+}
+
+/// Verifies: device_actor.watchdog
+#[tokio::test(start_paused = true)]
+async fn a_slow_first_read_does_not_delay_the_next_arming() {
+    let run = Run::start(None);
+    run.fault("poll", Fault::Slow(seconds(3.0)));
+    run.until(Availability::Available).await;
+    run.clock.sleep(seconds(6.0)).await;
+    let armed = run.times("arm");
+    assert_near(armed[1] - armed[0], CALL + seconds(5.0));
+}
+
+/// Verifies: device_actor.no_watchdog, device_actor.connect, device_actor.poll, device_actor.reconnect
+#[tokio::test(start_paused = true)]
+async fn a_device_without_a_watchdog_is_polled_and_served_and_never_armed() {
+    let (_, state) = settings(30.0, 5.0, 1.0);
+    let run = Run::spawn(None, None, state);
+    run.until(Availability::Available).await;
+    assert_eq!(run.calls(), ["connect", "poll"]);
+    run.fault("poll", Fault::Lost);
+    run.until(Availability::Recovering).await;
+    run.until(Availability::Available).await;
+    run.clock.sleep(seconds(60.0)).await;
+    assert_reads(run.heating().temperature().await, 21.0);
+    let polls = run.times("poll").len();
+    assert!(polls > 50, "polled {polls} times");
+    assert_eq!(run.times("connect").len(), 2);
+    assert_eq!(run.times("arm"), []);
 }
 
 /// Verifies: device_actor.state, device_actor.reconnect

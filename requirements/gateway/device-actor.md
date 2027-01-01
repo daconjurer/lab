@@ -8,7 +8,7 @@ Two contracts they rest on are traits' and sit outside these requirements, so th
 Comms-loss safety has two layers, and `device_actor.watchdog` and `device_actor.outage` serve the second.
 While the gateway runs, it watches every device, and the run's safe policy decides, in context, what each one does when a device or the client is lost; that layer is planned in VS-735.
 When the gateway itself is gone, only a device's own comms watchdog can act, with one fixed safe state, and the actor keeps it armed.
-Until the first layer exists, the actor runs only devices with a comms watchdog: `spawn` requires `CommsWatchdog`, so the compiler checks it.
+The actor also runs a device without a comms watchdog, which nothing makes safe once the gateway is gone, so no such device is plugged into a cell until the first layer exists; `spawn` takes a `Watchdog` or `None`, and the compiler accepts one only for a driver that implements `CommsWatchdog`.
 The periods are the actor's settings, `WatchdogSettings` and `StateSettings`, which the cell's configuration sets for each device; the numbers below are the ones the tests run with, the gateway's usual 30 s watchdog armed every 5 s, a poll every second, and a 5 s recovery window.
 
 Tests:
@@ -21,8 +21,8 @@ Tests:
 
 - **Shape:** Operation contract.
 - **EARS pattern:** Event-driven.
-- **Requirement:** When a connection to the device opens, the actor sends the device's setup, arms its comms watchdog and reads its state back, in that order, and only then publishes the device as available, with those readings.
-- **Verified by:** `connecting_arms_the_watchdog_and_publishes_the_readings` in `crates/lab-gateway/tests/device_actor.rs`; `connecting_sets_the_device_up_and_reads_it_back` in `crates/lab-gateway/tests/ika_rct_digital.rs`.
+- **Requirement:** When a connection to the device opens, the actor sends the device's setup, arms its comms watchdog, if it has one, and reads its state back, in that order, and only then publishes the device as available, with those readings.
+- **Verified by:** `connecting_arms_the_watchdog_and_publishes_the_readings`, `a_device_without_a_watchdog_is_polled_and_served_and_never_armed` in `crates/lab-gateway/tests/device_actor.rs`; `connecting_sets_the_device_up_and_reads_it_back` in `crates/lab-gateway/tests/ika_rct_digital.rs`.
 
 <a id="device_actor.connect_fails"></a>
 ## device_actor.connect_fails: a device that fails to connect is never published as available
@@ -47,18 +47,26 @@ Tests:
 - **EARS pattern:** State-driven.
 - **Requirement:** While the device is available, the actor reads its state its poll period (1 s) after the last reading ended, delayed by at most the request and the arming of the watchdog under way, however many requests wait, and publishes it.
   The delay is bounded because each of those ends by itself, by `Driver`'s contract.
-- **Verified by:** `the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_second`, `the_watchdog_and_the_polls_keep_to_the_settings_they_are_given`, `a_flood_of_requests_holds_up_neither_the_watchdog_nor_the_polls` in `crates/lab-gateway/tests/device_actor.rs`.
+- **Verified by:** `the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_second`, `the_watchdog_and_the_polls_keep_to_the_settings_they_are_given`, `a_device_without_a_watchdog_is_polled_and_served_and_never_armed`, `a_flood_of_requests_holds_up_neither_the_watchdog_nor_the_polls` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.watchdog"></a>
-## device_actor.watchdog: a device is never left unwatched for longer than its timeout
+## device_actor.watchdog: a device with a comms watchdog is never left unwatched for longer than its timeout
 
 - **Shape:** Operation contract.
 - **EARS pattern:** State-driven.
 - **Category:** Safety.
 - **Verification tier:** Invariant.
-- **Requirement:** While the device is available, the actor arms its comms watchdog for its settings' timeout (30 s) on connecting, and again every refresh (5 s), delayed by at most the request or the reading under way, however many requests wait.
+- **Requirement:** While a device with a comms watchdog is available, the actor arms the watchdog for its settings' timeout (30 s) on connecting, and again every refresh (5 s), delayed by at most the request or the reading under way, however many requests wait.
   So when the actor stops, the device reaches its own safe state within the timeout of the last arming plus `WATCHDOG_MARGIN`, by `CommsWatchdog`'s contract.
-- **Verified by:** `the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_second`, `the_watchdog_and_the_polls_keep_to_the_settings_they_are_given`, `a_flood_of_requests_holds_up_neither_the_watchdog_nor_the_polls` in `crates/lab-gateway/tests/device_actor.rs`; `without_its_actor_a_heating_device_goes_to_its_safe_state` in `crates/lab-gateway/tests/ika_rct_digital.rs`.
+- **Verified by:** `the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_second`, `the_watchdog_and_the_polls_keep_to_the_settings_they_are_given`, `a_slow_first_read_does_not_delay_the_next_arming`, `a_flood_of_requests_holds_up_neither_the_watchdog_nor_the_polls` in `crates/lab-gateway/tests/device_actor.rs`; `without_its_actor_a_heating_device_goes_to_its_safe_state` in `crates/lab-gateway/tests/ika_rct_digital.rs`.
+
+<a id="device_actor.no_watchdog"></a>
+## device_actor.no_watchdog: a device without a comms watchdog is run as any other, and never armed
+
+- **Shape:** Operation contract.
+- **EARS pattern:** State-driven.
+- **Requirement:** While the actor runs a device without a comms watchdog, it connects, polls, serves and reconnects to it as to any other, and never arms a watchdog.
+- **Verified by:** `a_device_without_a_watchdog_is_polled_and_served_and_never_armed` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.reconnect"></a>
 ## device_actor.reconnect: a device that comes back is available again
@@ -67,7 +75,7 @@ Tests:
 - **EARS pattern:** none.
 - **Ongoing condition:** the device is recovering or unavailable, and the actor keeps trying to connect to it.
 - **Eventually:** once the device answers again, the actor connects to it ([`device_actor.connect`](#device_actor.connect)) and serves requests, however long it was gone.
-- **Verified by:** `a_lost_device_is_unavailable_without_readings_until_it_is_available_again`, `attempts_to_connect_back_off_and_show_time_passing_until_the_device_returns` in `crates/lab-gateway/tests/device_actor.rs`; `an_offline_device_becomes_unavailable_and_comes_back`, `a_silent_device_becomes_unavailable_and_comes_back` in `crates/lab-gateway/tests/ika_rct_digital.rs`.
+- **Verified by:** `a_device_without_a_watchdog_is_polled_and_served_and_never_armed`, `a_lost_device_is_unavailable_without_readings_until_it_is_available_again`, `attempts_to_connect_back_off_and_show_time_passing_until_the_device_returns` in `crates/lab-gateway/tests/device_actor.rs`; `an_offline_device_becomes_unavailable_and_comes_back`, `a_silent_device_becomes_unavailable_and_comes_back` in `crates/lab-gateway/tests/ika_rct_digital.rs`.
 
 <a id="device_actor.backoff"></a>
 ## device_actor.backoff: attempts to connect back off, and the state shows time passing
@@ -209,7 +217,7 @@ Tests:
 - **EARS pattern:** Event-driven.
 - **Category:** Safety.
 - **Verification tier:** Invariant.
-- **Requirement:** When the actor's task is dropped, whatever its availability, the actor sends the device nothing more and never connects to it again, so the device is left to its comms watchdog.
+- **Requirement:** When the actor's task is dropped, whatever its availability, the actor sends the device nothing more and never connects to it again, so the device is left to its comms watchdog, if it has one.
 - **Verified by:** `dropping_the_task_stops_the_actor` in `crates/lab-gateway/tests/device_actor.rs`.
 
 <a id="device_actor.stopped_unavailable"></a>

@@ -3,13 +3,14 @@
 use std::pin::pin;
 use std::time::Duration;
 
-use lab_capabilities::{CapabilityError, CapabilityState, CommsWatchdog, WatchdogSettings};
+use lab_capabilities::{CapabilityError, CapabilityState};
 use lab_clock::{Clock, ClockTime};
 use tokio::sync::mpsc;
 
 use super::message::Message;
 use super::request::{Handled, Request};
 use super::state::{DeviceId, StatePublisher};
+use super::watchdog::Watchdog;
 use super::{Driver, StateSettings};
 
 /// Polls in a row that may fail on replies that make no sense before the connection is given up.
@@ -29,18 +30,26 @@ fn backoff(attempt: u32) -> Duration {
     }
 }
 
-/// What the actor does next while the device is available.
+/// What the actor does next while the device is available, its watchdog aside.
 enum Event {
-    RefreshWatchdog,
     Poll,
     Message(Message),
+}
+
+/// The device was lost, so its connection is of no more use; holds the read it was lost on, if any.
+struct Lost(Option<Request>);
+
+/// When the state is read next, and how the last reads went.
+struct Polls {
+    due: ClockTime,
+    /// Polls in a row that failed on replies that make no sense.
+    bad: u32,
 }
 
 /// The actor of one device, from when it starts until it panics.
 pub(super) struct DeviceActor<'a, D: Driver> {
     pub(super) id: DeviceId,
     pub(super) config: D::Config,
-    pub(super) watchdog: WatchdogSettings,
     pub(super) settings: StateSettings,
     pub(super) clock: Clock,
     pub(super) publisher: StatePublisher,
@@ -49,43 +58,59 @@ pub(super) struct DeviceActor<'a, D: Driver> {
     pub(super) attempt: u32,
 }
 
-impl<D: Driver + CommsWatchdog> DeviceActor<'_, D> {
-    pub(super) async fn run(mut self) {
+impl<D: Driver> DeviceActor<'_, D> {
+    /// Runs the device, unwatched or watched with its comms `watchdog` if it has one.
+    // Implements: device_actor.watchdog, device_actor.no_watchdog
+    pub(super) async fn run(mut self, mut watchdog: Option<Watchdog<D>>) {
         // Until when requests wait for the device; `None` while it is unavailable.
         let mut recover_until = None;
         // The read the device was lost on, to ask again.
         let mut unanswered = None;
         loop {
-            let driver = self.reconnect(recover_until, &mut unanswered).await;
-            unanswered = self.serve(driver, unanswered).await;
+            let mut driver = self
+                .reconnect(watchdog.as_mut(), recover_until, &mut unanswered)
+                .await;
+            if ask_again(&mut driver, unanswered.take()).await.is_ok() {
+                let Lost(read) = match &mut watchdog {
+                    Some(watchdog) => self.serve_watched(driver, watchdog).await,
+                    None => self.serve(driver).await,
+                };
+                unanswered = read;
+            }
             recover_until = Some(self.clock.now() + self.settings.recovery());
             self.publisher.recovering();
         }
     }
 
-    /// Connects, however many attempts it takes, and publishes the first readings.
-    /// Meanwhile requests wait until `recover_until`, and are refused from then on.
+    /// Connects, however many attempts it takes, arming the device's `watchdog` if it has one, and publishes the first
+    /// readings.
+    /// Meanwhile requests wait until `recover_until`, and are refused from then on, or from the start if it is `None`.
+    /// So is `unanswered`, the read the device was lost on: it is left in place, to ask again, only if the device is
+    /// back in time.
     // Implements: device_actor.reconnect, device_actor.backoff, device_actor.recovering, device_actor.refusal, device_actor.refused
     async fn reconnect(
         &mut self,
+        mut watchdog: Option<&mut Watchdog<D>>,
         mut recover_until: Option<ClockTime>,
         unanswered: &mut Option<Request>,
     ) -> D {
         // Why the last attempt failed, so an outage prints each reason once rather than every few seconds.
         let mut reported = String::new();
         loop {
-            let (clock, config, watchdog) = (self.clock, self.config.clone(), self.watchdog);
+            let (clock, config, watchdog) = (self.clock, &self.config, watchdog.as_deref_mut());
             let wait = backoff(self.attempt);
             self.attempt = self.attempt.saturating_add(1);
             let mut connecting = pin!(async move {
                 clock.sleep(wait).await;
-                connect::<D>(&config, watchdog, clock).await
+                connect(config, watchdog, clock).await
             });
             // The attempt goes on when the window ends during it.
             let connected = loop {
+                let recovery_ends = sleep_until(clock, recover_until);
+                let next_message = self.requests.recv();
                 tokio::select! {
                     biased;
-                    () = sleep_until(clock, recover_until) => {
+                    () = recovery_ends => {
                         recover_until = None;
                         self.publisher.unavailable();
                         if let Some(request) = unanswered.take() {
@@ -93,7 +118,7 @@ impl<D: Driver + CommsWatchdog> DeviceActor<'_, D> {
                         }
                     }
                     connected = &mut connecting => break connected,
-                    Some(message) = self.requests.recv(), if recover_until.is_none() => message.refuse(),
+                    Some(message) = next_message, if recover_until.is_none() => message.refuse(),
                 }
             };
             match connected {
@@ -116,84 +141,142 @@ impl<D: Driver + CommsWatchdog> DeviceActor<'_, D> {
         }
     }
 
-    /// Serves requests, polls and keeps the watchdog armed until the device is lost; returns the read it was lost on.
-    // Implements: device_actor.served, device_actor.lost, device_actor.whole_requests, device_actor.withdrawn_request, device_actor.watchdog, device_actor.poll, device_actor.garbled_replies, device_actor.garbled_echo, device_actor.read_retried
-    async fn serve(&mut self, mut driver: D, unanswered: Option<Request>) -> Option<Request> {
-        if let Some(request) = unanswered
-            && let Handled::Lost(request) = driver.handle(request).await
-        {
-            // Asked again once only, so a read that always loses the device cannot hold it in a loop.
-            if let Some(request) = request {
-                request.refuse();
-            }
-            return None;
-        }
-        let mut refresh_at = self.clock.now() + self.watchdog.refresh();
-        let mut poll_at = self.clock.now() + self.settings.poll();
-        let mut bad_polls = 0;
+    /// Serves requests and polls until the device is lost.
+    // Implements: device_actor.served, device_actor.lost, device_actor.whole_requests, device_actor.poll, device_actor.no_watchdog
+    async fn serve(&mut self, mut driver: D) -> Lost {
+        let mut polls = self.start_polls();
         loop {
-            // Only waiting happens in the `select!`: the work below runs to its end, since a driver must not be cut off.
-            // The watchdog and the poll come first, so no number of requests can hold them up.
-            let event = tokio::select! {
-                biased;
-                () = self.clock.sleep_until(refresh_at) => Event::RefreshWatchdog,
-                () = self.clock.sleep_until(poll_at) => Event::Poll,
-                Some(message) = self.requests.recv() => Event::Message(message),
-            };
-            match event {
-                Event::RefreshWatchdog => {
-                    let armed = driver.arm(self.watchdog.timeout()).await;
-                    if is_lost(&armed) {
-                        return None;
-                    }
-                    // After a reply that made no sense, try again soon: the device may not have taken it.
-                    let next = if armed.is_ok() {
-                        self.watchdog.refresh()
-                    } else {
-                        self.settings.poll()
-                    };
-                    refresh_at = self.clock.now() + next;
-                }
-                Event::Poll => {
-                    let readings = driver.read().await;
-                    if is_lost(&readings) {
-                        return None;
-                    }
-                    if let Ok(readings) = readings {
-                        self.publisher.available(readings);
-                        bad_polls = 0;
-                        // The connection works, so the next fault starts its backoff afresh.
-                        self.attempt = 1;
-                    } else {
-                        bad_polls += 1;
-                        if bad_polls == BAD_POLLS {
-                            return None;
-                        }
-                    }
-                    poll_at = self.clock.now() + self.settings.poll();
-                }
-                // Withdrawn by its caller, which may already have done something else about it.
-                Event::Message(Message::Request(request)) if request.is_abandoned() => {}
-                Event::Message(Message::Request(request)) => {
-                    if let Handled::Lost(request) = driver.handle(request).await {
-                        return request;
-                    }
-                }
+            let event = self.next_event(polls.due).await;
+            if let Err(lost) = self.work(event, &mut driver, &mut polls).await {
+                return lost;
             }
         }
     }
+
+    /// [`Self::serve`], while keeping the watchdog armed.
+    /// Arming comes first, so neither the polls nor any number of requests can hold it up.
+    // Implements: device_actor.served, device_actor.lost, device_actor.whole_requests, device_actor.watchdog, device_actor.poll
+    async fn serve_watched(&mut self, mut driver: D, watchdog: &mut Watchdog<D>) -> Lost {
+        let mut polls = self.start_polls();
+        loop {
+            let outcome = tokio::select! {
+                biased;
+                () = watchdog.refresh_due(self.clock) => self.refresh(watchdog, &mut driver).await,
+                event = self.next_event(polls.due) => self.work(event, &mut driver, &mut polls).await,
+            };
+            if let Err(lost) = outcome {
+                return lost;
+            }
+        }
+    }
+
+    /// The first poll is due a period from now: connecting has just read the state.
+    fn start_polls(&self) -> Polls {
+        Polls {
+            due: self.clock.now() + self.settings.poll(),
+            bad: 0,
+        }
+    }
+
+    /// Waits for what to do next; no event is lost if the wait is dropped.
+    /// The poll comes first, so no number of requests can hold it up.
+    // Implements: device_actor.poll
+    async fn next_event(&mut self, poll_due: ClockTime) -> Event {
+        let poll_tick = sleep_until(self.clock, Some(poll_due));
+        let next_message = self.requests.recv();
+        tokio::select! {
+            biased;
+            () = poll_tick => Event::Poll,
+            Some(message) = next_message => Event::Message(message),
+        }
+    }
+
+    /// Does an event's work, to its end: a driver must not be cut off.
+    async fn work(&mut self, event: Event, driver: &mut D, polls: &mut Polls) -> Result<(), Lost> {
+        match event {
+            Event::Poll => self.poll(driver, polls).await,
+            Event::Message(message) => handle(driver, message).await,
+        }
+    }
+
+    /// Arms the watchdog again, and schedules the next arming.
+    // Implements: device_actor.watchdog, device_actor.garbled_echo
+    async fn refresh(&self, watchdog: &mut Watchdog<D>, driver: &mut D) -> Result<(), Lost> {
+        match watchdog.arm(driver).await {
+            Ok(()) => watchdog.schedule_refresh(self.clock.now()),
+            Err(CapabilityError::Unavailable(_)) => return Err(Lost(None)),
+            Err(_) => watchdog.schedule_retry(self.clock.now(), self.settings.poll()),
+        }
+        Ok(())
+    }
+
+    /// Reads the device's state, publishes it and schedules the next poll.
+    /// The device also counts as lost after [`BAD_POLLS`] bad polls in a row.
+    // Implements: device_actor.poll, device_actor.garbled_replies
+    async fn poll(&mut self, driver: &mut D, polls: &mut Polls) -> Result<(), Lost> {
+        match driver.read().await {
+            Ok(readings) => {
+                self.publisher.available(readings);
+                polls.bad = 0;
+                // The connection works, so the next fault starts its backoff afresh.
+                self.attempt = 1;
+            }
+            Err(CapabilityError::Unavailable(_)) => return Err(Lost(None)),
+            Err(_) => {
+                polls.bad += 1;
+                if polls.bad == BAD_POLLS {
+                    return Err(Lost(None));
+                }
+            }
+        }
+        polls.due = self.clock.now() + self.settings.poll();
+        Ok(())
+    }
 }
 
-/// Connects and sets the device up, arms its watchdog and reads its state back: an open connection alone does not show
-/// that the device answers, and it may have been switched off, or gone to its safe state, since it was last read.
+/// Asks again the read the device was lost on, if any.
+/// Once only, so a read that always loses the device cannot hold it in a loop.
+// Implements: device_actor.read_retried
+async fn ask_again<D: Driver>(driver: &mut D, unanswered: Option<Request>) -> Result<(), Lost> {
+    if let Some(request) = unanswered
+        && let Handled::Lost(request) = driver.handle(request).await
+    {
+        if let Some(request) = request {
+            request.refuse();
+        }
+        return Err(Lost(None));
+    }
+    Ok(())
+}
+
+/// Has the driver carry out a message's request, unless its caller withdrew it: they may already have done something
+/// else about it.
+// Implements: device_actor.served, device_actor.withdrawn_request
+async fn handle<D: Driver>(driver: &mut D, message: Message) -> Result<(), Lost> {
+    let Message::Request(request) = message;
+    if request.is_abandoned() {
+        return Ok(());
+    }
+    match driver.handle(request).await {
+        Handled::Answered => Ok(()),
+        Handled::Lost(unanswered) => Err(Lost(unanswered)),
+    }
+}
+
+/// Connects and sets the device up, arms its watchdog, if it has one, and reads its state back: an open connection
+/// alone does not show that the device answers, and it may have been switched off, or gone to its safe state, since it
+/// was last read.
 // Implements: device_actor.connect, device_actor.connect_fails
-async fn connect<D: Driver + CommsWatchdog>(
+async fn connect<D: Driver>(
     config: &D::Config,
-    watchdog: WatchdogSettings,
+    watchdog: Option<&mut Watchdog<D>>,
     clock: Clock,
 ) -> Result<(D, Vec<CapabilityState>), CapabilityError> {
     let mut driver = D::connect(config, clock).await?;
-    driver.arm(watchdog.timeout()).await?;
+    if let Some(watchdog) = watchdog {
+        watchdog.arm(&mut driver).await?;
+        watchdog.schedule_refresh(clock.now());
+    }
     let readings = driver.read().await?;
     Ok((driver, readings))
 }
@@ -204,9 +287,4 @@ async fn sleep_until(clock: Clock, deadline: Option<ClockTime>) {
         Some(deadline) => clock.sleep_until(deadline).await,
         None => std::future::pending().await,
     }
-}
-
-/// Whether the device stopped answering, so its connection is of no more use.
-fn is_lost<T>(result: &Result<T, CapabilityError>) -> bool {
-    matches!(result, Err(CapabilityError::Unavailable(_)))
 }
