@@ -59,7 +59,7 @@ pub(super) struct DeviceActor<'a, D: Driver> {
 }
 
 impl<D: Driver> DeviceActor<'_, D> {
-    /// Runs the device, with its comms `watchdog` or `None` for a device without one.
+    /// Runs the device, unwatched or watched with its comms `watchdog` if it has one.
     // Implements: device_actor.watchdog, device_actor.no_watchdog
     pub(super) async fn run(mut self, mut watchdog: Option<Watchdog<D>>) {
         // Until when requests wait for the device; `None` while it is unavailable.
@@ -82,8 +82,11 @@ impl<D: Driver> DeviceActor<'_, D> {
         }
     }
 
-    /// Connects, however many attempts it takes, and publishes the first readings.
-    /// Meanwhile requests wait until `recover_until`, and are refused from then on.
+    /// Connects, however many attempts it takes, arming the device's `watchdog` if it has one, and publishes the first
+    /// readings.
+    /// Meanwhile requests wait until `recover_until`, and are refused from then on, or from the start if it is `None`.
+    /// So is `unanswered`, the read the device was lost on: it is left in place, to ask again, only if the device is
+    /// back in time.
     // Implements: device_actor.reconnect, device_actor.backoff, device_actor.recovering, device_actor.refusal, device_actor.refused
     async fn reconnect(
         &mut self,
