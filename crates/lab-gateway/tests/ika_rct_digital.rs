@@ -44,7 +44,8 @@ struct Run {
 }
 
 impl Run {
-    /// Starts the simulator and the device's actor, from a `cell.toml`, and waits until the device is available.
+    /// Starts the simulator and the device's actor, from a `cell.toml`, waits until the device is available, and
+    /// confirms that it is safe, as a person does after every start of the gateway.
     async fn start() -> Self {
         let clock = Clock::new(SPEED).expect("the test speed is valid");
         let device = Device::new(ID, 0, RctDigitalSim::default());
@@ -68,6 +69,10 @@ impl Run {
             task: Some(task),
         };
         run.until(Availability::Available).await;
+        run.device
+            .confirm_safe()
+            .await
+            .expect("the confirmation is taken");
         run
     }
 

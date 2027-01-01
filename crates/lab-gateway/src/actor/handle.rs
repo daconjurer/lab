@@ -93,6 +93,12 @@ impl DeviceHandle {
         ))
     }
 
+    /// Tells the device's actor that a person checked that the device is safe, so it takes commands that start it.
+    /// It covers the device as it is now, so it is given once the device is available.
+    pub async fn confirm_safe(&self) -> Result<(), CapabilityError> {
+        send(&self.requests, Message::ConfirmSafe).await
+    }
+
     /// The limits of the one capability whose limits are `L`, if the device has it: each capability's limits know
     /// their own variant of [`Capability`], so no capability names another.
     fn limits<L: TryFrom<Capability>>(&self) -> Option<L> {
@@ -131,9 +137,17 @@ async fn ask<T>(
     requests: &mpsc::Sender<Message>,
     request: impl FnOnce(Responder<T>) -> Request,
 ) -> Result<T, CapabilityError> {
+    send(requests, |responder| Message::Request(request(responder))).await
+}
+
+/// Sends the message `message` builds around a new [`Responder`], and returns the response.
+async fn send<T>(
+    messages: &mpsc::Sender<Message>,
+    message: impl FnOnce(Responder<T>) -> Message,
+) -> Result<T, CapabilityError> {
     let (responder, response) = oneshot::channel();
-    requests
-        .send(Message::Request(request(responder)))
+    messages
+        .send(message(responder))
         .await
         .map_err(|_| unavailable())?;
     // The actor drops a request without a response only if it stopped, or panicked while carrying it out.
@@ -228,6 +242,7 @@ mod tests {
         let unavailable = DeviceState {
             at: SystemTime::UNIX_EPOCH,
             availability: Availability::Unavailable,
+            needs_confirmation: true,
             states: Vec::new(),
         };
         let (publisher, state) = watch::channel(unavailable.clone());
@@ -243,6 +258,7 @@ mod tests {
         let available = DeviceState {
             at: SystemTime::UNIX_EPOCH + Duration::from_secs(1),
             availability: Availability::Available,
+            needs_confirmation: false,
             states: vec![CapabilityState::Heating(HeatingState {
                 target: celsius(80),
                 temperature: celsius(22),

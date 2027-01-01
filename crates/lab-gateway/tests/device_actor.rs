@@ -255,11 +255,17 @@ impl Run {
         }
     }
 
-    /// Starts the actor of a working device, and waits until it is available.
+    /// Starts the actor of a working device, waits until it is available, and confirms that it is safe, as a person does
+    /// after every start of the gateway.
     async fn available() -> Self {
         let run = Self::start(None);
         run.until(Availability::Available).await;
+        run.confirm_safe().await.expect("the confirmation is taken");
         run
+    }
+
+    async fn confirm_safe(&self) -> Result<(), CapabilityError> {
+        self.handle.confirm_safe().await
     }
 
     async fn until(&self, availability: Availability) -> DeviceState {
@@ -321,6 +327,13 @@ impl Run {
 fn assert_unavailable<T: std::fmt::Debug>(result: Result<T, CapabilityError>) {
     assert!(
         matches!(result, Err(CapabilityError::Unavailable(_))),
+        "got {result:?}"
+    );
+}
+
+fn assert_needs_confirmation<T: std::fmt::Debug>(result: Result<T, CapabilityError>) {
+    assert!(
+        matches!(result, Err(CapabilityError::NeedsConfirmation)),
         "got {result:?}"
     );
 }
@@ -734,6 +747,72 @@ async fn a_device_lost_on_any_call_is_recovering() {
     }
 }
 
+/// Starts are refused without reaching the device, while reads and stops are carried out, until a person confirms it.
+async fn starts_only_once_confirmed(run: &Run) {
+    assert!(run.handle.state().needs_confirmation);
+    run.until(Availability::Available).await;
+    assert!(run.handle.state().needs_confirmation);
+    let mut heating = run.heating();
+    assert_needs_confirmation(heating.set_target_temperature(celsius(60.0)).await);
+    assert_eq!(run.times("set"), [], "the start reached the device");
+    assert_reads(heating.temperature().await, 21.0);
+    heating.stop_heating().await.expect("heating stops");
+
+    run.confirm_safe().await.expect("the confirmation is taken");
+    assert!(!run.handle.state().needs_confirmation);
+    heating
+        .set_target_temperature(celsius(60.0))
+        .await
+        .expect("the target is set");
+    assert_eq!(run.times("set").len(), 1);
+}
+
+/// Verifies: device_actor.confirmed_at_start, device_actor.start_refused, device_actor.confirmed
+#[tokio::test(start_paused = true)]
+async fn a_device_is_not_started_until_a_person_confirms_it() {
+    starts_only_once_confirmed(&Run::start(None)).await;
+}
+
+/// Verifies: device_actor.confirmed_at_start, device_actor.start_refused, device_actor.confirmed
+#[tokio::test(start_paused = true)]
+async fn a_device_without_a_watchdog_is_not_started_until_a_person_confirms_it() {
+    let (_, state) = settings(30.0, 5.0, 1.0);
+    starts_only_once_confirmed(&Run::spawn(None, None, state)).await;
+}
+
+/// Verifies: device_actor.confirmed
+#[tokio::test(start_paused = true)]
+async fn reconnecting_does_not_confirm_a_device() {
+    let run = Run::start(None);
+    run.until(Availability::Available).await;
+    run.fault("poll", Fault::Lost);
+    run.until(Availability::Recovering).await;
+    run.until(Availability::Available).await;
+    assert_needs_confirmation(run.heating().set_target_temperature(celsius(60.0)).await);
+}
+
+/// Verifies: device_actor.confirmed
+#[tokio::test(start_paused = true)]
+async fn an_unavailable_device_cannot_be_confirmed() {
+    let run = Run::start(Some(Duration::ZERO));
+    run.clock.sleep(seconds(1.0)).await;
+    assert_unavailable(run.confirm_safe().await);
+    run.connections_fail_after(None);
+    run.until(Availability::Available).await;
+    assert!(run.handle.state().needs_confirmation);
+}
+
+/// Verifies: device_actor.panic
+#[tokio::test(start_paused = true)]
+async fn a_panic_does_not_confirm_a_device() {
+    let run = Run::start(None);
+    run.until(Availability::Available).await;
+    run.fault("poll", Fault::Panic);
+    run.until(Availability::Unavailable).await;
+    run.until(Availability::Available).await;
+    assert_needs_confirmation(run.heating().set_target_temperature(celsius(60.0)).await);
+}
+
 /// Verifies: device_actor.panic
 #[tokio::test(start_paused = true)]
 async fn a_panic_outside_a_request_restarts_the_actor() {
@@ -776,6 +855,11 @@ async fn after_a_panic_the_same_handle_works_again() {
     run.until(Availability::Available).await;
     assert_reads(run.heating().temperature().await, 21.0);
     assert_eq!(run.times("set").len(), 1);
+    // The new actor knows that a person confirmed the device.
+    run.heating()
+        .set_target_temperature(celsius(60.0))
+        .await
+        .expect("the target is set");
 }
 
 /// Verifies: device_actor.stopped, device_actor.stopped_unavailable

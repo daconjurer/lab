@@ -52,7 +52,15 @@ async fn main() -> Result<(), String> {
 fn print(cell: &CellDescription) {
     println!("cell {}", cell.id);
     for device in &cell.devices {
-        println!("  {}  {}  {}", device.id, device.kind, device.availability);
+        let confirmation = if device.needs_confirmation {
+            ", needs confirmation"
+        } else {
+            ""
+        };
+        println!(
+            "  {}  {}  {}{confirmation}",
+            device.id, device.kind, device.availability
+        );
         for capability in &device.capabilities {
             let (name, limits, version) = match capability {
                 Capability::Heating(limits) => {

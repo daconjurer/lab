@@ -22,6 +22,10 @@ pub(super) fn failed(error: CallError) -> Status {
             CapabilityError::Busy => (Code::FailedPrecondition, "DEVICE_BUSY"),
             CapabilityError::Unavailable(_) => (Code::Unavailable, "DEVICE_UNAVAILABLE"),
             CapabilityError::Device(_) => (Code::Internal, "DEVICE_ERROR"),
+            // Not `Unavailable`, which invites a retry: only a person can put it right.
+            CapabilityError::NeedsConfirmation => {
+                (Code::FailedPrecondition, "DEVICE_NEEDS_CONFIRMATION")
+            }
         },
     };
     status(code, reason, error.to_string())
@@ -104,6 +108,11 @@ mod tests {
                 failed(CapabilityError::Device("nonsense".into()).into()),
                 Code::Internal,
                 "DEVICE_ERROR",
+            ),
+            (
+                failed(CapabilityError::NeedsConfirmation.into()),
+                Code::FailedPrecondition,
+                "DEVICE_NEEDS_CONFIRMATION",
             ),
             (
                 required(None, "target_celsius").expect_err("unset"),

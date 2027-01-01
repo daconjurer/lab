@@ -111,6 +111,16 @@ impl Cell {
         })
     }
 
+    /// Takes a person's word that they checked the device and it is safe to start, so commands that start it are
+    /// carried out.
+    ///
+    /// It covers the device as it is now, so it is given once the device is available.
+    /// It sends nothing to the device, and confirming one that does not
+    /// [need it](crate::actor::DeviceState::needs_confirmation) changes nothing.
+    pub async fn confirm_safe(&self, device: &str) -> Result<(), CallError> {
+        Ok(self.device(device)?.confirm_safe().await?)
+    }
+
     fn device(&self, id: &str) -> Result<&DeviceHandle, CallError> {
         self.devices
             .get(id)

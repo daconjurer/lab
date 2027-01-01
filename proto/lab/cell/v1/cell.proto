@@ -16,6 +16,12 @@ service Cell {
   // What the cell is and what its devices can do, answered from the gateway's memory, whether or not the devices are
   // available.
   rpc Describe(DescribeRequest) returns (DescribeResponse);
+  // Confirms that a person checked a device and it is safe to start, so the gateway carries out commands that start it;
+  // it is never for a program to call by itself.
+  // It covers the device as it is now: call it once the device is available.
+  // It sends nothing to the device, and changes nothing for one that does not need confirmation.
+  // UNKNOWN_DEVICE and DEVICE_UNAVAILABLE refuse it, as they refuse a command.
+  rpc ConfirmSafe(ConfirmSafeRequest) returns (ConfirmSafeResponse);
 }
 
 message DescribeRequest {}
@@ -23,6 +29,13 @@ message DescribeRequest {}
 message DescribeResponse {
   CellDescription cell = 1;
 }
+
+message ConfirmSafeRequest {
+  // The cell's name for the device, as "rct-1".
+  string device_id = 1;
+}
+
+message ConfirmSafeResponse {}
 
 // A cell, as it advertises itself.
 message CellDescription {
@@ -38,10 +51,14 @@ message DeviceDescription {
   string id = 1;
   // The kind of device, as "ika_rct_digital".
   string kind = 2;
-  // Whether clients can use the device now; everything else is fixed while the gateway runs.
+  // Whether clients can use the device now; it and needs_confirmation are all that changes while the gateway runs.
   Availability availability = 3;
   // What the device can do, with its limits, whether or not it is available.
   Capabilities capabilities = 4;
+  // Whether a person has to confirm that the device is safe before it is started, as after every start of the gateway,
+  // which cannot know what happened to the device meanwhile.
+  // Until ConfirmSafe, commands that start the device fail with DEVICE_NEEDS_CONFIRMATION; reads and stops work.
+  bool needs_confirmation = 5;
 }
 
 // Whether clients can use a device.

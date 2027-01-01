@@ -5,13 +5,12 @@ use std::time::Duration;
 
 use lab_capabilities::{CapabilityError, CapabilityState};
 use lab_clock::{Clock, ClockTime};
-use tokio::sync::mpsc;
 
 use super::message::Message;
-use super::request::{Handled, Request};
+use super::request::{Handled, Request, Responder};
 use super::state::{DeviceId, StatePublisher};
 use super::watchdog::Watchdog;
-use super::{Driver, StateSettings};
+use super::{Driver, Kept, StateSettings};
 
 /// Polls in a row that may fail on replies that make no sense before the connection is given up.
 const BAD_POLLS: u32 = 3;
@@ -53,7 +52,7 @@ pub(super) struct DeviceActor<'a, D: Driver> {
     pub(super) settings: StateSettings,
     pub(super) clock: Clock,
     pub(super) publisher: StatePublisher,
-    pub(super) requests: &'a mut mpsc::Receiver<Message>,
+    pub(super) kept: &'a mut Kept<D>,
     /// Which attempt to connect comes next, for its [`backoff`].
     pub(super) attempt: u32,
 }
@@ -61,7 +60,9 @@ pub(super) struct DeviceActor<'a, D: Driver> {
 impl<D: Driver> DeviceActor<'_, D> {
     /// Runs the device, unwatched or watched with its comms `watchdog` if it has one.
     // Implements: device_actor.watchdog, device_actor.no_watchdog
-    pub(super) async fn run(mut self, mut watchdog: Option<Watchdog<D>>) {
+    pub(super) async fn run(mut self) {
+        // This actor's own: when it is due next is of no use to the one started after a panic, which arms it again.
+        let mut watchdog = self.kept.guard.watchdog.clone();
         // Until when requests wait for the device; `None` while it is unavailable.
         let mut recover_until = None;
         // The read the device was lost on, to ask again.
@@ -107,7 +108,7 @@ impl<D: Driver> DeviceActor<'_, D> {
             // The attempt goes on when the window ends during it.
             let connected = loop {
                 let recovery_ends = sleep_until(clock, recover_until);
-                let next_message = self.requests.recv();
+                let next_message = self.kept.requests.recv();
                 tokio::select! {
                     biased;
                     () = recovery_ends => {
@@ -183,7 +184,7 @@ impl<D: Driver> DeviceActor<'_, D> {
     // Implements: device_actor.poll
     async fn next_event(&mut self, poll_due: ClockTime) -> Event {
         let poll_tick = sleep_until(self.clock, Some(poll_due));
-        let next_message = self.requests.recv();
+        let next_message = self.kept.requests.recv();
         tokio::select! {
             biased;
             () = poll_tick => Event::Poll,
@@ -195,7 +196,7 @@ impl<D: Driver> DeviceActor<'_, D> {
     async fn work(&mut self, event: Event, driver: &mut D, polls: &mut Polls) -> Result<(), Lost> {
         match event {
             Event::Poll => self.poll(driver, polls).await,
-            Event::Message(message) => handle(driver, message).await,
+            Event::Message(message) => self.handle(driver, message).await,
         }
     }
 
@@ -232,6 +233,43 @@ impl<D: Driver> DeviceActor<'_, D> {
         polls.due = self.clock.now() + self.settings.poll();
         Ok(())
     }
+
+    /// Has the driver carry out a request, unless its caller withdrew it, since they may already have done something else
+    /// about it, or it would start a device that no one confirmed; a confirmation is the actor's own to take.
+    // Implements: device_actor.served, device_actor.withdrawn_request, device_actor.start_refused
+    async fn handle(&mut self, driver: &mut D, message: Message) -> Result<(), Lost> {
+        match message {
+            Message::Request(request) if request.is_abandoned() => Ok(()),
+            Message::Request(request)
+                if request.starts_the_device() && self.kept.guard.needs_confirmation() =>
+            {
+                request.refuse_with(CapabilityError::NeedsConfirmation);
+                Ok(())
+            }
+            Message::Request(request) => match driver.handle(request).await {
+                Handled::Answered => Ok(()),
+                Handled::Lost(unanswered) => Err(Lost(unanswered)),
+            },
+            Message::ConfirmSafe(responder) => {
+                self.confirm_safe(responder);
+                Ok(())
+            }
+        }
+    }
+
+    /// Opens the guard, and publishes that it is open.
+    /// A caller that gave up may not know that its confirmation was taken, so it is not: it can ask again.
+    // Implements: device_actor.confirmed
+    fn confirm_safe(&mut self, responder: Responder<()>) {
+        if responder.is_closed() {
+            return;
+        }
+        let guard = &mut self.kept.guard;
+        guard.confirm_safe();
+        self.publisher
+            .needs_confirmation(guard.needs_confirmation());
+        let _ = responder.send(Ok(()));
+    }
 }
 
 /// Asks again the read the device was lost on, if any.
@@ -247,20 +285,6 @@ async fn ask_again<D: Driver>(driver: &mut D, unanswered: Option<Request>) -> Re
         return Err(Lost(None));
     }
     Ok(())
-}
-
-/// Has the driver carry out a message's request, unless its caller withdrew it: they may already have done something
-/// else about it.
-// Implements: device_actor.served, device_actor.withdrawn_request
-async fn handle<D: Driver>(driver: &mut D, message: Message) -> Result<(), Lost> {
-    let Message::Request(request) = message;
-    if request.is_abandoned() {
-        return Ok(());
-    }
-    match driver.handle(request).await {
-        Handled::Answered => Ok(()),
-        Handled::Lost(unanswered) => Err(Lost(unanswered)),
-    }
 }
 
 /// Connects and sets the device up, arms its watchdog, if it has one, and reads its state back: an open connection

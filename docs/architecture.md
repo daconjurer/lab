@@ -219,7 +219,7 @@ These failures are planned as demos, each with a documented command and a test i
 | **A:** The device's cable is pulled during a critical step | If the device is back in time, the gateway reads its state, the runner retries, and the run is flagged for an operator to review. If not, the device's own watchdog switches it off, and the workflow waits for a person. |
 | **B:** A second client tries to take over during a run | It can read the cell's state, but its commands are refused. |
 | **C:** The runner dies during a run | The lease expires, the gateway switches heating and stirring off, and the workflow waits for a person instead of carrying on. |
-| **D:** The gateway dies during a run (no diagram) | The hotplate's own watchdog switches heating and stirring off. |
+| **D:** The gateway dies during a run (no diagram) | The hotplate's own watchdog switches heating and stirring off, and the restarted gateway does not start it again until a person confirms that it is safe. |
 
 ## Components
 

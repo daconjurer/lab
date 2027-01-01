@@ -68,6 +68,11 @@ pub enum Handled {
 impl Request {
     /// Answers with [`Unavailable`](CapabilityError::Unavailable), without reaching the device.
     pub fn refuse(self) {
+        self.refuse_with(unavailable());
+    }
+
+    /// Answers with `error`, without reaching the device.
+    pub(super) fn refuse_with(self, error: CapabilityError) {
         // A caller that gave up has dropped its end, and needs no response.
         match self {
             Self::Heating(
@@ -76,18 +81,35 @@ impl Request {
             | Self::Stirring(
                 StirringRequest::SetTarget(_, responder) | StirringRequest::Stop(responder),
             ) => {
-                let _ = responder.send(Err(unavailable()));
+                let _ = responder.send(Err(error));
             }
             Self::Heating(
                 HeatingRequest::Target(responder) | HeatingRequest::Temperature(responder),
             ) => {
-                let _ = responder.send(Err(unavailable()));
+                let _ = responder.send(Err(error));
             }
             Self::Stirring(
                 StirringRequest::Target(responder) | StirringRequest::Speed(responder),
             ) => {
-                let _ = responder.send(Err(unavailable()));
+                let _ = responder.send(Err(error));
             }
+        }
+    }
+
+    /// Whether it switches something on, so the actor's guard has to allow it.
+    /// Every request is listed, so a new one cannot pass for harmless unnoticed.
+    pub(super) fn starts_the_device(&self) -> bool {
+        match self {
+            Self::Heating(HeatingRequest::SetTarget(..))
+            | Self::Stirring(StirringRequest::SetTarget(..)) => true,
+            Self::Heating(
+                HeatingRequest::Stop(_)
+                | HeatingRequest::Target(_)
+                | HeatingRequest::Temperature(_),
+            )
+            | Self::Stirring(
+                StirringRequest::Stop(_) | StirringRequest::Target(_) | StirringRequest::Speed(_),
+            ) => false,
         }
     }
 

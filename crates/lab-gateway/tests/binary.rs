@@ -173,6 +173,20 @@ fn take_offline(sim: &labsim::Simulator) {
         .expect("the device is hosted");
 }
 
+/// Confirms that the RCT digital is safe to start, as a person does after every start of the gateway.
+#[cfg(all(feature = "sim", feature = "cell-api"))]
+async fn confirm_safe(channel: tonic::transport::Channel) {
+    use lab_gateway::servers::cell_api::proto::cell::v1::ConfirmSafeRequest;
+    use lab_gateway::servers::cell_api::proto::cell::v1::cell_client::CellClient;
+
+    CellClient::new(channel)
+        .confirm_safe(ConfirmSafeRequest {
+            device_id: ID.to_owned(),
+        })
+        .await
+        .expect("the confirmation is taken");
+}
+
 /// The demo's run: the simulator on its own clock, the gateway on that clock, and an offline device that comes back.
 #[cfg(feature = "sim")]
 #[tokio::test]
@@ -283,6 +297,7 @@ async fn a_client_heats_and_stirs_a_device_by_its_id() {
     let channel = common::connect(addr, Some((&api.pki.ca, "localhost")))
         .await
         .expect("the gateway answers");
+    confirm_safe(channel.clone()).await;
     let mut heating = HeatingClient::new(channel.clone());
     let mut stirring = StirringClient::new(channel);
     let device_id = || ID.to_owned();
@@ -365,6 +380,76 @@ async fn a_client_heats_and_stirs_a_device_by_its_id() {
         .timeout(EVENTUALLY, stopped)
         .await
         .expect("the device stops");
+}
+
+/// A gateway that just started cannot know what happened to its devices meanwhile, so it starts none until a person
+/// confirms it; reads work all along.
+#[cfg(all(feature = "sim", feature = "cell-api"))]
+#[tokio::test]
+async fn after_the_gateway_starts_a_client_is_refused_a_start_until_a_person_confirms_the_device() {
+    use lab_gateway::servers::cell_api::proto::heating::v1::heating_client::HeatingClient;
+    use lab_gateway::servers::cell_api::proto::heating::v1::{
+        GetHeatingStateRequest, SetTargetTemperatureRequest,
+    };
+    use tonic_types::StatusExt;
+
+    let (sim, path, control) = simulated("confirm").await;
+    let api = CellApi::new("confirm");
+    let mut vars = vec![
+        ("GATEWAY_CELL", path.to_str().expect("the path is UTF-8")),
+        ("GATEWAY_CLOCK", &control),
+    ];
+    vars.extend(api.vars());
+    let mut child = gateway(&vars).spawn().expect("the gateway runs");
+    let mut stderr = BufReader::new(child.stderr.take().expect("stderr is piped")).lines();
+    let addr = line_starting(&mut stderr, "lab-gateway: cell API on ", false)
+        .await
+        .parse()
+        .expect("the cell API's address");
+    expect_line(
+        &mut stderr,
+        &format!("lab-gateway: device {ID} is available"),
+    )
+    .await;
+    let channel = common::connect(addr, Some((&api.pki.ca, "localhost")))
+        .await
+        .expect("the gateway answers");
+    let cell = common::describe(addr, Some((&api.pki.ca, "localhost")))
+        .await
+        .expect("the description");
+    assert!(cell.devices[0].needs_confirmation);
+
+    let mut heating = HeatingClient::new(channel.clone());
+    let target = || SetTargetTemperatureRequest {
+        device_id: ID.to_owned(),
+        target_celsius: Some(60.0),
+    };
+    let heats = || {
+        let state = sim.control().state(ID).expect("the device is hosted");
+        state.contains(&("heating", "on".to_owned()))
+    };
+    let status = heating
+        .set_target_temperature(target())
+        .await
+        .expect_err("the start is refused");
+    assert_eq!(status.code(), tonic::Code::FailedPrecondition);
+    let details = status.get_error_details();
+    let reason = details.error_info().map(|info| info.reason.as_str());
+    assert_eq!(reason, Some("DEVICE_NEEDS_CONFIRMATION"));
+    assert!(!heats(), "a refused start reached the device");
+    heating
+        .get_heating_state(GetHeatingStateRequest {
+            device_id: ID.to_owned(),
+        })
+        .await
+        .expect("the state is read");
+
+    confirm_safe(channel).await;
+    heating
+        .set_target_temperature(target())
+        .await
+        .expect("the target is set once the device is confirmed");
+    assert!(heats(), "the device does not heat");
 }
 
 #[cfg(feature = "cell-api")]
