@@ -76,13 +76,12 @@ impl<D: Driver> DeviceActor<'_, D> {
         // Why the last attempt failed, so an outage prints each reason once rather than every few seconds.
         let mut reported = String::new();
         loop {
-            let (clock, config, watchdog) =
-                (self.clock, self.config.clone(), self.watchdog.clone());
+            let (clock, config, watchdog) = (self.clock, &self.config, self.watchdog.as_mut());
             let wait = backoff(self.attempt);
             self.attempt = self.attempt.saturating_add(1);
             let mut connecting = pin!(async move {
                 clock.sleep(wait).await;
-                connect(&config, watchdog.as_ref(), clock).await
+                connect(config, watchdog, clock).await
             });
             // The attempt goes on when the window ends during it.
             let connected = loop {
@@ -132,10 +131,6 @@ impl<D: Driver> DeviceActor<'_, D> {
             }
             return None;
         }
-        // Connecting armed it.
-        if let Some(watchdog) = &mut self.watchdog {
-            watchdog.armed(self.clock.now());
-        }
         let mut poll_at = self.clock.now() + self.settings.poll();
         let mut bad_polls = 0;
         loop {
@@ -157,9 +152,9 @@ impl<D: Driver> DeviceActor<'_, D> {
                         }
                         let now = self.clock.now();
                         if armed.is_ok() {
-                            watchdog.armed(now);
+                            watchdog.schedule_refresh(now);
                         } else {
-                            watchdog.garbled(now, self.settings.poll());
+                            watchdog.schedule_retry(now, self.settings.poll());
                         }
                     }
                 }
@@ -199,12 +194,13 @@ impl<D: Driver> DeviceActor<'_, D> {
 // Implements: device_actor.connect, device_actor.connect_fails
 async fn connect<D: Driver>(
     config: &D::Config,
-    watchdog: Option<&Watchdog<D>>,
+    watchdog: Option<&mut Watchdog<D>>,
     clock: Clock,
 ) -> Result<(D, Vec<CapabilityState>), CapabilityError> {
     let mut driver = D::connect(config, clock).await?;
     if let Some(watchdog) = watchdog {
         watchdog.arm(&mut driver).await?;
+        watchdog.schedule_refresh(clock.now());
     }
     let readings = driver.read().await?;
     Ok((driver, readings))

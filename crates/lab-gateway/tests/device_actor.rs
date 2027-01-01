@@ -38,6 +38,8 @@ enum Fault {
     Lost,
     /// The reply makes no sense: `Device`.
     Garbled,
+    /// The device answers, but only after this much longer.
+    Slow(Duration),
     Panic,
 }
 
@@ -79,6 +81,10 @@ impl FakeDriver {
             None => Ok(()),
             Some(Fault::Lost) => Err(CapabilityError::Unavailable("lost".into())),
             Some(Fault::Garbled) => Err(CapabilityError::Device("garbled".into())),
+            Some(Fault::Slow(longer)) => {
+                self.clock.sleep(longer).await;
+                Ok(())
+            }
             Some(Fault::Panic) => panic!("the fake driver panics, as the test asked"),
         }
     }
@@ -408,6 +414,17 @@ async fn the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_secon
 #[tokio::test(start_paused = true)]
 async fn the_watchdog_and_the_polls_keep_to_the_settings_they_are_given() {
     keeps_to(60.0, 10.0, 2.0).await;
+}
+
+/// Verifies: device_actor.watchdog
+#[tokio::test(start_paused = true)]
+async fn a_slow_first_read_does_not_delay_the_next_arming() {
+    let run = Run::start(None);
+    run.fault("poll", Fault::Slow(seconds(3.0)));
+    run.until(Availability::Available).await;
+    run.clock.sleep(seconds(6.0)).await;
+    let armed = run.times("arm");
+    assert_near(armed[1] - armed[0], CALL + seconds(5.0));
 }
 
 /// Verifies: device_actor.no_watchdog, device_actor.connect, device_actor.poll, device_actor.reconnect

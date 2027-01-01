@@ -58,7 +58,7 @@ Tests:
 - **Verification tier:** Invariant.
 - **Requirement:** While a device with a comms watchdog is available, the actor arms the watchdog for its settings' timeout (30 s) on connecting, and again every refresh (5 s), delayed by at most the request or the reading under way, however many requests wait.
   So when the actor stops, the device reaches its own safe state within the timeout of the last arming plus `WATCHDOG_MARGIN`, by `CommsWatchdog`'s contract.
-- **Verified by:** `the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_second`, `the_watchdog_and_the_polls_keep_to_the_settings_they_are_given`, `a_flood_of_requests_holds_up_neither_the_watchdog_nor_the_polls` in `crates/lab-gateway/tests/device_actor.rs`; `without_its_actor_a_heating_device_goes_to_its_safe_state` in `crates/lab-gateway/tests/ika_rct_digital.rs`.
+- **Verified by:** `the_watchdog_is_armed_for_30_s_every_5_s_and_the_state_read_every_second`, `the_watchdog_and_the_polls_keep_to_the_settings_they_are_given`, `a_slow_first_read_does_not_delay_the_next_arming`, `a_flood_of_requests_holds_up_neither_the_watchdog_nor_the_polls` in `crates/lab-gateway/tests/device_actor.rs`; `without_its_actor_a_heating_device_goes_to_its_safe_state` in `crates/lab-gateway/tests/ika_rct_digital.rs`.
 
 <a id="device_actor.no_watchdog"></a>
 ## device_actor.no_watchdog: a device without a comms watchdog is run as any other, and never armed

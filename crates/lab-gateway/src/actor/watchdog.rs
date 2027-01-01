@@ -48,12 +48,12 @@ impl<D> Watchdog<D> {
     }
 
     /// It was armed, so it is due again a refresh after `now`.
-    pub(super) fn armed(&mut self, now: ClockTime) {
+    pub(super) fn schedule_refresh(&mut self, now: ClockTime) {
         self.due = Some(now + self.settings.refresh());
     }
 
     /// The device's answer to an arming made no sense, so it may not have taken it: it is due again `retry` after `now`.
-    pub(super) fn garbled(&mut self, now: ClockTime, retry: Duration) {
+    pub(super) fn schedule_retry(&mut self, now: ClockTime, retry: Duration) {
         self.due = Some(now + retry);
     }
 }
@@ -117,11 +117,11 @@ mod tests {
     fn it_is_due_a_refresh_after_an_arming_and_sooner_after_a_garbled_answer() {
         let mut watchdog = watchdog();
         assert_eq!(watchdog.due(), None);
-        watchdog.armed(at(10));
+        watchdog.schedule_refresh(at(10));
         assert_eq!(watchdog.due(), Some(at(15)));
-        watchdog.garbled(at(15), Duration::from_secs(1));
+        watchdog.schedule_retry(at(15), Duration::from_secs(1));
         assert_eq!(watchdog.due(), Some(at(16)));
-        watchdog.armed(at(16));
+        watchdog.schedule_refresh(at(16));
         assert_eq!(watchdog.due(), Some(at(21)));
     }
 }
